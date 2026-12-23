@@ -25,6 +25,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Asked for only when “New screenshots” is turned on. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
+    <!-- Only so that the ring around the camera can follow what Spotify plays. Android has no other permission for that. The
+         microphone itself is never used. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
     <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />

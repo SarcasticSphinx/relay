@@ -86,7 +86,7 @@ final class Files {
         volatile boolean over, full, cancelled;
         /** Its card was put away. */
         boolean aside;
-        /** It is shown around the camera instead of on a card. */
+        /** Its card was put away, and it went on around the camera. */
         boolean ring;
         /** Moves it directly; null over Bluetooth. */
         volatile FileWire wire;
@@ -540,7 +540,7 @@ final class Files {
             Runnable open = () -> go(OpenActivity.OPEN, f, notice), folder = () -> go(OpenActivity.FOLDER, f, notice);
             if (f.ring) service.ring.fileDone(f, open);
             else popup().finish(f, "Saved to Downloads", open, folder);
-            if (f.aside && !f.ring) {
+            if (f.aside) {
                 // The card was put away, so it comes back once, when nothing more follows.
                 lastly = () -> {
                     if (unlocked()) popup().finished(f, f.name, true, mac(f), f.size, "Saved to Downloads", open, folder);
@@ -764,10 +764,7 @@ final class Files {
         lastly = null;
         f.markAt = SystemClock.elapsedRealtime();
         main.postDelayed(() -> notice(f), 700); // a small file is there sooner than that
-        if (service.ring.visible()) {
-            f.ring = true;
-            service.ring.file(f, f == incoming);
-        } else if (!unlocked() || asking != null || SystemClock.elapsedRealtime() < asideUntil || other != null && other.aside) f.aside = true;
+        if (!unlocked() || asking != null || SystemClock.elapsedRealtime() < asideUntil || other != null && (other.aside || other.ring)) aside(f);
         else popup().start(f, f.name, f == incoming, mac(f), f.size);
     }
 
@@ -778,8 +775,14 @@ final class Files {
     /** The card is gone, but its files carry on. */
     private void putAside() {
         for (Item f : new Item[] {incoming, outgoing}) {
-            if (f != null && f.showing && !f.ring) f.aside = true;
+            if (f != null && f.showing && !f.ring) aside(f);
         }
+    }
+
+    private void aside(Item f) {
+        f.ring = service.ring.visible();
+        f.aside = !f.ring;
+        if (f.ring) service.ring.file(f, f == incoming);
     }
 
     /** Every second, for as long as the file is on its way. */
@@ -802,7 +805,7 @@ final class Files {
 
     private void notMoving(Item f) {
         f.showing = false;
-        if (f.aside) asideUntil = SystemClock.elapsedRealtime() + 5000;
+        if (f.aside || f.ring) asideUntil = SystemClock.elapsedRealtime() + 5000;
         notices.progressOver(f.source == null);
     }
 

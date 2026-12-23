@@ -81,7 +81,7 @@ public class CodeListener extends NotificationListenerService {
         Log.i(PhoneLink.TAG, "WhatsApp message: " + (code != null ? "login code found" : hiddenByAndroid(text) ? "hidden by Android" : "no login code"));
         if (code == null) return;
         service.link.sendCode(code);
-        service.ring.code(code, n.extras.getCharSequence(Notification.EXTRA_TITLE));
+        service.ring.code(code);
     }
 
     private static boolean hiddenByAndroid(CharSequence text) {

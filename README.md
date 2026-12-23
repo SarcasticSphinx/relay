@@ -11,8 +11,10 @@ an account or a server.
   accepts, once or always.
 - **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
 - **Phone:** see its battery level on the Mac, and make it ring.
-- **Around the camera:** the phone’s newest login code, its timer, what is playing or a file on its way, at the top of the screen with the
-  buttons that matter, if you turn that on. Timers need Google’s Clock on Android 17.
+- **Around the camera:** the newest login code, the Clock app’s timer, what Spotify plays or a file on its way, between the clock and the
+  battery, if you turn that on. A tap opens it, a swipe to the left on the camera hides it, and one to the right brings it back. Timers need
+  Google’s Clock on Android 17. The ring can move with the music; Android asks for the microphone permission for that, but Relay never listens
+  to the microphone.
 
 Everything is encrypted with keys that only the two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
 

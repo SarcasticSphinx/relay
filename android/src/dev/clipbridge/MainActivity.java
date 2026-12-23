@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring;
+        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
             s.directPermitted = Direct.permitted(c);
             s.direct = Direct.allowed(c);
             s.ring = service.ring.isOn();
+            s.sound = Sound.permitted(c);
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -70,7 +71,7 @@ public class MainActivity extends Activity {
 
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
-                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + " " + code + devices;
+                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + code + devices;
         }
     }
 
@@ -82,7 +83,7 @@ public class MainActivity extends Activity {
     private String shown, screen, actionsShown;
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
-    private boolean pairAgain, guide, permissionRefused, smsRefused, photosRefused, directRefused, resumed;
+    private boolean pairAgain, guide, permissionRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
     /** Shown while linking for WhatsApp codes, or when it failed. */
     private String whatsAppNote;
 
@@ -311,8 +312,9 @@ public class MainActivity extends Activity {
     }
 
     private List<Ui.Row> ringRows(State s) {
-        return List.of(new Ui.Row(R.drawable.ic_ring, Ui.ORANGE, Ui.ON_ORANGE, "Around the camera",
-                s.ring && !s.whatsAppLinked ? "Music and timers need notification access" : "Codes, music, timers and files")
+        List<Ui.Row> rows = new ArrayList<>();
+        rows.add(new Ui.Row(R.drawable.ic_ring, Ui.ORANGE, Ui.ON_ORANGE, "Around the camera",
+                s.ring && !s.whatsAppLinked ? "Spotify and timers need notification access" : "Codes, timers, Spotify and files")
                 .toggle(s.ring).onClick(v -> {
                     tick(v, !s.ring);
                     ClipService service = ClipService.instance;
@@ -321,6 +323,14 @@ public class MainActivity extends Activity {
                     if (!s.ring && !s.whatsAppLinked && s.connected) setUpWhatsApp(); // asks for the notification access
                     show();
                 }));
+        // Only until it is allowed; from then on, Android's settings are the place to take it back.
+        if (s.ring && !s.sound) rows.add(new Ui.Row(R.drawable.ic_ring_play, Ui.ORANGE, Ui.ON_ORANGE, "Move with the music",
+                soundRefused ? "Allow Microphone in Android’s settings" : "Android asks for the microphone. Relay never listens to it.")
+                .onClick(v -> {
+                    if (soundRefused) openAppSettings();
+                    else requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 6);
+                }));
+        return rows;
     }
 
     private static void tick(View v, boolean on) {
@@ -511,6 +521,8 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         if (request == 2) {
             smsRefused = checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED;
+        } else if (request == 6) {
+            soundRefused = !Sound.permitted(this);
         } else if (request == 5) {
             directRefused = !Direct.permitted(this);
         } else if (request == 4) {

@@ -193,16 +193,14 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         @Override public void onReceive(Context c, Intent i) {
             if (!sendsCodes() || prefs.getString("key", null) == null) return;
             StringBuilder body = new StringBuilder();
-            String from = null;
             for (SmsMessage part : Telephony.Sms.Intents.getMessagesFromIntent(i)) {
                 if (part != null && part.getMessageBody() != null) body.append(part.getMessageBody());
-                if (part != null && from == null) from = part.getDisplayOriginatingAddress();
             }
             String code = LoginCode.find(body.toString());
             Log.i(TAG, "text message: " + (code == null ? "no login code" : "login code found"));
             if (code == null) return;
             link.sendCode(code);
-            ring.code(code, from);
+            ring.code(code);
         }
     };
 
