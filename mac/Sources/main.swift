@@ -119,7 +119,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             return (self.savedPhoneName, key, self.link.secure)
         }
         sender.sendToOwnPhone = { [weak self] in self?.files.send($0) }
-        sender.ownDevice = { [weak self] in self?.bluetooth.phoneId }
         sender.macName = { [weak self] in self?.deviceName ?? "Mac" }
         sender.tell = { [weak self] in self?.tell($0) }
         dropTarget.onDrop = { [weak self] in self?.sender.send($0) }

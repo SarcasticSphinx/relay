@@ -179,8 +179,8 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var central: CBCentralManager?, looking = false
     /// The connections stay open while phones are looked for, so that a call goes through at once.
     private var near: [UUID: CBPeripheral] = [:], tries: [UUID: Int] = [:]
-    /// The paired phone, which has its own connection.
-    var own: () -> UUID? = { nil }
+    /// What the paired phone says about itself. It is left alone, because a second connection only disturbs the one it has.
+    var own: () -> String? = { nil }
     private var calls: [UUID: Call] = [:]
 
     private final class Call {
@@ -217,7 +217,10 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func centralManager(_ c: CBCentralManager, didDiscover d: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
-        guard near[d.identifier] == nil, d.identifier != own() else { return }
+        guard near[d.identifier] == nil else { return }
+        // Two bytes for “no company”, then whose phone it is.
+        let extra = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data ?? Data()
+        if let own = own(), extra.count == 6, own.hasPrefix(extra.suffix(4).hex) { return }
         ask(d)
     }
 

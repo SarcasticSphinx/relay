@@ -10,8 +10,6 @@ final class Sender {
     var ownPhone: () -> (name: String, key: Data, connected: Bool)? = { nil }
     var sendToOwnPhone: (Delivery) -> Void = { _ in }
     var macName: () -> String = { "Mac" }
-    /// Its Bluetooth connection.
-    var ownDevice: () -> UUID? = { nil }
     /// A problem after the window was closed.
     var tell: (String) -> Void = { _ in }
 
@@ -27,7 +25,7 @@ final class Sender {
     init() {
         browser.onChange = { [weak self] in self?.refresh() }
         air.onChange = { [weak self] in self?.refresh() }
-        air.own = { [weak self] in self?.ownDevice() }
+        air.own = { [weak self] in self?.ownTag }
     }
 
     /// Those on this network, and those that are only close by.
@@ -101,12 +99,13 @@ final class Sender {
         }
     }
 
+    private var ownTag: String? { ownPhone().map { NearbyPhones.tag("relay nearby paired phone", $0.key) } }
     private var seen = 0
 
     /// The paired phone came or went, or another one did.
     func refresh() {
         guard !open.isEmpty else { return }
-        let own = ownPhone(), tag = own.map { NearbyPhones.tag("relay nearby paired phone", $0.key) }
+        let own = ownPhone(), tag = ownTag
         var all: [SendModel.Device] = []
         if let own { all.append(.init(id: SendModel.own, name: own.name.capitalizedFirst, detail: own.connected ? "Your phone" : "Not connected", enabled: own.connected, phone: nil)) }
         for p in phones where tag == nil || p.paired != tag {

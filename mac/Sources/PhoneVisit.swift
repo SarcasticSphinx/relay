@@ -93,7 +93,7 @@ final class PhoneVisit {
         guard confirmed.wait(timeout: .now() + patience) == .success else { throw Problem.notConfirmed }
         guard !lock.withLock({ over }) else { throw Problem.stopped }
         // The phone connects here for the files.
-        guard let place = Wire.listen() else { throw Problem.lost }
+        guard let place = Wire.listen(both: true) else { throw Problem.lost }
         defer { close(place.0) }
         for f in files { try session.write(f.id + Link.bytes(f.size) + f.key + Data(f.name.utf8)) }
         try session.tell(place.1, over: way.mux, join: join)

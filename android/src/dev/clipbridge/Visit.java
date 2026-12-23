@@ -110,7 +110,10 @@ final class Visit {
             w = null; // `Files` closes it
             handedOver = true;
             main.post(() -> {
-                if (over) service.files.end(batch, true);
+                // The user may have turned Relay's access off and on in the meantime.
+                boolean gone = ClipService.instance != service;
+                if (gone && !over) screen.onProblem("Couldn’t send to " + mac.name + ". Try again.");
+                if (over || gone) service.files.end(batch, true);
                 else {
                     service.files.send(items, batch);
                     Targets.update(service);

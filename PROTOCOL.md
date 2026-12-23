@@ -70,7 +70,7 @@ has its own.
 While the connection is lost the Mac sends `0D` again every few seconds, because its address may have changed. The receiver of a
 file also sends `0E | id | 1` over Bluetooth, in case the last answer was lost.
 
-The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers, it says so (`0E | id | 3`). A file of up to 300 KiB
+The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers, it says so (`0E | id | 3`). A file of up to 128 KiB
 then goes over Bluetooth in `0F` parts. For a larger one the Mac asks for a network, see below, and says `0D` again once it is in it.
 Without one, the file goes over Bluetooth whatever its size. When a connection that was there does not come back within some 9
 seconds, the Mac asks for a network, too, and the file carries on there. A file from the Mac waits while the phone is locked. Names are cleaned of path
@@ -78,8 +78,10 @@ characters, a taken name gets a number, and 200 MiB of storage always stays free
 
 ## A network of the phone's own
 The phone makes a Wi-Fi Direct group and owns it, at 5 GHz if it can. To the Mac it is an ordinary WPA2 network, `DIRECT-xx-Relay`, with a
-random password that only ever travels encrypted. Android always uses 192.168.49.x for it. The phone keeps its own Wi-Fi connection, but the
-Mac leaves its usual network for as long as it takes. 6 seconds after the last file the Mac leaves and forgets the network, returns to its
+random password that only ever travels encrypted. Android always uses 192.168.49.x for it, but macOS takes over two
+seconds to get such an address. It has an IPv6 one (`fe80:...`) at once, so as soon as anybody in the network answers to that, the Mac gives
+it as its address. The Mac drops connections from any other kind of IPv6 address. The phone keeps its own Wi-Fi connection, but the Mac
+leaves its usual network for as long as it takes. 6 seconds after the last file the Mac leaves and forgets the network, returns to its
 usual one, and tells the phone to end it. The phone also ends it by itself after 30 seconds without files. Android lets an app make a
 network only with permission for the precise location and with location turned on. A hotspot is never touched.
 
@@ -139,12 +141,14 @@ For 10 minutes after its user has opened Relay, a device can also be found over 
 `7B1E0005-...`, only while it is unlocked. Both follow the same setting as above. The service has one value to read, `7B1E0007-...`:
 `version 1 | channel (2) | id (8) | paired (8) | name`. The channel is an L2CAP one without Bluetooth's own encryption, because everything that
 matters on it is encrypted already. `id` and `paired` are those announced on a network, and `paired` is zero for a device that has no partner.
+A phone also advertises the first 4 bytes of `paired` as manufacturer data with the number 0xFFFF, so that its own Mac does not connect a
+second time.
 
 The sender opens the channel. On it, several connections share the way: `number (1) | length (2) | bytes`, at most 4096, where length 0 ends
 a connection. Number 0 is the talk above, `RLY1` or `RLP1`, and ends all others with it. The last two steps change:
 
 7. After the names of the files, the phone makes a network with a new password and says `result | name | newline | password`, with the results of
-   `11` above. The Mac joins it and answers `port (2) | addresses`, its IPv4 address there, or none if there is no network or it could not join.
+   `11` above. The Mac joins it and answers `port (2) | addresses`, its own there, or none if there is no network or it could not join.
 
 With an address, the files go over that network. Without one, or once the address has not worked for 10 seconds, the phone opens a further
 connection on the channel for each one it needs, with the next number each time. The Mac leads it to the port it named, and to no other.

@@ -229,7 +229,7 @@ final class NearbyServer {
             Wire.limit(c, seconds: 10)
         }
         if answer == .always { remember(NearbySession.id(session.keep), session.keep, request.phone) }
-        guard let place = Wire.listen() else { return ([], false) }
+        guard let place = Wire.listen(both: true) else { return ([], false) }
         defer { close(place.0) }
         try session.tell(place.1, over: mux, join: join)
         return receive(c, request, headers, place, session, door)

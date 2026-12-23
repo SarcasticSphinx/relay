@@ -4,7 +4,7 @@ import AppKit
 /// Without a shared one, the phone makes one that this Mac joins (see DirectNetwork), and what is left goes over Bluetooth. Used on the main thread.
 final class FileSharing {
     /// Smaller files are there sooner over Bluetooth than a network of their own would be.
-    static let small: UInt64 = 300 << 10
+    static let small: UInt64 = 128 << 10
     enum Result { static let received: UInt8 = 1, failed: UInt8 = 2, noNetwork: UInt8 = 3, locked: UInt8 = 4, full: UInt8 = 5, cancelled: UInt8 = 6, waiting: UInt8 = 7 }
     /// Left free on the disk after a file has arrived.
     static let spare: Int64 = 200 << 20
@@ -399,7 +399,7 @@ final class FileSharing {
 
     /// Where the phone can reach this Mac: the port and its addresses on real networks, not VPNs.
     private static func place(_ port: UInt16) -> Data {
-        Link.bytes(port) + Data(addresses().prefix(4).joined(separator: ",").utf8)
+        Link.bytes(port) + Data(((DirectNetwork.shared.quick.map { [$0] } ?? []) + addresses()).prefix(4).joined(separator: ",").utf8)
     }
 
     static func addresses() -> [String] {

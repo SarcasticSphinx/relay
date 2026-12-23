@@ -48,6 +48,9 @@ final class Air {
     private static final UUID PHONES = UUID.fromString("7B1E0005-5C0A-4B7E-9D43-C11BB21D6E01"),
             MACS = UUID.fromString("7B1E0006-5C0A-4B7E-9D43-C11BB21D6E01"), ABOUT = UUID.fromString("7B1E0007-5C0A-4B7E-9D43-C11BB21D6E01");
 
+    /** The number for companies that have none. What follows is Relay's own. */
+    private static final int NOBODY = 0xffff;
+
     private Air() {}
 
     private static BluetoothManager manager(Context c) {
@@ -100,7 +103,7 @@ final class Air {
     static final class Host {
         private final Context context;
         private final BiConsumer<Mux, String> visitor;
-        private final byte[] about;
+        private final byte[] about, partner;
         private final BluetoothServerSocket door;
         private final BluetoothGattServer server;
 
@@ -119,7 +122,9 @@ final class Air {
             this.context = context;
             this.visitor = visitor;
             door = manager(context).getAdapter().listenUsingInsecureL2capChannel();
-            about = new About(door.getPsm(), id, paired, name).bytes();
+            About a = new About(door.getPsm(), id, paired, name);
+            about = a.bytes();
+            partner = a.partner();
             server = manager(context).openGattServer(context, new Answers());
             if (server == null) {
                 door.close();
@@ -153,7 +158,8 @@ final class Air {
                 BluetoothLeAdvertiser a = manager(context).getAdapter().getBluetoothLeAdvertiser();
                 if (a != null) a.startAdvertising(new AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                         .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).setConnectable(true).setTimeout(0).build(),
-                        new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(PHONES)).build(), shown);
+                        // Its own Mac leaves it alone: a second connection between the same two only disturbs the first.
+                        new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(PHONES)).addManufacturerData(NOBODY, partner).build(), shown);
             }
 
             @Override public void onCharacteristicReadRequest(BluetoothDevice d, int id, int offset, BluetoothGattCharacteristic c) {

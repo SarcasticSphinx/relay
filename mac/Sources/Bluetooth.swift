@@ -18,7 +18,6 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var phone: CBPeripheral?
     private var rxCharacteristic: CBCharacteristic?
     private(set) var ready = false
-    var phoneId: UUID? { phone?.identifier }
     private var frames = Frames()
     private var outgoing: [Data] = []
     private var writing = false

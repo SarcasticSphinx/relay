@@ -17,6 +17,11 @@ record About(int channel, String id, String paired, String name) {
                 .put(hex.parseHex(paired == null || paired.length() != 16 ? NONE : paired)).put(n).array();
     }
 
+    /** The start of `paired`, for everybody to see without asking. */
+    byte[] partner() {
+        return Arrays.copyOfRange(bytes(), 11, 15);
+    }
+
     /** Null if it is something else. */
     static About of(byte[] b) {
         if (b == null || b.length < 20 || b[0] != 1) return null;

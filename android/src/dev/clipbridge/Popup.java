@@ -20,6 +20,7 @@ import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
+import android.util.Log;
 import android.view.Display;
 import android.view.DisplayCutout;
 import android.view.Gravity;
@@ -139,9 +140,14 @@ final class Popup {
     private Card show() {
         if (card != null && !card.closing) return card;
         close();
-        card = new Card(service);
-        windows.addView(card, card.place());
-        return card;
+        Card c = new Card(service);
+        try {
+            windows.addView(c, c.place());
+            card = c;
+        } catch (WindowManager.BadTokenException e) { // Android is just turning Relay's access off
+            Log.w(PhoneLink.TAG, "no card: " + e.getMessage());
+        }
+        return c;
     }
 
     /** “200 MB”, in the same units as Android's own Files app. */

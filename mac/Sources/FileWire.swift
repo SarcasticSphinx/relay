@@ -71,7 +71,7 @@ final class FileServer {
     func listen(ready: @escaping (UInt16) -> Void) {
         Wire.thread { [self] in
             defer { onClosed() }
-            guard let (listener, port) = given ?? Wire.listen() else { return end(Problem.cannotListen) }
+            guard let (listener, port) = given ?? Wire.listen(both: true) else { return end(Problem.cannotListen) }
             // Keeps macOS from slowing Relay down in the background, or going to sleep, in the middle of a file.
             var activity: NSObjectProtocol?
             var lastTold = Date()
@@ -97,6 +97,7 @@ final class FileServer {
                 if given != nil, lock.withLock({ ended && (failed || parts.allSatisfy(\.told)) }) { break }
                 let c = accept(listener, nil, nil)
                 guard c >= 0 else { continue }
+                guard Wire.isNear(c) else { close(c); continue }
                 guard lock.withLock({ if strangers >= 12 { return false }; strangers += 1; return true }) else { close(c); continue }
                 Wire.thread { [self] in
                     greet(c)
@@ -262,8 +263,9 @@ enum Wire {
         t.start()
     }
 
-    /// A listening socket on a free port.
-    static func listen() -> (Int32, UInt16)? {
+    /// A listening socket on a free port, for IPv4 or for `both` kinds of addresses.
+    static func listen(both: Bool = false) -> (Int32, UInt16)? {
+        if both { return listenToBoth() }
         let listener = socket(AF_INET, SOCK_STREAM, 0)
         guard listener >= 0 else { return nil }
         var address = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -275,6 +277,30 @@ enum Wire {
         }
         guard ok else { close(listener); return nil }
         return (listener, UInt16(bigEndian: address.sin_port))
+    }
+
+    private static func listenToBoth() -> (Int32, UInt16)? {
+        let listener = socket(AF_INET6, SOCK_STREAM, 0)
+        guard listener >= 0 else { return listen() }
+        set(listener, IPPROTO_IPV6, IPV6_V6ONLY, Int32(0))
+        var address = sockaddr_in6(), length = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        address.sin6_family = sa_family_t(AF_INET6)
+        let ok = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, length) == 0 && Darwin.listen(listener, 8) == 0 && getsockname(listener, $0, &length) == 0
+            }
+        }
+        guard ok else { close(listener); return listen() }
+        return (listener, UInt16(bigEndian: address.sin6_port))
+    }
+
+    /// False for an IPv6 address from outside this Mac's own network, which has no business here.
+    static func isNear(_ c: Int32) -> Bool {
+        var from = sockaddr_in6(), length = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        guard withUnsafeMutablePointer(to: &from, { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getpeername(c, $0, &length) } }) == 0 else { return false }
+        guard from.sin6_family == sa_family_t(AF_INET6) else { return true }
+        let b = withUnsafeBytes(of: from.sin6_addr) { [UInt8]($0) }
+        return b[0] == 0xfe && b[1] & 0xc0 == 0x80 || b.prefix(10).allSatisfy { $0 == 0 } && b[10] == 0xff && b[11] == 0xff
     }
 
     static func prepare(_ c: Int32, seconds: Int) {

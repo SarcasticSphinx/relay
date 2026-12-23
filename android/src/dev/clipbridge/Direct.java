@@ -12,6 +12,10 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import java.io.IOException;
+import java.net.Inet6Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
@@ -40,6 +44,8 @@ final class Direct {
     private WifiP2pManager manager;
     private WifiP2pManager.Channel channel;
     private String name, password;
+    /** Android's name for the network's side of this phone. */
+    private volatile String face;
     private boolean up, making;
     /** Another Mac than the paired one uses it. */
     private boolean visited;
@@ -58,10 +64,18 @@ final class Direct {
         return permitted(c) && c.getSystemService(LocationManager.class).isLocationEnabled();
     }
 
-    /** True if one of these is in the phone's own network. Android always uses the same range for it. */
-    boolean has(String[] addresses) {
-        for (String a : addresses) if (up && a.startsWith("192.168.49.")) return true;
+    /** True if one of these is in the phone's own network. Android always uses the same range for it. A Mac there also has an
+     * address of the other kind, sooner. */
+    boolean has(String... addresses) {
+        for (String a : addresses) if (up && (a.startsWith("192.168.49.") || a.startsWith("fe80:"))) return true;
         return false;
+    }
+
+    /** An address that starts with fe80 only means something together with the network it is in. */
+    InetAddress find(String address) throws IOException {
+        InetAddress a = InetAddress.getByName(address);
+        NetworkInterface i = address.startsWith("fe80:") && face != null ? NetworkInterface.getByName(face) : null;
+        return i == null ? a : Inet6Address.getByAddress(null, a.getAddress(), i);
     }
 
     /** For the paired Mac, or for another one, which must not be able to come back later. */
@@ -149,6 +163,7 @@ final class Direct {
         if (channel == null) return;
         manager.requestGroupInfo(channel, g -> {
             if (g != null && g.isGroupOwner() && name.equals(g.getNetworkName())) {
+                face = g.getInterface();
                 Log.i(TAG, "own network on " + g.getFrequency() + " MHz");
                 answer.is(MADE, name, password);
             } else if (SystemClock.elapsedRealtime() > until) failed.accept(-1);

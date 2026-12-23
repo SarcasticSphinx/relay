@@ -64,7 +64,7 @@ import java.util.function.IntConsumer;
 final class Files {
     private static final String TAG = PhoneLink.TAG;
     /** Smaller files are there sooner over Bluetooth than a network of their own would be. */
-    private static final int SMALL = 300 << 10;
+    private static final int SMALL = 128 << 10;
     private static final byte RECEIVED = 1, FAILED = 2, NO_NETWORK = 3, LOCKED = 4, FULL = 5, CANCELLED = 6, WAITING = 7;
     /** Left free on the phone after a file has arrived. */
     private static final long SPARE = 200 << 20;
@@ -723,7 +723,7 @@ final class Files {
     }
 
     void stop() {
-        asking = null;
+        asking = guest = null;
         guestFiles.clear();
         for (Item f : new Item[] {incoming, outgoing}) {
             if (f == null) continue;
@@ -890,8 +890,8 @@ final class Files {
         }
         ConnectException refused = null;
         for (String a : addresses) {
-            if (!a.matches("[0-9.]{7,15}")) continue;
-            boolean own = service.direct.has(new String[] {a});
+            boolean own = service.direct.has(a);
+            if (!a.matches("[0-9.]{7,15}") && !(own && a.matches("fe80:[0-9a-f:]{2,40}"))) continue;
             List<Network> ways = own ? new ArrayList<>() : new ArrayList<>(networks);
             if (own || nextTo(a)) ways.add(null); // this phone's own network or hotspot is not one of the networks above
             for (Network n : ways) {
@@ -908,11 +908,11 @@ final class Files {
     }
 
     /** Null when nothing answers; an exception when the Mac is there but no longer listens. */
-    private static Socket attempt(String address, int port, Network network) throws ConnectException {
+    private Socket attempt(String address, int port, Network network) throws ConnectException {
         Socket s = null;
         try {
             s = network == null ? new Socket() : network.getSocketFactory().createSocket();
-            s.connect(new InetSocketAddress(InetAddress.getByName(address), port), 2500);
+            s.connect(new InetSocketAddress(service.direct.find(address), port), 2500);
             return s;
         } catch (IOException e) {
             Log.i(TAG, "no direct connection: " + e.getClass().getSimpleName());
