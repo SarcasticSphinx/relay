@@ -18,6 +18,7 @@ def draw(size):
 here = os.path.dirname(os.path.abspath(__file__))
 with tempfile.TemporaryDirectory() as t:
     s = os.path.join(t, "AppIcon.iconset"); os.mkdir(s)
-    for p in (16, 32, 128, 256, 512):
+    # No 16 and 32: macOS puts a grey frame around those, but not when it makes them from the larger ones.
+    for p in (128, 256, 512):
         draw(p).save(f"{s}/icon_{p}x{p}.png"); draw(p * 2).save(f"{s}/icon_{p}x{p}@2x.png")
     subprocess.run(["iconutil", "-c", "icns", s, "-o", os.path.join(here, "Resources/AppIcon.icns")], check=True)
