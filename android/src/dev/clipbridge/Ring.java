@@ -981,11 +981,7 @@ final class Ring {
                     pressed = 0;
                     dragging = open && Math.abs(dx) > Math.abs(dy);
                 }
-                if (moved && !dragging && !pulled && dy > 24 * dp) { // not at the end, because Android takes this touch away before
-                    pulled = true;
-                    open(false, 0);
-                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
-                }
+                if (moved && !dragging && dy > 24 * dp) pull();
                 if (dragging) {
                     boolean more = neighbour(dx < 0 ? 1 : -1) != null;
                     side = dx * (more ? 0.5f : 0.12f) / getWidth();
@@ -997,6 +993,8 @@ final class Ring {
                 dragging = false;
                 pressed = 0;
                 if (open) open(true, over(now) ? 0 : 6000);
+                // Android takes a pull from the top edge away at some point, which can be before it has gone far enough here.
+                if (a == MotionEvent.ACTION_CANCEL && !dragged && dy > 8 * dp && dy > Math.abs(dx)) pull();
                 if (a == MotionEvent.ACTION_UP) {
                     if (dragged) turn(dx, dy);
                     else if (moved && dy < -18 * dp) open(false, 0);
@@ -1005,6 +1003,13 @@ final class Ring {
             }
             invalidate();
             return true;
+        }
+
+        private void pull() {
+            if (pulled) return;
+            pulled = true;
+            open(false, 0);
+            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
         }
 
         private boolean over(Thing t) {
