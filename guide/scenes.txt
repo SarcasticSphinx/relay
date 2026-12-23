@@ -183,17 +183,26 @@ rect 213 90 43 17 6 primary
 text 234.5 99 8 onprimary Accept
 scene choose
 use window 0 0 1
-rect 64 46 15 19 2.5 primary
-left 86 52 9.5 ink Holiday.mov
-rect 86 60 34 4 2 soft
-line 1 soft 50 74 270 74
-dot 104 102 16 brand
-rect 99.5 93 9 18 2.6 white
-dot 160 102 16 primary
-rect 155.5 93 9 18 2.6 white
-ring 140 82 40 40 20 2 mark
-dot 216 102 16 primary
-rect 211.5 93 9 18 2.6 white
-text 104 131 8.5 ink Pixel 8a
-text 160 131 8.5 ink Sam’s Pixel
-text 216 131 8.5 ink Rafi’s phone
+rect 66 62 31 42 4 primary
+rect 72 70 19 2.5 1.2 onprimary
+rect 72 76 19 2.5 1.2 onprimary
+rect 72 82 12 2.5 1.2 onprimary
+text 81.5 124 7 ink Holiday.mov
+dot 109 82 2 soft
+dot 116 82 2 soft
+dot 123 82 2 soft
+rect 136 52 30 61 8 frame
+rect 138.5 54.5 25 56 6 screen
+dot 151 59 1.5 frame
+text 151 124 7 ink Pixel 8a
+rect 181 52 30 61 8 frame
+rect 183.5 54.5 25 56 6 screen
+dot 196 59 1.5 frame
+text 196 124 7 ink Sam’s Pixel
+rect 227 52 30 61 8 frame
+rect 229.5 54.5 25 56 6 screen
+dot 242 59 1.5 frame
+text 242 124 7 ink Rafi’s phone
+line 2.4 primary 191 84 201 84
+line 2.4 primary 197 80 201 84 197 88
+ring 174 46 44 87 9 2 mark
