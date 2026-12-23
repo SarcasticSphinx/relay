@@ -1,19 +1,26 @@
 import AppKit
 
 enum Logo {
-    /// A Mac's screen with a phone in front of it, as a menu bar icon that follows light and dark.
+    /// Something moving on to its next place, with its trail behind it, as a menu bar icon that follows light and dark.
     static let menuBar: NSImage = {
-        let image = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { _ in
+        let image = NSImage(size: NSSize(width: 20, height: 16), flipped: true) { bounds in
+            func disc(_ x: CGFloat, _ y: CGFloat, _ r: CGFloat) -> NSBezierPath {
+                NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r))
+            }
+            // Each disc is cut away around the one in front of it.
+            func fill(_ disc: NSBezierPath, behind front: NSBezierPath) {
+                NSGraphicsContext.saveGraphicsState()
+                let around = NSBezierPath(rect: bounds)
+                around.append(front)
+                around.windingRule = .evenOdd
+                around.addClip()
+                disc.fill()
+                NSGraphicsContext.restoreGraphicsState()
+            }
             NSColor.black.set()
-            let mac = NSBezierPath()
-            mac.lineWidth = 1.6
-            mac.move(to: NSPoint(x: 11, y: 12.2))
-            mac.appendArc(from: NSPoint(x: 1.8, y: 12.2), to: NSPoint(x: 1.8, y: 2.8), radius: 1.6)
-            mac.appendArc(from: NSPoint(x: 1.8, y: 2.8), to: NSPoint(x: 15.4, y: 2.8), radius: 1.6)
-            mac.appendArc(from: NSPoint(x: 15.4, y: 2.8), to: NSPoint(x: 15.4, y: 4.5), radius: 1.2)
-            mac.line(to: NSPoint(x: 15.4, y: 4.5))
-            mac.stroke()
-            NSBezierPath(roundedRect: NSRect(x: 12.2, y: 5.7, width: 6, height: 9.3), xRadius: 1.5, yRadius: 1.5).fill()
+            fill(disc(4.5, 12.3, 2.9), behind: disc(7.9, 9.9, 5.5))
+            fill(disc(7.9, 9.9, 4.3), behind: disc(12.8, 6.5, 6.9))
+            disc(12.8, 6.5, 5.7).fill()
             return true
         }
         image.isTemplate = true

@@ -1,7 +1,7 @@
 """Makes "Relay Guide.pdf" from scenes.txt. Usage: python3 make-guide.py out.pdf."""
 import html, os, re, subprocess, sys, tempfile
 here = os.path.dirname(os.path.abspath(__file__))
-C = dict(frame="#787a84", screen="#faf8fe", bar="#dfe3f2", ink="#1b1c22", soft="#b9bfd3", primary="#3f5fb0", onprimary="#ffffff", brand="#1f5eff", white="#ffffff", mark="#e8710a")
+C = dict(frame="#787a84", screen="#faf8fe", bar="#dfe3f2", ink="#1b1c22", soft="#b9bfd3", primary="#3f5fb0", onprimary="#ffffff", brand="#1f5eff", trail="#bccfff", trailend="#749bff", white="#ffffff", mark="#e8710a")
 blocks, cur = {}, None
 for l in open(here + "/scenes.txt", encoding="utf8"):
     w = l.strip().split(" ")

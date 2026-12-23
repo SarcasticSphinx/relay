@@ -1,0 +1,6 @@
+<!-- The logo in one colour, for icons in the wallpaper's colours -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFFFFF" android:pathData="M31.73,59.45A8.5,8.5 0 0 0 41.35,73.12A15.9,15.9 0 0 1 31.73,59.45z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M42.13,47.26A12.5,12.5 0 1 0 56.31,67.47A19.9,19.9 0 0 1 42.13,47.26z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M45.5,48.4a16.5,16.5 0 1 1 33,0a16.5,16.5 0 1 1 -33,0z" />
+</vector>

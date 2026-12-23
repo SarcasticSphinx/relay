@@ -131,6 +131,8 @@ final class Scene extends View {
             case "primary" -> ui.color(R.color.primary);
             case "onprimary" -> ui.color(R.color.on_primary);
             case "brand" -> 0xFF1F5EFF;
+            case "trail" -> 0xFFBCCFFF;
+            case "trailend" -> 0xFF749BFF;
             case "mark" -> 0xFFE8710A;
             default -> 0xFFFFFFFF;
         };

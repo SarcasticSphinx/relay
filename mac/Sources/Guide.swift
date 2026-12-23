@@ -81,6 +81,8 @@ struct SceneView: View {
         case "primary": return pick(0x3F5FB0, 0xB4C5FF)
         case "onprimary": return pick(0xFFFFFF, 0x12275F)
         case "brand": return pick(0x1F5EFF, 0x1F5EFF)
+        case "trail": return pick(0xBCCFFF, 0xBCCFFF)
+        case "trailend": return pick(0x749BFF, 0x749BFF)
         case "mark": return pick(0xE8710A, 0xFF9A4D)
         default: return .white
         }
