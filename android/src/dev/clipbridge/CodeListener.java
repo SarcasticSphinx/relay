@@ -45,6 +45,21 @@ public class CodeListener extends NotificationListenerService {
         if (all != null) for (StatusBarNotification n : all) ring.timer(n);
     }
 
+    /** The picture of the song in the notification of a player, if it is for this song. */
+    android.graphics.Bitmap picture(String app, String title) {
+        try {
+            for (StatusBarNotification n : getActiveNotifications()) {
+                CharSequence t = n.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE);
+                android.graphics.drawable.Icon i = n.getNotification().getLargeIcon();
+                if (!app.equals(n.getPackageName()) || i == null || t == null || !t.toString().equals(title)) continue;
+                if (i.loadDrawable(this) instanceof android.graphics.drawable.BitmapDrawable d) return d.getBitmap();
+            }
+        } catch (RuntimeException e) {
+            android.util.Log.i(PhoneLink.TAG, "no picture from the notification: " + e);
+        }
+        return null;
+    }
+
     @Override public void onNotificationRemoved(StatusBarNotification gone) {
         if (gone != null && Ring.CLOCK.equals(gone.getPackageName()) && ClipService.instance != null) ClipService.instance.ring.timerGone(gone.getKey());
     }

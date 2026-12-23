@@ -34,6 +34,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
@@ -51,7 +52,7 @@ final class Ring {
             TRACK = 0xFF3A3A3F;
     private static final String SPOTIFY = "com.spotify.music";
     /** Something that is paused can be continued here for a moment, and is then no longer needed. */
-    private static final long CODE_LIFE = 3 * 60_000, PAUSED_LIFE = 15_000;
+    private static final long CODE_LIFE = 30_000, PAUSED_LIFE = 15_000;
 
     private final ClipService service;
     private final WindowManager windows;
@@ -68,7 +69,7 @@ final class Ring {
     private Large large;
     private Thing onCard;
     private boolean open;
-    private final Runnable shut = () -> open(false, 0);
+    private final Runnable shut = () -> open(false, 0), again = this::update;
 
     Ring(ClipService service) {
         this.service = service;
@@ -141,8 +142,21 @@ final class Ring {
     private void open(boolean on, long millis) {
         main.removeCallbacks(shut);
         open = on && now != null && !gone;
+        if (!open && large == null && quiet(now)) for (Thing t : things) if (!quiet(t)) {
+            now = t; // paused music leaves the camera to anything else
+            break;
+        }
         if (open && millis > 0) main.postDelayed(shut, millis);
         if (bar != null) bar.changed();
+    }
+
+    private static boolean quiet(Thing t) {
+        return t instanceof Music m && m.quiet;
+    }
+
+    /** Paused music waits inside the camera until the camera is tapped. */
+    private boolean asleep() {
+        return quiet(now) && !open && large == null;
     }
 
     /** Whether it is on the screen, or would be. */
@@ -155,6 +169,11 @@ final class Ring {
     void update() {
         boolean show = visible() && (now != null || bar != null && bar.leaving());
         if (show && bar == null) {
+            if (service.files.cardOpen()) { // the card was there first, and would be under it
+                main.removeCallbacks(again);
+                main.postDelayed(again, 700);
+                return;
+            }
             bar = new Bar();
             windows.addView(bar, bar.place());
         } else if (!show) hide();
@@ -163,8 +182,11 @@ final class Ring {
 
     /** Shows what there is on a card, which grows out of the camera. */
     private void expand() {
-        if (now == null || gone || large != null) return;
+        if (now == null || large != null) return;
+        gone = false;
+        Thing t = now;
         open(false, 0);
+        now = t;
         if (now instanceof Moving m) {
             if (service.files.expand(m.file, m.incoming, m.done, m.see, m.folder)) remove(m);
             return;
@@ -184,6 +206,7 @@ final class Ring {
         if (large != null) large.close();
         large = null;
         onCard = null;
+        open(false, 0);
         update();
     }
 
@@ -608,6 +631,7 @@ final class Ring {
         }
 
         @Override public void onMetadataChanged(MediaMetadata m) {
+            if (music != null) music.news = true;
             musicChanged();
         }
     };
@@ -633,34 +657,61 @@ final class Ring {
             if (music != null && c.getSessionToken().equals(music.player.getSessionToken())) same = c;
         }
         if (same != null && plays(same)) on = same;
-        if (on != null) {
-            boolean fresh = music == null || !things.contains(music);
+        for (MediaController c : players) if (on == null && same == null && title(c) != null) same = c;
+        if (on == null) on = same;
+        if (on == null || title(on) == null) {
+            if (music != null) main.removeCallbacks(music.search);
+            remove(music);
+            music = null;
+        } else {
+            boolean fresh = music == null || !things.contains(music), played = !fresh && music.on;
             if (fresh) music = new Music();
             music.player = on;
             music.look();
-            main.removeCallbacksAndMessages(music);
-            music.leaving = false;
-            if (fresh) add(music, 4000);
-        } else if (music != null) {
-            music.look();
-            if (same == null || title(same) == null) {
-                remove(music);
-                music = null;
-            } else if (!music.leaving) { // paused: it can be continued here for a while
-                music.leaving = true;
-                removeLater(music, PAUSED_LIFE);
+            if (music.on) {
+                boolean back = music.quiet;
+                main.removeCallbacksAndMessages(music);
+                music.quiet = false;
+                if (fresh) add(music, 4000);
+                else if (back) {
+                    if (gone || now == null) now = music;
+                    gone = false;
+                }
+            } else if (fresh) {
+                music.quiet = true;
+                things.add(music);
+                if (now == null) now = music;
+            } else if (played) {
+                // Not at once, because between two songs it stops for a moment as well.
+                Music m = music;
+                main.postDelayed(() -> {
+                    m.quiet = true;
+                    if (!open) open(false, 0);
+                    update();
+                }, m, 700);
             }
+            update();
         }
-        if (bar != null) bar.changed();
     }
 
     private final class Music extends Thing {
         private MediaController player;
-        private boolean leaving, on;
+        /** Paused, and so not shown until the camera is tapped. */
+        private boolean quiet, on;
+        /** The player said something about the song: only then can it have another picture. */
+        private boolean news;
+        private int searches;
+        private final Runnable search = () -> {
+            searches++; // only these count, because Spotify can report a new song thirty times at once
+            news = true;
+            look();
+            if (bar != null) bar.changed();
+        };
         /** What the player last said. Asking it again is slow, and gives another copy of the picture each time. */
         private PlaybackState state;
         private String title, artist;
-        private Bitmap cover;
+        /** The picture of the song, and of the one before it, which stays for the moment until there is a new one. */
+        private Bitmap cover, before;
         private long all;
 
         void look() {
@@ -672,10 +723,24 @@ final class Ring {
             title = t;
             artist = a;
             all = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
-            if (same && cover != null) return;
-            cover = null;
+            if (!same) {
+                if (cover != null) before = cover;
+                cover = null;
+                searches = 0;
+            }
+            if (cover != null && !news) return;
+            news = false;
+            main.removeCallbacks(search);
+            Bitmap b = null;
             if (m != null) for (String k : new String[] {MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_DISPLAY_ICON})
-                if (cover == null) cover = m.getBitmap(k);
+                if (b == null) b = m.getBitmap(k);
+            if (b != null) {
+                if (cover == null || !cover.sameAs(b)) cover = b;
+                return;
+            }
+            // Spotify can name a song before it has its picture. Until then, the small one of its notification will do.
+            if (cover == null && CodeListener.instance != null) cover = CodeListener.instance.picture(SPOTIFY, title);
+            if (searches < 8) main.postDelayed(search, 400L * (searches + 1));
         }
 
         private boolean on() {
@@ -751,7 +816,7 @@ final class Ring {
         }
 
         @Override public Bitmap picture() {
-            return cover;
+            return cover == null && searches < 2 ? before : cover;
         }
 
         @Override public int icon() {
@@ -956,8 +1021,15 @@ final class Ring {
         private final Side a = new Side(), b = new Side();
         /** What is drawn: the thing before, until it has gone back into the camera. */
         private Thing shown;
-        /** 0 while it is hidden, 1 while there is a ring. */
-        private float there;
+        /** 0 while it is hidden, 1 while there is a ring; and how fast that changes. */
+        private float there, speed;
+        /** How far it is on its way into the camera, from 0 to 1, or -1. */
+        private float gulp = -1;
+        /** How far the finger has pulled the ring to the side, and how fast it swings back. */
+        private float aside, swing;
+        /** The phone's own bar, which is missing in full screen; its height. */
+        private boolean barThere;
+        private int barHeight;
         private long last;
         private Region touchable;
 
@@ -1007,6 +1079,28 @@ final class Ring {
             changed();
         }
 
+        /**
+         * Whether the phone's bar is there, or an app fills the whole screen and needs its top for itself. Android does not
+         * tell this to a window above the bar, so it is asked now and then, for as long as there is something to swipe.
+         */
+        private final Runnable lookAtBar = new Runnable() {
+            @Override public void run() {
+                removeCallbacks(this);
+                if (now == null || asleep()) {
+                    looking = false;
+                    return;
+                }
+                WindowInsets i = windows.getMaximumWindowMetrics().getWindowInsets();
+                boolean was = barThere;
+                barThere = i.isVisible(WindowInsets.Type.statusBars());
+                barHeight = i.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
+                looking = true;
+                postDelayed(this, 1500);
+                if (was != barThere) changed();
+            }
+        };
+        private boolean looking;
+
         /** Whether the last thing is still on its way back into the camera. */
         boolean leaving() {
             return there > 0 || a.out > 0 || b.out > 0;
@@ -1014,14 +1108,17 @@ final class Ring {
 
         void changed() {
             if (now != null) setContentDescription(now.says());
+            if (!looking && isAttachedToWindow()) lookAtBar.run();
             measure();
-            // The camera itself takes touches while there is anything, also when it is hidden: a swipe brings it back.
+            // The camera itself takes touches while there is anything, also when it is hidden: a tap or a swipe brings it
+            // back. The rest of the phone's bar takes swipes, but not for music that is only paused.
             float left = REACH, right = REACH;
             if (open && now != null) {
                 left = Math.max(left, a.to + a.end + 6);
                 right = Math.max(right, b.to + b.end + 6);
             }
             Region r = now == null ? new Region() : new Region(Math.round(x - left * dp), 0, Math.round(x + right * dp), Math.round(y + REACH * dp));
+            if (now != null && barThere && !asleep()) r.op(0, 0, 10_000, barHeight, Region.Op.UNION);
             if (getRootSurfaceControl() != null && !r.equals(touchable)) getRootSurfaceControl().setTouchableRegion(touchable = r);
             invalidate();
         }
@@ -1053,27 +1150,63 @@ final class Ring {
             boolean same = shown == now, out = open && same && !gone;
             settle(a, out ? a.to : 0, dt);
             settle(b, out ? b.to : 0, dt);
-            // The ring waits until both sides are back.
-            float goal = now != null && !gone && large == null ? 1 : a.out + b.out > 0 ? there : 0;
-            there = near(goal, there + (goal - there) * (1 - (float) Math.exp(-14 * dt)));
+            // The ring waits until both sides are nearly back.
+            float goal = now != null && !gone && large == null && !asleep() ? 1 : a.out + b.out > 3 ? there : 0;
+            come(goal, dt);
             Music m = same && shown instanceof Music i ? i : null;
-            boolean sounds = m != null && !gone && large == null && Sound.permitted(service);
+            boolean sounds = m != null && !gone && large == null && there > 0 && Sound.permitted(service);
             float room = ring + (sounds && m.on() ? 5.2f : 3.6f);
             body = near(room, body + (room - body) * (1 - (float) Math.exp(-12 * dt)));
 
             float[] notes = sounds ? sound.levels(m.on(), Math.min(dt, 0.05f)) : null;
             if (there > 0) {
                 c.save();
-                c.translate(x, y);
+                c.translate(x + aside * dp, y);
                 c.scale(dp, dp);
                 draw(c, notes, dt);
                 c.restore();
             }
             if (!sounds && !(onCard instanceof Music)) sound.stop();
 
-            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || body != room || !same || notes != null && notes[0] > 0.01f;
+            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || notes != null && notes[0] > 0.01f;
             if (moving || there > 0 && shown.next() == 1) postInvalidateOnAnimation();
             else if (there > 0) postInvalidateDelayed(shown.next());
+        }
+
+        /** The ring springs out of the camera. On its way back it stretches a little first, and is then pulled in. */
+        private void come(float goal, float dt) {
+            if (dt > 1) {
+                there = goal;
+                speed = aside = swing = 0;
+                gulp = -1;
+                return;
+            }
+            for (int i = 0; i < 4 && !moved; i++) {
+                swing += (-aside * 520 - swing * 26) * dt / 4;
+                aside += swing * dt / 4;
+            }
+            if (!moved && Math.abs(aside) < 0.05f && Math.abs(swing) < 1) aside = swing = 0;
+            if (goal == 1) {
+                gulp = -1;
+                for (int i = 0; i < 4; i++) {
+                    speed += ((1 - there) * 420 - speed * 23) * dt / 4;
+                    there += speed * dt / 4;
+                }
+                if (Math.abs(1 - there) < 0.01f && Math.abs(speed) < 0.1f) {
+                    there = 1;
+                    speed = 0;
+                }
+            } else if (goal == 0 && there > 0) {
+                speed = 0;
+                if (large != null) there = Math.max(0, there - dt * 9); // the card grows out of it
+                else {
+                    gulp = Math.max(0, gulp) + dt / 0.45f;
+                    if (gulp >= 1) {
+                        there = 0;
+                        gulp = -1;
+                    }
+                }
+            }
         }
 
         private void settle(Side s, float goal, float dt) {
@@ -1089,7 +1222,11 @@ final class Ring {
 
         private void draw(Canvas c, float[] notes, float dt) {
             // While it comes and goes, the ring slides out of the camera and back behind it.
-            float size = hole / body + (1 - hole / body) * there;
+            float size = hole / body + (1 - hole / body) * (there > 1 ? 1 + (there - 1) * 1.6f : there);
+            if (gulp >= 0) {
+                float back = (gulp - 0.35f) / 0.65f;
+                size *= back < 0 ? 1 + 0.2f * (float) Math.sin(gulp / 0.35f * Math.PI / 2) : 1.2f + (0.7f * hole / body - 1.2f) * back * back * back;
+            }
             shape.rewind();
             half(a, b, 1);
             half(b, a, -1);
@@ -1106,6 +1243,7 @@ final class Ring {
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
             float part = shown.part();
+            if (gulp >= 0) part += (1 - part) * Math.min(1, gulp / 0.3f); // all of it goes in its colour
             if (notes == null) {
                 paint.setStrokeWidth(2.6f);
                 paint.setColor(TRACK);
@@ -1217,9 +1355,9 @@ final class Ring {
             c.restore();
         }
 
-        // ---- Touch: a tap on the camera opens or closes it, holding it shows the card, and pulling down still opens the
-        // notifications. Swiping right on the camera goes to the next thing, and past the last one hides it all; swiping
-        // left goes back.
+        // ---- Touch: a tap on the camera opens or closes it, and holding it shows the card. Anywhere along the phone's bar,
+        // swiping right goes to the next thing, and past the last one hides it all; swiping left goes back. Pulling down
+        // still opens the notifications.
 
         private final Runnable held = () -> {
             moved = true; // so that letting go does nothing more
@@ -1241,29 +1379,32 @@ final class Ring {
                 downY = e.getRawY();
                 moved = pulled = false;
                 float at = (e.getX() - x) / dp;
-                pressed = !open ? 0 : at < -22 && now.left() != 0 ? 1 : at > 22 && now.right() != 0 ? 2 : 0;
+                pressed = !open ? 0 : at < -22 && at > -a.to - a.end - 6 && now.left() != 0 ? 1 : at > 22 && at < b.to + b.end + 6 && now.right() != 0 ? 2 : 0;
                 onCamera = pressed == 0 && Math.abs(at) <= REACH;
                 if (open) main.removeCallbacks(shut);
-                if (pressed == 0 && !gone) postDelayed(held, 500);
+                if (onCamera) postDelayed(held, 500);
             } else if (what == MotionEvent.ACTION_MOVE) {
                 if (!moved && Math.hypot(dx, dy) > ViewConfiguration.get(service).getScaledTouchSlop()) {
                     moved = true;
                     pressed = 0;
                     removeCallbacks(held);
                 }
+                if (moved && large == null && Math.abs(dx) > Math.abs(dy)) aside = 6 * (float) Math.tanh(dx / dp / 60);
                 if (moved && large == null && dy > 24 * dp && dy > Math.abs(dx)) pull();
             } else if (what == MotionEvent.ACTION_UP || what == MotionEvent.ACTION_CANCEL) {
                 int button = pressed;
                 pressed = 0;
                 removeCallbacks(held);
+                boolean swiped = moved;
+                moved = false; // lets the ring swing back
                 if (large != null) return true;
                 if (open) open(true, now instanceof Timer i && i.over() ? 0 : 6000);
                 // Android takes a pull from the top edge away at some point, which can be before it has gone far enough here.
                 if (what == MotionEvent.ACTION_CANCEL && dy > 8 * dp && dy > Math.abs(dx)) pull();
                 if (what == MotionEvent.ACTION_UP && !pulled) {
-                    if (!moved) tap(button);
+                    if (!swiped) tap(button);
                     else if (Math.abs(dx) > Math.abs(dy)) {
-                        if (onCamera && Math.abs(dx) > 20 * dp) turn(dx > 0 ? 1 : -1);
+                        if (Math.abs(dx) > 20 * dp) turn(dx > 0 ? 1 : -1);
                     } else if (dy < -14 * dp) open(false, 0);
                 }
             }
@@ -1279,7 +1420,7 @@ final class Ring {
         }
 
         private void tap(int button) {
-            if (gone || button == 0 && !onCamera) return;
+            if (button == 0 && !onCamera) return;
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
             // The side of the button gives way, and springs back.
             if (button == 1) {
@@ -1288,13 +1429,17 @@ final class Ring {
             } else if (button == 2) {
                 b.speed -= 230;
                 now.pressRight();
-            } else open(!open, 6000);
+            } else {
+                gone = false;
+                open(!open, 6000);
+            }
         }
 
         /** 1 goes on, 1 more after the last thing hides it, and -1 comes back. */
         private void turn(int way) {
-            int i = gone ? things.size() - 1 : things.indexOf(now) + way;
-            if (gone ? way > 0 : i < 0) return;
+            boolean hidden = gone || asleep();
+            int i = gone ? things.size() - 1 : things.indexOf(now) + (hidden ? 0 : way);
+            if (hidden ? way > 0 : i < 0) return;
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             gone = i >= things.size();
             if (gone) open(false, 0);

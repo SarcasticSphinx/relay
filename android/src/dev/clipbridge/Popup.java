@@ -102,6 +102,10 @@ final class Popup {
     }
 
     /** Leaves without a word, because the user cancelled the file. */
+    boolean open() {
+        return card != null;
+    }
+
     void dismiss(Object key) {
         if (card != null && card.key == key) card.leave();
     }

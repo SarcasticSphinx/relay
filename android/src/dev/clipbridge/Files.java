@@ -88,6 +88,9 @@ final class Files {
         boolean aside;
         /** Its card was put away, and it went on around the camera. */
         boolean ring;
+        /** It has been on the screen for long enough, and goes on where nobody sees it. Until when it may be there. */
+        boolean late;
+        long until;
         /** Moves it directly; null over Bluetooth. */
         volatile FileWire wire;
         volatile long moved;
@@ -157,6 +160,8 @@ final class Files {
     private final Notices notices;
     /** Until then, the next file of a batch whose card was put away goes straight to the notifications. */
     private long asideUntil;
+    private static final long LIFE = 60_000;
+    private long lateUntil;
     /** Tells about the last file of a batch whose card was put away. */
     private Runnable lastly;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -764,11 +769,32 @@ final class Files {
         lastly = null;
         f.markAt = SystemClock.elapsedRealtime();
         main.postDelayed(() -> notice(f), 700); // a small file is there sooner than that
+        if (SystemClock.elapsedRealtime() < lateUntil || other != null && other.late) {
+            f.aside = f.late = true; // one more of those that have been shown for long enough
+            return;
+        }
+        limit(f);
         if (!unlocked() || asking != null || SystemClock.elapsedRealtime() < asideUntil || other != null && (other.aside || other.ring)) aside(f);
         else {
             service.ring.shrink();
             popup().start(f, f.name, f == incoming, mac(f), f.size);
         }
+    }
+
+    boolean cardOpen() {
+        return popup != null && popup.open();
+    }
+
+    /** However long a file takes, it is on the screen for a minute at most. */
+    private void limit(Item f) {
+        f.until = SystemClock.elapsedRealtime() + LIFE;
+        main.postDelayed(() -> {
+            if (f.over || f.aside || SystemClock.elapsedRealtime() < f.until - 100) return;
+            f.ring = false;
+            f.aside = f.late = true;
+            service.ring.fileGone(f);
+            popup().dismiss(f);
+        }, LIFE);
     }
 
     private String mac(Item f) {
@@ -790,6 +816,7 @@ final class Files {
         else {
             popup().start(f, f.name, incoming, mac(f), f.size);
             popup().progress(f, f.moved);
+            limit(f);
         }
         return true;
     }
@@ -820,6 +847,7 @@ final class Files {
 
     private void notMoving(Item f) {
         f.showing = false;
+        if (f.late) lateUntil = SystemClock.elapsedRealtime() + 5000;
         if (f.aside || f.ring) asideUntil = SystemClock.elapsedRealtime() + 5000;
         notices.progressOver(f.source == null);
     }
