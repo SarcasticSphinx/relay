@@ -2,6 +2,7 @@ package dev.clipbridge;
 
 import android.app.KeyguardManager;
 import android.content.ContentResolver;
+import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
@@ -11,6 +12,7 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.wifi.WifiManager;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -142,6 +144,23 @@ final class Files {
     Files(ClipService service) {
         this.service = service;
         notices = new Notices(service);
+    }
+
+    /** Removes what is left of a file if Relay was closed while receiving it. */
+    void start() {
+        if (incoming != null) return;
+        receiving.execute(() -> {
+            Bundle query = new Bundle();
+            query.putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_ONLY);
+            query.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaStore.Downloads.OWNER_PACKAGE_NAME + " = ?");
+            query.putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, new String[] {service.getPackageName()});
+            ContentResolver files = service.getContentResolver();
+            try (Cursor c = files.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, new String[] {MediaStore.Downloads._ID}, query, null)) {
+                while (c != null && c.moveToNext()) files.delete(ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)), null, null);
+            } catch (RuntimeException e) {
+                Log.w(TAG, "unfinished files: " + e.getClass().getSimpleName());
+            }
+        });
     }
 
     // ---- Phone to Mac

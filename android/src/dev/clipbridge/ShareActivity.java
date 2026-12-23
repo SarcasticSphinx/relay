@@ -337,8 +337,8 @@ public class ShareActivity extends Activity implements Visit.Screen {
         start("Send with Relay");
         summary = ui.text(what(), 14, "variable-body-medium", R.color.summary);
         summary.setPadding(ui.dp(8), 0, ui.dp(8), ui.dp(16));
-        summary.setSingleLine();
-        summary.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        summary.setMaxLines(2);
+        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
         page.addView(summary);
         list = new FrameLayout(this);
         page.addView(list);

@@ -33,6 +33,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 import java.util.Locale;
@@ -52,6 +53,9 @@ final class Popup {
     /** A soft spring that goes about 2% too far. */
     private static final Interpolator OPEN = t -> t >= 1 ? 1 : (float) (1 - Math.exp(-7.2 * t) * (Math.cos(5.8 * t) + 7.2 / 5.8 * Math.sin(5.8 * t)));
 
+    /** The way back: quick enough at first to carry on from the finger. */
+    private static final Interpolator BACK = new PathInterpolator(0.3f, 0.25f, 0.45f, 1);
+
     private final AccessibilityService service;
     private final WindowManager windows;
     private final Ui ui;
@@ -64,6 +68,15 @@ final class Popup {
         this.onHidden = onHidden;
         windows = service.getSystemService(WindowManager.class);
         ui = new Ui(service);
+    }
+
+    /** As much of the start of a name as fits, which tells files of one series apart, and always its ending. */
+    static CharSequence shorten(String name, TextPaint paint, float width) {
+        if (paint.measureText(name) <= width) return name;
+        int dot = name.lastIndexOf('.');
+        String ending = dot <= 0 || name.length() - dot > 8 ? "" : name.substring(dot + 1);
+        CharSequence start = TextUtils.ellipsize(name, paint, width - paint.measureText(ending), TextUtils.TruncateAt.END);
+        return start + ending;
     }
 
     /** Shows a file that starts moving; `key` stands for it in the other calls. */
@@ -91,7 +104,7 @@ final class Popup {
     void finished(Object key, String name, boolean incoming, String mac, long size, String detail, Runnable open, Runnable folder) {
         Card c = show();
         c.begin(key, name, incoming, mac, size);
-        c.finish(detail, open, folder);
+        c.arrived(detail, open, folder);
     }
 
     /** The file has arrived. With `open` and `folder` the card offers both and stays a while. */
@@ -157,6 +170,8 @@ final class Popup {
         private int margin, corner, tight, top, height;
         /** The finger's way, and how far the card has followed it. */
         private float downY, dragY;
+        /** The lowest point of the card on its way out, so that it only ever moves up. */
+        private float lowest = Float.MAX_VALUE;
         private boolean dragging;
         private VelocityTracker speed;
         private Runnable openFile, openFolder;
@@ -351,6 +366,21 @@ final class Popup {
             invalidate();
         }
 
+        /** Shows at once what finish() leads to. The bar has nothing left to tell. */
+        void arrived(String detail, Runnable open, Runnable folder) {
+            this.detail = detail;
+            openFile = open;
+            openFolder = folder;
+            moved = size;
+            shown = done = 1;
+            grown = open == null ? 0 : 1;
+            state = State.DONE;
+            fit();
+            performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            setContentDescription(name + ". " + detail);
+            stay(open == null ? 2500 : 10000);
+        }
+
         void problem(String s) {
             key = null;
             name = s;
@@ -382,8 +412,9 @@ final class Popup {
             invalidate();
         }
 
+        /** Also in the moment before a new window is on the screen, when isAttachedToWindow() is still false. */
         private void fit() {
-            if (isAttachedToWindow()) windows.updateViewLayout(this, place());
+            if (getParent() != null) windows.updateViewLayout(this, place());
         }
 
         /** The bar has filled: the check mark appears, and for a received file the card opens further to show what to do with it. */
@@ -422,9 +453,10 @@ final class Popup {
             closing = true;
             key = null;
             opening.cancel();
+            if (settling != null) settling.cancel();
             ValueAnimator a = ValueAnimator.ofFloat(open, 0);
-            a.setDuration(380);
-            a.setInterpolator(Ui.EASE);
+            a.setDuration(460);
+            a.setInterpolator(BACK);
             a.addUpdateListener(v -> {
                 open = (float) v.getAnimatedValue();
                 invalidate();
@@ -479,9 +511,15 @@ final class Popup {
 
         @Override protected void onDraw(Canvas c) {
             step();
-            c.translate(0, dragY);
             float pillW = ui.dp(96), pillH = ui.dp(34), wide = cardWidth();
             float w = pillW + (wide - pillW) * open, h = pillH + (height + ui.dp(EXTRA) * grown - pillH) * open, y = -pillH - ui.dp(4) + (margin + pillH + ui.dp(4)) * Math.min(1, open * 1.6f);
+            float drag = dragY;
+            if (closing) {
+                // From where the finger left it, back into the camera.
+                drag = Math.min(dragY * open, lowest - y - h);
+                lowest = y + h + drag;
+            }
+            c.translate(0, drag);
             float x = (getWidth() - w) / 2, round = corner + (tight - corner) * Math.min(1, grown), r = Math.min(h / 2, pillH / 2 + (round - pillH / 2) * Math.min(1, open));
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(CARD);
@@ -492,7 +530,7 @@ final class Popup {
             c.drawRoundRect(x, y, x + w, y + h, r, r, paint);
             paint.setStyle(Paint.Style.FILL);
             float visible = Math.max(0, Math.min(1, (open - 0.55f) / 0.35f));
-            children((getWidth() - wide) / 2, y + top + dragY, wide, visible);
+            children((getWidth() - wide) / 2, y + top + drag, wide, visible);
             if (visible == 0) return;
             c.saveLayerAlpha(x, y, x + w, y + h, Math.round(255 * visible));
             c.translate((getWidth() - wide) / 2, y + top);
@@ -502,7 +540,8 @@ final class Popup {
 
         /** Moves the buttons with the card. */
         private void children(float x, float y, float wide, float visible) {
-            float a = visible * Math.max(0, Math.min(1, (grown - 0.35f) / 0.5f)), up = y + ui.dp(54) + ui.dp(10) * (1 - Math.min(1, grown));
+            // Only once the card is wide enough for them.
+            float a = visible * Math.max(0, Math.min(1, (open - 0.9f) / 0.1f)) * Math.max(0, Math.min(1, (grown - 0.35f) / 0.5f)), up = y + ui.dp(54) + ui.dp(10) * (1 - Math.min(1, grown));
             put(openButton, x + ui.dp(BUTTON_SIDE), up, a);
             put(folderButton, x + wide - ui.dp(BUTTON_SIDE) - folderButton.getWidth(), up, a);
         }
@@ -574,7 +613,7 @@ final class Popup {
             c.drawText(percent, right - text.measureText(percent), row + ui.dp(6), text);
             text.setAlpha(255);
             text.setFontFeatureSettings(null);
-            CharSequence title = TextUtils.ellipsize(name, text, right - left - (used + gap) * (1 - d), TextUtils.TruncateAt.MIDDLE);
+            CharSequence title = shorten(name, text, right - left - (used + gap) * (1 - d));
             c.drawText(title, 0, title.length(), left, row - ui.dp(3), text);
             text.setTypeface(plain);
             text.setTextSize(sp(14));

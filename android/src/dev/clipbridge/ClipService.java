@@ -77,6 +77,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         windows = getSystemService(WindowManager.class);
         prefs = getSharedPreferences("clipbridge", MODE_PRIVATE);
         bluetooth = new PhoneLink(this, this);
+        files.start();
         registerReceiver(bluetoothChanged, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED));
         ringer = new Ringer(this, prefs, this::macName, this::statusChanged);
         registerReceiver(batteryChanged, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
