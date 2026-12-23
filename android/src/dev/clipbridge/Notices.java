@@ -71,7 +71,7 @@ final class Notices {
     void progress(boolean incoming, String file, String name, long moved, long size, double speed, boolean lost) {
         int id = incoming ? INCOMING : OUTGOING;
         Notification.Builder b = builder(MOVING).setContentTitle(name)
-                .setContentText(Popup.sizes(moved, size) + (lost ? " · Waiting for Wi-Fi" : speed > 0 ? " · " + Popup.size(speed) + "/s" : ""))
+                .setContentText(Popup.sizes(moved, size) + (lost ? " · Reconnecting…" : speed > 0 ? " · " + Popup.size(speed) + "/s" : ""))
                 .setSubText(incoming ? "Receiving" : "Sending").setOngoing(true)
                 .setProgress(1000, size == 0 ? 0 : (int) (1000 * moved / size), false).setShowWhen(false)
                 .setCategory(Notification.CATEGORY_PROGRESS).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)

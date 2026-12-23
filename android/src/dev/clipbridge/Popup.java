@@ -524,7 +524,7 @@ final class Popup {
         void waiting(boolean now) {
             if (now == lost) return;
             lost = now;
-            if (lost) announceForAccessibility("Waiting for Wi-Fi");
+            if (lost) announceForAccessibility("Reconnecting");
             invalidate();
         }
 
@@ -764,7 +764,7 @@ final class Popup {
             text.setTextSize(sp(14));
             text.setColor(DETAIL);
             text.setFontFeatureSettings("tnum");
-            String second = state == State.DONE ? size(size) + " · " + detail : (lost ? "Waiting for Wi-Fi" : verb) + " · " + sizes((double) shown * size, size);
+            String second = state == State.DONE ? size(size) + " · " + detail : (lost ? "Reconnecting…" : verb) + " · " + sizes((double) shown * size, size);
             CharSequence line = TextUtils.ellipsize(second, text, right - left - (used + gap) * (1 - d), TextUtils.TruncateAt.END);
             c.drawText(line, 0, line.length(), left, row + ui.dp(16), text);
             text.setFontFeatureSettings(null);

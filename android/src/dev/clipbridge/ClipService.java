@@ -52,6 +52,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     final Link link = new Link(this);
     final Files files = new Files(this);
     Guests guests;
+    final Direct direct = new Direct(this);
     PhoneLink bluetooth;
     String code;
 
@@ -112,6 +113,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             screenshots = null;
             worker.shutdown();
             guests.stop();
+            direct.end();
             files.stop();
             bluetooth.stop();
             closeReader();

@@ -34,7 +34,8 @@ final class Link {
         static let hello: UInt8 = 0x10, notReady: UInt8 = 0x11, sealed: UInt8 = 0x20 }
     enum Inner { static let auth: UInt8 = 1, clip: UInt8 = 2, ack: UInt8 = 3, code: UInt8 = 4, codeAck: UInt8 = 5,
         status: UInt8 = 6, ring: UInt8 = 7, findable: UInt8 = 8, name: UInt8 = 9, picture: UInt8 = 10, part: UInt8 = 11,
-        file: UInt8 = 12, place: UInt8 = 13, fileResult: UInt8 = 14, filePart: UInt8 = 15 }
+        file: UInt8 = 12, place: UInt8 = 13, fileResult: UInt8 = 14, filePart: UInt8 = 15,
+        network: UInt8 = 16, networkIs: UInt8 = 17 }
     static let version: UInt8 = 1
     static let maxAge: TimeInterval = 3600
     static let maxTextBytes = 512 * 1024, maxPictureBytes = 4 << 20
@@ -270,7 +271,7 @@ final class Link {
                 host.applyCode(code)
             }
             try sendSealed(Data([Inner.codeAck]) + p[1..<5])
-        case .some(let type) where type >= Inner.file && type <= Inner.filePart: host.onFileMessage(type, Data(p.dropFirst()))
+        case .some(let type) where type >= Inner.file && type <= Inner.networkIs: host.onFileMessage(type, Data(p.dropFirst()))
         case Inner.name where p.count > 1:
             if let name = String(data: p.dropFirst(), encoding: .utf8) { host.phoneName(name) }
         case Inner.findable where p.count == 2: host.beFindable(p[1] == 1)

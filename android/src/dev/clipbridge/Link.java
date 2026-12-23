@@ -37,7 +37,8 @@ final class Link {
     static final byte PAIR_COMMIT = 1, PAIR_PHONE = 2, PAIR_REVEAL = 3, PAIR_REJECT = 5;
     static final byte HELLO = 0x10, NOT_READY = 0x11, SEALED = 0x20;
     static final byte IN_AUTH = 1, IN_CLIP = 2, IN_ACK = 3, IN_CODE = 4, IN_CODE_ACK = 5, IN_STATUS = 6, IN_RING = 7, IN_FINDABLE = 8, IN_NAME = 9,
-            IN_PICTURE = 10, IN_PART = 11, IN_FILE = 12, IN_WHERE = 13, IN_FILE_RESULT = 14, IN_FILE_PART = 15;
+            IN_PICTURE = 10, IN_PART = 11, IN_FILE = 12, IN_WHERE = 13, IN_FILE_RESULT = 14, IN_FILE_PART = 15,
+            IN_NETWORK = 16, IN_NETWORK_IS = 17;
     static final byte VERSION = 1;
     static final long MAX_AGE_MS = 60 * 60 * 1000;
     static final long MAX_CODE_AGE_MS = 5 * 60 * 1000;
@@ -297,7 +298,7 @@ final class Link {
             sendSealed(ByteBuffer.allocate(5).put(IN_ACK).putInt(incomingId).array());
         } else if (type == IN_CODE_ACK) {
             if (b.getInt() == loginCodeId) loginCode = null;
-        } else if (type >= IN_FILE && type <= IN_FILE_PART) {
+        } else if (type >= IN_FILE && type <= IN_NETWORK_IS) {
             host.onFileMessage(type, Arrays.copyOfRange(plain, 1, plain.length));
         } else if (type == IN_RING) {
             host.ring(b.get() == 1);

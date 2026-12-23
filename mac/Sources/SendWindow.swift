@@ -287,7 +287,10 @@ private struct DeliveryFooter: View {
                 Text("Only send if it’s the same. The phone has to accept, too.").foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
-                if let text { Text(text).foregroundStyle(failed ? .primary : .secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true) }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let text { Text(text).foregroundStyle(failed ? .primary : .secondary).monospacedDigit().fixedSize(horizontal: false, vertical: true) }
+                    if let hint = delivery.hint, !delivery.isOver { Text(hint).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                }
                 Spacer(minLength: 8)
                 if case .comparing = delivery.state {
                     Button("Cancel") { delivery.cancel() }
@@ -310,7 +313,7 @@ private struct DeliveryFooter: View {
         case .connecting: return "Connecting to \(delivery.phone)…"
         case .comparing: return nil
         case .waiting(let what): return what
-        case .moving: return (delivery.lost ? "Waiting for Wi-Fi. " : "") + "\(SendModel.bytes(delivery.moved)) of \(SendModel.bytes(delivery.size))"
+        case .moving: return (delivery.lost ? "Reconnecting… " : "") + "\(SendModel.bytes(delivery.moved)) of \(SendModel.bytes(delivery.size))"
         case .sent: return "Sent to \(delivery.phone)."
         case .cancelled: return "Cancelled. Click a phone to send."
         case .failed(let why): return why

@@ -153,6 +153,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     /// Opening the app again from Applications or Spotlight: pair if needed, otherwise show the menu.
+    func applicationWillTerminate(_ notification: Notification) { files.quit() }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if pairingKey == nil || pairing { showPairing() } else { statusItem.button?.performClick(nil) }
         return false

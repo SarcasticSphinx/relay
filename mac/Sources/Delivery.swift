@@ -18,6 +18,8 @@ final class Delivery: ObservableObject {
     var done: UInt64 = 0
     /// The connection is lost, and the phone is looking for this Mac again.
     @Published private(set) var lost = false
+    /// What would make it faster.
+    @Published var hint: String?
     var onChange: () -> Void = {}
     /// The user says that the phone shows the same code.
     var confirm: () -> Void = {}
@@ -48,6 +50,6 @@ final class Delivery: ObservableObject {
     var line: String {
         let what = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
         if case .waiting(let why) = state { return why }
-        return "Sending \(what) to \(phone)" + (state == .moving ? ": \(Int(part * 100))%\(lost ? ", waiting for Wi-Fi" : "")" : "")
+        return "Sending \(what) to \(phone)" + (state == .moving ? ": \(Int(part * 100))%\(lost ? ", reconnecting" : "")" : "")
     }
 }

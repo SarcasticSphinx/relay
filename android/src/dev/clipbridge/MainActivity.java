@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests;
+        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -60,6 +60,8 @@ public class MainActivity extends Activity {
             s.screenshots = service.sendsScreenshots();
             s.guests = service.guests.isOn();
             s.remembersGuests = service.guests.remembers();
+            s.directPermitted = Direct.permitted(c);
+            s.direct = Direct.allowed(c);
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -67,7 +69,7 @@ public class MainActivity extends Activity {
 
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
-                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + code + devices;
+                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + " " + code + devices;
         }
     }
 
@@ -79,7 +81,7 @@ public class MainActivity extends Activity {
     private String shown, screen, actionsShown;
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
-    private boolean pairAgain, guide, permissionRefused, smsRefused, photosRefused, resumed;
+    private boolean pairAgain, guide, permissionRefused, smsRefused, photosRefused, directRefused, resumed;
     /** Shown while linking for WhatsApp codes, or when it failed. */
     private String whatsAppNote;
 
@@ -134,7 +136,7 @@ public class MainActivity extends Activity {
         State s = State.read(this);
         boolean pairing = s.permitted && s.running && s.bluetoothOn && s.code == null && (!s.paired || pairAgain);
         ClipService.pairingScreenOpen = pairing && resumed;
-        String now = s + " " + pairAgain + guide + permissionRefused + smsRefused + photosRefused + whatsAppNote;
+        String now = s + " " + pairAgain + guide + permissionRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
         if (now.equals(shown)) return;
         shown = now;
 
@@ -238,6 +240,15 @@ public class MainActivity extends Activity {
                     // Android asks once; after that only its own settings can change this.
                     if (!Notices.prepare(this)) startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                }));
+        rows.add(new Ui.Row(R.drawable.ic_direct, Ui.CYAN, Ui.ON_CYAN, "Fast without shared Wi-Fi",
+                s.direct ? "Your phone and Mac connect directly" : s.directPermitted ? "Turn on location to use this"
+                        : directRefused ? "Allow precise location in Permissions first" : "Android asks for location, which Relay never uses")
+                .toggle(s.direct).onClick(v -> {
+                    // Android takes a permission back only in its own settings.
+                    if (s.direct || directRefused) openAppSettings();
+                    else if (s.directPermitted) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                    else requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 5);
                 }));
         rows.add(new Ui.Row(R.drawable.ic_mac, Ui.PURPLE, Ui.ON_PURPLE, "Receive from other Macs", "Macs on your Wi-Fi can ask to send files")
                 .toggle(s.guests).onClick(v -> {
@@ -480,6 +491,8 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         if (request == 2) {
             smsRefused = checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED;
+        } else if (request == 5) {
+            directRefused = !Direct.permitted(this);
         } else if (request == 4) {
             photosRefused = !ClipService.photosAllowed(this);
             if (ClipService.instance != null) ClipService.instance.watchScreenshots();
