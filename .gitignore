@@ -1,0 +1,15 @@
+# Tools and results
+android-sdk/
+build/
+/Relay/
+.DS_Store
+.claude/
+
+# Private: whoever has these can make apps that pass as this Relay
+signing.keystore
+signing.keychain-db
+signing.password
+pairing.key
+
+# Lock files that macOS leaves next to a keychain
+.fl*

@@ -1,0 +1,45 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Relay Guide</title>
+<style>
+@page{size:A4;margin:16mm 17mm}*{box-sizing:border-box;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{font:10.5pt/1.45 -apple-system,"Helvetica Neue",Arial,sans-serif;color:#1b1c22;margin:0}
+.top{display:flex;align-items:center;gap:14px;margin:0 0 14px}.icon{width:46px;height:46px}h1{font-size:25pt;letter-spacing:-.02em;margin:0}
+h2{font-size:17pt;letter-spacing:-.01em;margin:20px 0 9px;break-after:avoid}h3{font-size:12.5pt;margin:0 0 4px}
+h3 b{display:inline-grid;place-items:center;width:23px;height:23px;border-radius:50%;background:#3f5fb0;color:#fff;font-size:10.5pt;margin-right:9px}
+p{margin:0 0 7px}.step{display:grid;grid-template-columns:62mm 1fr;gap:7mm;align-items:center;margin:0 0 4mm;break-inside:avoid}
+.step>svg{width:100%;background:#ededf6;border-radius:18px}.card{background:#ededf6;border-radius:18px;padding:14px 18px;margin:0 0 5mm;break-inside:avoid}
+.card p:last-child,li:last-child{margin-bottom:0}ul{margin:0;padding-left:18px}li{margin:0 0 5px}.new{break-before:page;margin-top:0}
+code{font:10pt Menlo,monospace;background:#fff;border-radius:6px;padding:2px 6px}dt{font-weight:600;margin-top:9px}dt:first-child{margin-top:0}dd{margin:0}a{color:#3f5fb0}
+</style>
+<div class="top">{{icon}}<h1>Relay setup guide</h1></div>
+<div class="card"><h3>What you need</h3><ul>
+<li>A Mac with macOS 14 or later.</li><li>An Android phone with Android 14 or later. Relay was made and tested on a Pixel with Android 17. On other brands, copying from the phone may not work.</li>
+<li>Bluetooth on both. You don’t need internet or an account. Files larger than 3 MB also need both devices on the same Wi-Fi.</li><li>The files <b>Relay for Mac.dmg</b> and <b>Relay for Android.apk</b>, which come with this guide.</li></ul></div>
+<h2>Part 1: The Mac</h2>
+{{step|1|drag|Install Relay|<p>Open <b>Relay for Mac.dmg</b> and drag Relay onto Applications. Then open Relay from Applications.</p>}}
+{{step|2|gate|Allow it to open|<p>The first time, macOS blocks Relay because it isn’t registered with Apple. Only continue if you trust the person who gave it to you.</p><p>Go to <b>System Settings &gt; Privacy &amp; Security</b>, scroll down and click <b>Open Anyway</b>.</p>}}
+{{step|3|open|Find it in the menu bar|<p>Click <b>Allow</b> when Relay asks to use Bluetooth. The pairing window opens by itself.</p><p>If you closed it, click Relay’s icon at the top of the screen and choose <b>Pair with phone</b>.</p>}}
+<h2 class="new">Part 2: The phone</h2>
+<div class="card"><h3>Installing the app</h3><p>Relay isn’t on Google Play. Android’s protection against scams is likely to refuse it if you open <b>Relay for Android.apk</b> on the phone, because Relay asks to read the clipboard and login codes. Installing with a cable, as in step 4, is the way that was tested.</p><p>Only do this on your own phone, and only if you trust the person who gave you Relay.</p></div>
+{{step|4|cable|Install with a cable|<p>On the phone, open <b>Settings &gt; About phone</b> and tap <b>Build number</b> seven times. In <b>System &gt; Developer options</b>, turn on <b>USB debugging</b>. Connect the phone to the Mac and allow it.</p><p>Download <a href="https://developer.android.com/tools/releases/platform-tools">Platform Tools</a> from Google. In Terminal, go to that folder and type <code>./adb install</code>, a space, then drag the .apk file in and press Return.</p><p>Turn USB debugging off afterwards.</p>}}
+{{step|5|access|Give Relay access|<p>Open Relay and tap <b>Allow</b> for nearby devices.</p><p>Then tap <b>Open Accessibility</b>, choose <b>Relay</b> and turn it on. This lets Relay run in the background and notice when you copy text.</p>}}
+{{step|6|restricted|If the setting is restricted|<p>Android may say the setting is restricted. If it does, go to <b>Settings &gt; Apps &gt; Relay</b>, tap <b>⋮</b> at the top and choose <b>Allow restricted settings</b>. Then repeat step 5.</p>}}
+<h2 class="new">Part 3: Connect them</h2>
+{{step|7|near|Keep both close|<p>Turn on Bluetooth on both. Open Relay on the phone and on the Mac, and leave both open.</p>}}
+{{step|8|code|Compare the codes|<p>The same six digits appear on both. If they match, choose <b>It matches</b> on the phone and on the Mac. If they don’t, choose <b>It’s different</b> and try again.</p>}}
+{{step|9|copy|Copy and paste|<p>Copy text on one and paste it on the other. You can close Relay. The two reconnect by themselves whenever both are on and nearby.</p>}}
+{{step|10|share|Send a screenshot|<p>On the phone, choose <b>Share</b> on a screenshot or any other picture, then <b>Relay</b>. Paste it on the Mac. To send every new screenshot by itself, turn on <b>New screenshots</b> in the phone app and allow all photos.</p><p>On the Mac, copy a screenshot with <b>Control-Shift-Command-4</b> and paste it on the phone.</p>}}
+{{step|11|files|Send a file|<p>On the Mac, drop a file on Relay’s icon in the menu bar, or right-click it in Finder and choose <b>Send with Relay</b>. On the phone, choose <b>Share</b>, then <b>Relay</b>. There is nothing to accept: files arrive in <b>Downloads</b>.</p><p>The phone has to be unlocked. If it isn’t, the file waits until you unlock it.</p>}}
+<h2 class="new">Login codes</h2><p>Relay can put login codes from text messages and WhatsApp on the Mac’s clipboard. Both are off until you turn them on in the phone app, and Android asks for permission each time. A code replaces what is on the Mac’s clipboard.</p>
+<h2>Finding the phone</h2><p>Click Relay’s icon on the Mac to see the phone’s battery level or make it ring, even in silent mode. Tap <b>Found it</b> on the phone to stop.</p>
+<h2>Good to know</h2>
+<div class="card"><h3>Privacy</h3><ul><li>Everything goes directly between the phone and the Mac over Bluetooth or, for files, your own Wi-Fi. It is encrypted with a key only those two have, and nothing goes through the internet.</li><li>Relay sends copied text and pictures, the files you choose, and the login codes and screenshots you turned on. It never sends your messages and keeps no history. The phone keeps only the last picture from the Mac, so that you can paste it.</li><li>With <b>New screenshots</b> on, Android lets Relay see all photos, but it only opens those in the Screenshots folder. Anything private in a screenshot is sent too.</li><li>Pictures are sent without their location and other details.</li><li>Text that a password manager marks as private is not shared.</li><li>A phone works with one Mac at a time. Pairing another replaces the first.</li></ul></div>
+<div class="card"><h3>If something doesn’t work</h3><dl>
+<dt>The Mac can’t find the phone</dt><dd>Check that Bluetooth is on for both, and that Relay is open on the phone and shows “Pair with your Mac”.</dd>
+<dt>The phone shows “Not nearby or asleep”</dt><dd>Wake the Mac and bring the two closer. Check that Relay’s icon is in the Mac’s menu bar.</dd>
+<dt>The Mac keeps asking about pasting</dt><dd>Click Relay’s icon, choose <b>Allow clipboard access</b> and set Relay to always allow.</dd>
+<dt>Copies from the phone don’t arrive</dt><dd>In Accessibility, turn Relay off and on again.</dd>
+<dt>New screenshots don’t arrive</dt><dd>In <b>Settings &gt; Apps &gt; Relay &gt; Permissions</b>, choose to allow all photos, not only selected ones.</dd>
+<dt>A large file isn’t sent</dt><dd>Connect both to the same Wi-Fi. Some guest and office networks keep devices apart. There, only files up to 3 MB work, over Bluetooth.</dd>
+<dt>Relay doesn’t start with the Mac</dt><dd>Click Relay’s icon and tick <b>Open at login</b>.</dd></dl></div>
+<div class="card"><h3>Removing Relay</h3><p>Uninstall it on the phone like any app. On the Mac, untick <b>Open at login</b>, quit Relay from its menu and move it from Applications to the Trash.</p></div>
+</html>

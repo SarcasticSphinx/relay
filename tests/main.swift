@@ -1,0 +1,225 @@
+import Foundation
+
+func hex(_ d: Data) -> String { d.map { String(format: "%02x", $0) }.joined() }
+func unhex(_ s: Substring) -> Data {
+    let b = Array(s.utf8), v = { (c: UInt8) -> UInt8 in c < 58 ? c - 48 : c - 87 }
+    return Data(stride(from: 0, to: b.count, by: 2).map { v(b[$0]) << 4 | v(b[$0 + 1]) })
+}
+
+final class Rig: LinkHost {
+    let java = Process(), toJava = Pipe(), fromJava = Pipe()
+    var input = Data(), queue: [Data] = [], recorded: [Data] = []
+    var tamper: ((Data) -> Data)?
+    var frames = Frames()
+    lazy var link = Link(host: self)
+    var pairingKey: Data?
+    var macCode: String?, phoneCode: String?, macClip: String?, phoneClip: String?
+    var gotCode: String?, status: [Int] = [], statusCount = 0, rang: [String] = []
+    var ended: Bool?, notReady = 0, authFailed = 0
+
+    init() throws {
+        java.executableURL = URL(fileURLWithPath: "/usr/bin/java")
+        java.arguments = ["-cp", CommandLine.arguments[1], "dev.clipbridge.TestPeer"]
+        java.standardInput = toJava; java.standardOutput = fromJava
+        try java.run()
+    }
+
+    func send(_ m: Data) { queue += Frames.split(m, packetSize: 200) }
+    func applyClip(_ t: String) { macClip = t }
+    var macPicture: Data?, phonePicture: Data?, delivered: [String] = [], codeDuringPicture = false
+    func applyPicture(_ p: Data) { macPicture = p }
+    func pictureDelivered(bytes: Int, seconds: Double) { delivered.append("mac \(bytes)") }
+    var fileMessage: (UInt8, Data)?, phoneFileMessage: String?
+    func onFileMessage(_ type: UInt8, _ body: Data) { fileMessage = (type, body) }
+    func applyCode(_ c: String) { gotCode = c }
+    var findable: [Bool] = []
+    var deviceName = "Sam’s MacBook Air", gotPhoneName: String?, gotMacName: String?
+    func phoneName(_ n: String) { gotPhoneName = n }
+    func beFindable(_ on: Bool) { findable.append(on) }
+    func phoneStatus(battery: Int, charging: Bool, ringing: Bool) {
+        status = [battery, charging ? 1 : 0, ringing ? 1 : 0]; statusCount += 1
+    }
+    func showCode(_ c: String) { macCode = c }
+    func pairingEnded(success: Bool) { ended = success }
+    func phoneNotReady() { notReady += 1 }
+    func authenticationFailed() { authFailed += 1 }
+    func stateChanged() {}
+
+    @discardableResult func command(_ s: String) -> [String] {
+        toJava.fileHandleForWriting.write(Data((s + "\n").utf8))
+        var other: [String] = []
+        while true {
+            while let nl = input.firstIndex(of: 10) {
+                let line = String(decoding: input[input.startIndex..<nl], as: UTF8.self)
+                input = Data(input[(nl + 1)...])
+                if line == "DONE" { return other }
+                let w = line.split(separator: " ", maxSplits: 1)
+                switch w[0] {
+                case "P": if let m = frames.add(unhex(w[1])) { recorded.append(m); link.onMessage(tamper?(m) ?? m) }
+                case "CODE": phoneCode = String(w[1])
+                case "NAME": gotMacName = String(decoding: unhex(w[1]), as: UTF8.self)
+                case "PIC": phonePicture = unhex(w[1])
+                case "DELIVERED": delivered.append("phone " + w[1])
+                case "FILE": phoneFileMessage = String(w[1])
+                case "RING": rang.append(String(w[1]))
+                case "CLIP": phoneClip = String(decoding: unhex(w[1]), as: UTF8.self)
+                default: other.append(line)
+                }
+            }
+            let more = fromJava.fileHandleForReading.availableData
+            if more.isEmpty { fatalError("phone side stopped") }
+            input += more
+        }
+    }
+
+    func settle() { while !queue.isEmpty { command("P " + hex(queue.removeFirst())) } }
+    /// Lets both sides send the rest of a picture, as Bluetooth does when it has room.
+    func more(_ times: Int = 100) { for _ in 0..<times { link.sendMore(); settle(); command("MORE"); settle() } }
+    func phoneSends(_ p: Data) { command("PICTURE " + hex(p)); settle() }
+    func macSends(_ p: Data) { link.localPicture(p); settle() }
+    func phoneCopies(_ t: String) { command("COPY " + hex(Data(t.utf8))); settle() }
+    func phoneGetsCode(_ c: String) { command("CODE " + c); settle() }
+    func macCopies(_ t: String) { link.localCopy(t); settle() }
+    func disconnect() { queue = []; frames.reset(); link.disconnected(); command("DISCONNECT") }
+    func connect() { link.startSession(); settle() }
+    var phoneSecure: Bool { command("SECURE") == ["SECURE true"] }
+}
+
+var failures = 0
+func check(_ name: String, _ ok: Bool) { print(ok ? "PASS" : "FAIL", name); if !ok { failures += 1 } }
+
+let r = try Rig()
+r.command("ALLOW 0"); r.link.startPairing(); r.settle()
+check("phone refuses pairing unless its pairing screen is open", r.notReady == 1 && r.macCode == nil)
+r.command("ALLOW 1"); r.link.startPairing(); r.settle()
+check("both show the same 6-digit code", r.macCode?.count == 6 && r.macCode == r.phoneCode)
+r.link.confirmPairing(matches: true); r.settle()
+check("Mac waits until the phone confirms too", !r.link.secure && r.notReady == 2)
+r.command("CONFIRM 1"); r.connect()
+check("each device learns the other's name", r.gotPhoneName == "Sam's Pixel" && r.gotMacName == "Sam’s MacBook Air")
+check("connected after both confirm", r.link.secure && r.phoneSecure && r.ended == true)
+
+let mixed = "আমার সোনার বাংলা 👨‍👩‍👧 “quotes”\n\ttabs\r\nend"
+r.macCopies(mixed); check("Mac to phone, Bengali, emoji and line breaks", r.phoneClip == mixed)
+r.phoneCopies("ফোন থেকে 📋"); check("phone to Mac", r.macClip == "ফোন থেকে 📋")
+r.macClip = nil; r.phoneClip = nil
+r.phoneCopies("ফোন থেকে 📋"); r.macCopies("ফোন থেকে 📋")
+check("no echo or loop", r.macClip == nil && r.phoneClip == nil)
+let big = String(repeating: "0123456789abcdeঅ", count: 6000)
+r.macCopies(big); check("large text to phone", r.phoneClip == big)
+r.phoneCopies(big + "!"); check("large text to Mac", r.macClip == big + "!")
+
+r.phoneClip = nil; r.phoneCopies("text"); r.macClip = nil; r.phoneGetsCode("482913")
+check("login code reaches the Mac, phone clipboard untouched", r.gotCode == "482913" && r.macClip == nil && r.phoneClip == nil)
+r.phoneCopies("text"); check("copying the same text again after a code still arrives", r.macClip == "text")
+r.gotCode = nil; r.disconnect(); r.connect(); check("a delivered code is not sent twice", r.gotCode == nil)
+r.disconnect(); r.phoneGetsCode("7741"); r.connect(); check("code received while apart arrives on reconnect", r.gotCode == "7741")
+r.disconnect(); r.gotCode = nil; r.phoneGetsCode("1111"); usleep(30_000); r.macCopies("newer than code"); r.connect()
+check("a newer Mac copy is not replaced by an older code", r.gotCode == nil)
+r.command("STATUS 42 1 0"); r.settle(); check("battery level reaches the Mac", r.status == [42, 1, 0])
+let seen = r.statusCount; r.command("STATUS 42 1 0"); r.settle()
+check("unchanged battery level is not sent again", r.statusCount == seen)
+r.status = []; r.disconnect(); r.connect(); check("battery level is sent on connecting", r.status == [42, 1, 0])
+r.command("FINDABLE 1"); r.settle(); r.command("FINDABLE 0"); r.settle(); check("phone can ask the Mac to be findable", r.findable == [true, false])
+r.link.ring(true); r.settle(); r.link.ring(false); r.settle(); check("ring starts and stops", r.rang == ["true", "false"])
+r.disconnect(); r.link.ring(true); r.settle(); r.connect(); check("no late ringing after reconnecting", r.rang.count == 2)
+
+r.disconnect(); r.phoneClip = nil; r.macCopies("copied while apart"); r.connect()
+check("Mac copy made while apart arrives on reconnect", r.phoneClip == "copied while apart")
+r.disconnect(); r.phoneCopies("older, phone"); usleep(30_000); r.macCopies("newer, Mac")
+r.macClip = nil; r.phoneClip = nil; r.connect()
+check("newest wins (Mac)", r.phoneClip == "newer, Mac" && r.macClip == nil)
+r.disconnect(); r.macCopies("older, Mac"); usleep(30_000); r.phoneCopies("newer, phone")
+r.macClip = nil; r.phoneClip = nil; r.connect()
+check("newest wins (phone)", r.macClip == "newer, phone" && r.phoneClip == nil)
+
+func picture(_ n: Int, _ seed: Int) -> Data { Data((0..<n).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 8 &+ seed) }) }
+r.phoneCopies("quick 0"); r.macCopies("quick 0")
+for i in 1...40 { r.phoneCopies("quick \(i)") }
+check("copies made right after each other all arrive (phone)", r.macClip == "quick 40")
+for i in 41...80 { r.macCopies("quick \(i)") }
+check("copies made right after each other all arrive (Mac)", r.phoneClip == "quick 80")
+let shot = picture(150_000, 1), shot2 = picture(90_000, 2), small = picture(500, 3)
+r.phoneSends(shot); check("picture isn't complete after one part", r.macPicture == nil)
+r.more(12); check("picture reaches the Mac whole", r.macPicture == shot && r.delivered == ["phone 150000"])
+r.macSends(shot2); r.more(12); check("picture reaches the phone whole", r.phonePicture == shot2 && r.delivered.last == "mac 90000")
+r.macSends(small); check("a small picture goes in one part", r.phonePicture == small)
+r.macPicture = nil; r.gotCode = nil; r.phoneSends(shot); r.more(2); r.command("STATUS 7 0 0"); r.settle()
+check("other messages pass during a picture", r.status == [7, 0, 0] && r.macPicture == nil)
+r.more(12); check("the picture still arrives after them", r.macPicture == shot)
+r.macPicture = nil; r.phoneSends(shot2); r.more(1); r.phoneCopies("newer than picture"); r.more(12)
+check("a newer copy replaces a picture on its way", r.macPicture == nil && r.macClip == "newer than picture")
+r.phoneSends(shot2); r.more(1); usleep(30_000); r.macCopies("newer on Mac"); r.more(12)
+check("a newer copy on the other device wins too", r.macPicture == nil && r.phoneClip == "newer on Mac")
+r.phoneSends(shot); r.more(3); r.disconnect(); r.connect(); r.more(12)
+check("an interrupted picture is sent again on reconnecting", r.macPicture == shot)
+r.macPicture = nil; r.disconnect(); r.connect(); r.more(3); check("a delivered picture is not sent twice", r.macPicture == nil)
+r.command("SHARE " + hex(shot)); r.more(12); check("a picture shared on purpose is sent again", r.macPicture == shot)
+r.phoneCopies("after pictures"); check("text still works after pictures", r.macClip == "after pictures")
+
+// Files: the real Mac server against the phone's real client, over a local connection
+let folder = FileManager.default.temporaryDirectory.appendingPathComponent("relay-test-\(getpid())")
+try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+let fid = Link.random(4), fkey = Link.random(32), a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
+/// Moves a file and returns what each side reported. `change` alters the port, id, key or size the phone uses.
+func transfer(_ content: Data, toMac: Bool, size: Int? = nil, phoneKey: Data? = nil, before: (UInt16) -> Void = { _ in }) -> (phone: String, mac: Bool, same: Bool) {
+    try! content.write(to: a); FileManager.default.createFile(atPath: b.path, contents: nil)
+    var saved = false, port: UInt16 = 0, macOK: Bool?
+    let job: FileServer.Job = toMac ? .receive(try! FileHandle(forWritingTo: b), save: { saved = true }) : .send(try! FileHandle(forReadingFrom: a))
+    let s = FileServer(id: fid, key: fkey, size: UInt64(size ?? content.count), job: job)
+    let ready = DispatchSemaphore(value: 0), over = DispatchSemaphore(value: 0)
+    s.onEnd = { macOK = $0 == nil; over.signal() }
+    s.listen { port = $0; ready.signal() }
+    ready.wait(); before(port)
+    let phone = r.command("\(toMac ? "PUT" : "GET") \(port) \(hex(fid)) \(hex(phoneKey ?? fkey)) \(content.count) \((toMac ? a : b).path)").first ?? "?"
+    if over.wait(timeout: .now() + (phoneKey == nil ? 5 : 0.3)) == .timedOut { s.cancel(); over.wait() }
+    return (phone, macOK == true && (saved || !toMac), (try? Data(contentsOf: b)) == content)
+}
+let film = Data((0..<3_000_001).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ $0 >> 9) })
+for (what, data) in [("a file", film), ("an empty file", Data()), ("exactly one chunk", film.prefix(FileServer.chunk))] {
+    let up = transfer(Data(data), toMac: true), down = transfer(Data(data), toMac: false)
+    check("\(what) reaches the Mac whole", up == ("OK", true, true)); check("\(what) reaches the phone whole", down == ("OK", true, true))
+}
+let stranger = transfer(film, toMac: true, phoneKey: Link.random(32))
+check("a device without the key can't send a file", stranger.phone == "ERR" && !stranger.mac && !stranger.same)
+let thief = transfer(film, toMac: false, phoneKey: Link.random(32))
+check("a device without the key gets nothing", thief.phone == "ERR" && !thief.mac && (try! Data(contentsOf: b)).isEmpty)
+var noise: [Process] = []
+let disturbed = transfer(film, toMac: true, before: { port in
+    let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/nc"); p.arguments = ["127.0.0.1", "\(port)"]
+    let i = Pipe(); p.standardInput = i; p.standardOutput = Pipe(); try! p.run(); i.fileHandleForWriting.write(Data(repeating: 65, count: 64)); noise.append(p); usleep(200_000) })
+noise.forEach { $0.terminate() }
+check("a stranger connecting first doesn't block the phone", disturbed == ("OK", true, true))
+check("a file larger than announced is refused", !transfer(film, toMac: true, size: 1000).mac)
+check("a file shorter than announced is refused", !transfer(film, toMac: true, size: 4_000_000).mac)
+for (bad, good) in [("../../.zshrc", "_.._.zshrc"), (".hidden", "hidden"), ("a/b:c.txt", "a_b_c.txt"), ("ছবি ১.jpg", "ছবি ১.jpg"), ("", "File"), ("photo\u{202E}gpj.app", "photo_gpj.app"), ("x\ny", "x_y")] {
+    let phone = r.command("NAME_OF " + hex(Data(bad.utf8))).first.map { String(decoding: unhex($0.dropFirst(5)), as: UTF8.self) }
+    check("safe file name for \(bad.debugDescription)", FileServer.safeName(bad) == good && (bad.isEmpty || phone == good))
+}
+r.command("FILEMSG 12 0a0b0c0d"); r.settle(); check("file messages reach the Mac", r.fileMessage?.0 == 12 && r.fileMessage?.1 == Data([10, 11, 12, 13]))
+check("file messages reach the phone", r.link.sendFileMessage(13, Data([1, 2])) && { r.settle(); return r.phoneFileMessage == "13 0102" }())
+try? FileManager.default.removeItem(at: folder)
+
+r.macClip = nil; let before = r.recorded.count
+r.phoneCopies("secret text")
+let sealed = r.recorded[before]
+check("text is not readable on the air", sealed.range(of: Data("secret".utf8)) == nil)
+r.macClip = nil; r.link.onMessage(sealed); r.settle()
+check("replayed message is rejected", r.macClip == nil && r.authFailed == 1 && !r.link.secure)
+r.disconnect(); r.connect(); r.macClip = nil
+r.tamper = { var d = $0; d[d.count - 1] ^= 1; return d }; r.phoneCopies("tampered"); r.tamper = nil
+check("altered message is rejected", r.macClip == nil && r.authFailed == 2)
+r.disconnect(); r.connect()
+check("recovers and delivers it after reconnecting", r.link.secure && r.macClip == "tampered")
+r.disconnect(); r.command("BADKEY"); r.connect()
+check("a phone with the wrong key is refused", !r.link.secure && !r.phoneSecure)
+
+r.disconnect(); r.macCode = nil; r.phoneCode = nil; r.ended = nil
+r.link.startPairing(); r.settle(); r.link.confirmPairing(matches: true); r.settle(); r.command("CONFIRM 0")
+check("phone saying “different” cancels pairing on the Mac", r.ended == false && r.pairingKey == nil)
+
+let one = Data((0..<1000).map { UInt8($0 % 251) }); var f = Frames(); var joined: Data?
+for p in Frames.split(one, packetSize: 20) { joined = f.add(p) ?? joined }
+check("splitting and joining packets", joined == one)
+r.java.terminate()
+print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)

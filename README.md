@@ -1,0 +1,47 @@
+# Relay
+
+Copy on your Mac and paste on your Android phone, or the other way around. Relay runs quietly on both and connects them directly, without
+an account or a server.
+
+- **Clipboard:** text and screenshots, in both directions, over Bluetooth.
+- **Files:** drop a file on Relay’s menu bar icon, or choose Share > Relay on the phone. It arrives in Downloads with nothing to
+  accept, over your own Wi-Fi. Files up to 3 MB also work without Wi-Fi.
+- **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
+- **Phone:** see its battery level on the Mac, and make it ring.
+
+Everything is encrypted with a key that only your two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
+
+## What you need
+
+A Mac with macOS 14 or later and an Android phone with Android 14 or later. Relay was made and tested on a Pixel 8a with Android 17
+and an Apple silicon Mac. Copying from the phone relies on Android’s own “copied” pop-up, so other brands may not work.
+
+## Building
+
+You need Xcode’s command line tools, a JDK (17 or later) and Python 3. Put these parts of the Android SDK in `android-sdk/`:
+
+| Folder | Contents |
+|---|---|
+| `android-sdk/platform` | the platform, with `android.jar` |
+| `android-sdk/build-tools` | `aapt2`, `d8`, `zipalign`, `apksigner` |
+| `android-sdk/platform-tools` | `adb` |
+
+```bash
+./release.sh
+```
+
+This fills `Relay/` with the Mac app, the Android app and an illustrated setup guide as a PDF. The first build creates signing
+keys for both apps. Keep them, because updates must be signed with the same ones, and never publish them.
+
+Run the tests, in which the Mac’s real protocol code talks to the phone’s:
+
+```bash
+tests/run.sh
+```
+
+## Folders
+
+- `mac/`: the Mac app, in Swift
+- `android/`: the Android app, in Java, without Gradle or libraries
+- `guide/`: the setup guide and the illustrations that both apps share
+- `tests/`: the tests

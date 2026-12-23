@@ -1,0 +1,502 @@
+package dev.clipbridge;
+
+import android.Manifest;
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.bluetooth.BluetoothAdapter;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.database.ContentObserver;
+import android.graphics.PixelFormat;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.PersistableBundle;
+import android.os.SystemClock;
+import android.provider.MediaStore;
+import android.provider.Telephony;
+import android.telephony.SmsMessage;
+import android.util.Base64;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+
+/**
+ * Runs all the time without a notification: Android itself starts an enabled accessibility service at boot and keeps
+ * it alive. Android's "copied" pop-up tells it that something was copied.
+ */
+public class ClipService extends AccessibilityService implements Link.Host, PhoneLink.Listener {
+    private static final String TAG = PhoneLink.TAG;
+    private static final String SYSTEM_UI = "com.android.systemui";
+    private static final String[] POPUP_IDS = {"clipboard_ui", "clipboard_preview"};
+    /** Android updates this hidden view once per copy, also when it reuses a pop-up that is already showing. */
+    private static final String ANNOUNCEMENT = SYSTEM_UI + ":id/clipboard_announcement_live_region";
+
+    /** Set while the service is running; the app's screen runs in the same process. */
+    static ClipService instance;
+    static Runnable onChange = () -> {};
+    static boolean pairingScreenOpen;
+
+    final Link link = new Link(this);
+    final Files files = new Files(this);
+    PhoneLink bluetooth;
+    String code;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Map<Integer, Integer> checkedWindows = new HashMap<>();
+    private ClipboardManager clipboard;
+    private WindowManager windows;
+    private SharedPreferences prefs;
+    private Ringer ringer;
+    private int battery = -1;
+    private boolean charging;
+    private int popupWindow = -1;
+    private boolean firstAnnouncement;
+    private long closeUntil;
+    private long remoteCopyAt = -10000;
+    private View reader;
+    private final Runnable lookAgain = this::lookForPopup;
+    private final Runnable readTimeout = this::closeReader;
+    private final Runnable popupReused = this::popupReused;
+    private final Runnable closePopup = this::closePopup;
+
+    @Override protected void onServiceConnected() {
+        clipboard = getSystemService(ClipboardManager.class);
+        windows = getSystemService(WindowManager.class);
+        prefs = getSharedPreferences("clipbridge", MODE_PRIVATE);
+        bluetooth = new PhoneLink(this, this);
+        registerReceiver(bluetoothChanged, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED));
+        ringer = new Ringer(this, prefs, this::macName, this::statusChanged);
+        registerReceiver(batteryChanged, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        IntentFilter screen = new IntentFilter(Intent.ACTION_USER_PRESENT);
+        screen.addAction(Intent.ACTION_SCREEN_ON);
+        screen.addAction(Intent.ACTION_SCREEN_OFF);
+        registerReceiver(screenChanged, screen);
+        // Only the phone itself holds BROADCAST_SMS, so other apps cannot send fake messages here.
+        registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+                Manifest.permission.BROADCAST_SMS, null);
+        instance = this;
+        bluetooth.start();
+        watchScreenshots();
+        stateChanged();
+    }
+
+    @Override public void onDestroy() {
+        if (instance == this) {
+            instance = null;
+            unregisterReceiver(bluetoothChanged);
+            unregisterReceiver(batteryChanged);
+            unregisterReceiver(textMessage);
+            unregisterReceiver(screenChanged);
+            ringer.stop();
+            if (screenshots != null) getContentResolver().unregisterContentObserver(screenshots);
+            screenshots = null;
+            worker.shutdown();
+            files.stop();
+            bluetooth.stop();
+            closeReader();
+            stateChanged();
+        }
+        super.onDestroy();
+    }
+
+    @Override public void onInterrupt() {}
+
+    private final BroadcastReceiver bluetoothChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            int s = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0);
+            if (s == BluetoothAdapter.STATE_ON) bluetooth.start();
+            if (s == BluetoothAdapter.STATE_TURNING_OFF || s == BluetoothAdapter.STATE_OFF) bluetooth.stop();
+            stateChanged();
+        }
+    };
+
+    /** Files from the Mac wait for the phone to be unlocked, and start once the lock screen has moved away. */
+    private final BroadcastReceiver screenChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) files.hide();
+            else main.postDelayed(files::startReceiving, 350);
+        }
+    };
+
+    // ---- Battery, ringing and login codes
+
+    private final BroadcastReceiver batteryChanged = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            battery = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / Math.max(1, scale);
+            charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
+            statusChanged();
+        }
+    };
+
+    private void statusChanged() {
+        if (battery >= 0) link.setStatus(battery, charging, ringer.ringing());
+    }
+
+    @Override public void ring(boolean on) {
+        if (on) ringer.start();
+        else ringer.stop();
+    }
+
+    /** Android delivers messages only after the user allowed it. Neither the message nor the code is stored or logged. */
+    private final BroadcastReceiver textMessage = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (!sendsCodes() || prefs.getString("key", null) == null) return;
+            StringBuilder body = new StringBuilder();
+            for (SmsMessage part : Telephony.Sms.Intents.getMessagesFromIntent(i)) {
+                if (part != null && part.getMessageBody() != null) body.append(part.getMessageBody());
+            }
+            String code = LoginCode.find(body.toString());
+            Log.i(TAG, "text message: " + (code == null ? "no login code" : "login code found"));
+            if (code != null) link.sendCode(code);
+        }
+    };
+
+    boolean sendsCodes() {
+        return prefs.getBoolean("codes", false)
+                && checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    void setSendsCodes(boolean on) {
+        prefs.edit().putBoolean("codes", on).apply();
+    }
+
+    @Override public String deviceName() {
+        String name = android.provider.Settings.Global.getString(getContentResolver(), android.provider.Settings.Global.DEVICE_NAME);
+        return name == null || name.isBlank() ? android.os.Build.MODEL : name;
+    }
+
+    @Override public void macName(String name) {
+        if (name.equals(macName())) return;
+        prefs.edit().putString("macName", name).apply();
+        stateChanged();
+    }
+
+    /** The paired Mac's name; kept so it also shows while the Mac is away. */
+    String macName() {
+        return prefs.getString("macName", "Mac");
+    }
+
+    boolean sendsWhatsAppCodes() {
+        return prefs.getBoolean("whatsapp", false) && prefs.getString("key", null) != null;
+    }
+
+    void setSendsWhatsAppCodes(boolean on) {
+        prefs.edit().putBoolean("whatsapp", on).apply();
+    }
+
+    // ---- Noticing a copy on the phone
+
+    @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
+            if (popupWindow == -1 || e.getWindowId() != popupWindow
+                    || (e.getContentChangeTypes() & AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION) == 0) return;
+            AccessibilityNodeInfo source = e.getSource();
+            if (source == null || !ANNOUNCEMENT.equals(source.getViewIdResourceName())) return;
+            main.removeCallbacks(popupReused);
+            main.postDelayed(popupReused, 60);
+            return;
+        }
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                && (e.getWindowChanges() & (AccessibilityEvent.WINDOWS_CHANGE_ADDED | AccessibilityEvent.WINDOWS_CHANGE_REMOVED)) == 0)
+            return;
+        if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !SYSTEM_UI.contentEquals(String.valueOf(e.getPackageName())))
+            return;
+        lookForPopup();
+    }
+
+    private void lookForPopup() {
+        List<AccessibilityWindowInfo> all = getWindows();
+        Map<Integer, Integer> present = new HashMap<>();
+        boolean retry = false, popupVisible = false;
+        for (AccessibilityWindowInfo w : all) {
+            if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+            int id = w.getId(), tries = checkedWindows.getOrDefault(id, 0);
+            if (id == popupWindow) popupVisible = true;
+            if (id != popupWindow && tries < 3) {
+                AccessibilityNodeInfo root = w.getRoot();
+                if (root != null && isPopup(root)) {
+                    popupWindow = id;
+                    popupVisible = true;
+                    popupAppeared(root);
+                }
+                tries++;
+                retry |= tries < 3;
+            }
+            present.put(id, tries);
+        }
+        if (!popupVisible && popupWindow != -1) {
+            popupWindow = -1;
+            main.removeCallbacks(closePopup);
+            watchPopupContent(false);
+        }
+        checkedWindows.clear();
+        checkedWindows.putAll(present);
+        if (retry) {
+            main.removeCallbacks(lookAgain);
+            main.postDelayed(lookAgain, 120);
+        }
+    }
+
+    private static boolean isPopup(AccessibilityNodeInfo root) {
+        if (!SYSTEM_UI.contentEquals(String.valueOf(root.getPackageName()))) return false;
+        return !find(root, POPUP_IDS[0]).isEmpty() || !find(root, POPUP_IDS[1]).isEmpty();
+    }
+
+    private static List<AccessibilityNodeInfo> find(AccessibilityNodeInfo root, String id) {
+        return root.findAccessibilityNodeInfosByViewId(SYSTEM_UI + ":id/" + id);
+    }
+
+    private void popupAppeared(AccessibilityNodeInfo root) {
+        firstAnnouncement = true;
+        watchPopupContent(true);
+        copied();
+    }
+
+    private void popupReused() {
+        // The first announcement belongs to the copy that opened the pop-up, which is already handled.
+        if (firstAnnouncement) firstAnnouncement = false;
+        else copied();
+    }
+
+    private void copied() {
+        if (SystemClock.elapsedRealtime() - remoteCopyAt < 1500) closePopup(); // our own copy from the Mac
+        else readClipboard();
+    }
+
+    /** Listens for changes inside windows only while the pop-up is showing. */
+    private void watchPopupContent(boolean on) {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) return;
+        if (on) info.eventTypes |= AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+        else info.eventTypes &= ~AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+        setServiceInfo(info);
+    }
+
+    /**
+     * Hides the pop-up for text from the Mac, using Android's "close pop-ups" broadcast. Android accepts that from an
+     * accessibility service only if the app targets Android 11 or older, hence targetSdkVersion 30 in the manifest.
+     */
+    @SuppressWarnings("deprecation")
+    private void closePopup() {
+        main.removeCallbacks(closePopup);
+        if (popupWindow != -1) {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                if (!w.isFocused() || w.getId() == popupWindow) continue;
+                AccessibilityNodeInfo root = w.getRoot();
+                // The broadcast would also close the notification shade or power menu, so leave those alone.
+                if (root != null && SYSTEM_UI.contentEquals(String.valueOf(root.getPackageName()))) return;
+            }
+            try {
+                sendBroadcast(new Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS));
+                Log.i(TAG, "asked Android to hide the pop-up");
+            } catch (SecurityException e) {
+                Log.w(TAG, "not allowed to hide the pop-up");
+                return;
+            }
+        }
+        if (SystemClock.elapsedRealtime() < closeUntil) main.postDelayed(closePopup, 150);
+    }
+
+    // ---- Reading it. Android only lets the focused app read, so an invisible 1-pixel window takes focus for a moment.
+
+    private void readClipboard() {
+        if (reader != null || prefs.getString("key", null) == null) return;
+        reader = new View(this) {
+            @Override public void onWindowFocusChanged(boolean focused) {
+                if (!focused || reader != this) return;
+                String text = currentText();
+                main.post(readTimeout);
+                Log.i(TAG, "read copy: " + (text == null ? "no text" : text.length() + " characters"));
+                link.localCopy(text);
+            }
+        };
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(1, 1,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.START;
+        windows.addView(reader, p);
+        main.postDelayed(readTimeout, 700);
+    }
+
+    private void closeReader() {
+        main.removeCallbacks(readTimeout);
+        if (reader == null) return;
+        View v = reader;
+        reader = null;
+        windows.removeViewImmediate(v);
+    }
+
+    private String currentText() {
+        ClipData c = clipboard.getPrimaryClip();
+        if (c == null || c.getItemCount() == 0) return null;
+        PersistableBundle extras = c.getDescription().getExtras();
+        if (extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE)) return null;
+        CharSequence t = c.getItemAt(0).getText();
+        return t == null ? null : t.toString();
+    }
+
+    // ---- Pictures. Shared ones and new screenshots go to the Mac, the Mac's go on this phone's clipboard.
+
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private ContentObserver screenshots;
+    private long newestScreenshot;
+    private final Runnable lookForScreenshot = () -> worker.execute(this::sendNewScreenshot);
+
+    /** Reads a picture and sends it; `done` runs on the main thread with whether that worked. */
+    void sendPicture(Uri uri, Consumer<Boolean> done) {
+        bluetooth.hurry();
+        worker.execute(() -> {
+            byte[] picture = Pictures.shrink(getContentResolver(), uri);
+            main.post(() -> {
+                if (picture != null) link.share(null, picture);
+                done.accept(picture != null);
+            });
+        });
+    }
+
+    static boolean photosAllowed(Context c) {
+        return c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    boolean sendsScreenshots() {
+        return prefs.getBoolean("screenshots", false) && photosAllowed(this);
+    }
+
+    void setSendsScreenshots(boolean on) {
+        prefs.edit().putBoolean("screenshots", on).apply();
+        watchScreenshots();
+    }
+
+    /** Listens for new pictures only while the switch is on. */
+    void watchScreenshots() {
+        boolean on = sendsScreenshots();
+        if (on == (screenshots != null)) return;
+        if (!on) {
+            getContentResolver().unregisterContentObserver(screenshots);
+            screenshots = null;
+            return;
+        }
+        newestScreenshot = Long.MAX_VALUE; // until the ones that already exist are known
+        worker.execute(() -> newestScreenshot = Pictures.newestScreenshot(getContentResolver(), 0));
+        screenshots = new ContentObserver(main) {
+            @Override public void onChange(boolean self) {
+                main.removeCallbacks(lookForScreenshot);
+                main.postDelayed(lookForScreenshot, 250);
+            }
+        };
+        getContentResolver().registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, screenshots);
+    }
+
+    private void sendNewScreenshot() {
+        if (!sendsScreenshots() || prefs.getString("key", null) == null) return;
+        long id = Pictures.newestScreenshot(getContentResolver(), newestScreenshot);
+        if (id <= newestScreenshot) return;
+        newestScreenshot = id;
+        main.post(() -> bluetooth.hurry());
+        byte[] picture = Pictures.shrink(getContentResolver(), ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id));
+        Log.i(TAG, "new screenshot: " + (picture == null ? "could not be read" : picture.length / 1024 + " KB"));
+        if (picture != null) main.post(() -> link.localPicture(picture));
+    }
+
+    @Override public void applyPicture(byte[] picture) {
+        worker.execute(() -> {
+            Uri uri = Pictures.save(this, picture);
+            main.post(() -> {
+                if (uri == null) return;
+                setFromMac(ClipData.newUri(getContentResolver(), "Relay", uri));
+                Log.i(TAG, "set picture from the Mac: " + picture.length / 1024 + " KB");
+            });
+        });
+    }
+
+    @Override public void pictureDelivered(int bytes, long millis) {
+        Log.i(TAG, "picture delivered: " + bytes / 1024 + " KB in " + millis + " ms");
+    }
+
+    // ---- Link.Host and PhoneLink.Listener
+
+    @Override public void onRoom() {
+        if (!link.sendMore()) files.sendMore();
+    }
+
+    @Override public void onFileMessage(byte type, byte[] body) {
+        files.onMessage(type, body);
+    }
+
+    /** Files for the Mac's Downloads; `done` runs on the main thread once they are open. */
+    void sendFiles(List<Uri> uris, Consumer<Boolean> done) {
+        worker.execute(() -> {
+            boolean ok = true;
+            for (Uri u : uris) ok &= files.add(u);
+            boolean all = ok;
+            main.post(() -> done.accept(all));
+        });
+    }
+
+    @Override public void onMessage(byte[] message) {
+        link.onMessage(message);
+    }
+
+    @Override public void onDisconnected() {
+        link.disconnected();
+        files.disconnected();
+    }
+
+    @Override public void send(byte[] message) {
+        bluetooth.send(message);
+    }
+
+    @Override public void applyClip(String text) {
+        setFromMac(ClipData.newPlainText("Relay", text));
+        Log.i(TAG, "set copy from the Mac: " + text.length() + " characters");
+    }
+
+    private void setFromMac(ClipData c) {
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(ClipDescription.EXTRA_IS_REMOTE_DEVICE, true);
+        c.getDescription().setExtras(extras);
+        remoteCopyAt = SystemClock.elapsedRealtime();
+        clipboard.setPrimaryClip(c);
+        closeUntil = remoteCopyAt + 1500;
+    }
+
+    @Override public byte[] loadKey() {
+        String k = prefs.getString("key", null);
+        return k == null ? null : Base64.decode(k, Base64.NO_WRAP);
+    }
+
+    @Override public void saveKey(byte[] key) {
+        prefs.edit().putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).remove("macName").commit();
+    }
+
+    void confirmCode(boolean matches) {
+        link.confirmPairing(matches);
+    }
+
+    @Override public boolean pairingAllowed() {
+        return pairingScreenOpen;
+    }
+
+    @Override public void showCode(String code) {
+        this.code = code;
+        onChange.run();
+    }
+
+    @Override public void stateChanged() {
+        onChange.run();
+    }
+}
