@@ -9,6 +9,8 @@ final class PhoneBrowser {
         /// Proves to this Mac alone that it is the paired phone.
         let paired: String?
         let addresses: [sockaddr_in]
+        /// For Bluetooth, in case there is no shared network.
+        var air: AirFinder.Phone?
     }
 
     var onChange: () -> Void = {}
@@ -74,7 +76,7 @@ final class PhoneBrowser {
         found.removeValue(forKey: key)?.stop()
         defer { onChange() }
         guard here else { return }
-        let entry = Entry(name: PhoneBrowser.clean(name)) { [weak self] in self?.onChange() }
+        let entry = Entry(name: About.clean(name)) { [weak self] in self?.onChange() }
         found[key] = entry
         // The entry outlives its requests, which stop() ends on this same thread.
         let me = Unmanaged.passUnretained(entry).toOpaque()
@@ -103,12 +105,5 @@ final class PhoneBrowser {
             if problem == kDNSServiceErr_NoError, let looking = entry.looking { DNSServiceSetDispatchQueue(looking, .main) }
         }, me)
         if problem == kDNSServiceErr_NoError, let resolving = entry.resolving { DNSServiceSetDispatchQueue(resolving, .main) }
-    }
-
-    /// Anyone on the network can choose a name.
-    private static func clean(_ name: String) -> String {
-        let bad = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}"))
-        let good = String(name.unicodeScalars.map { bad.contains($0) ? " " : Character($0) }).trimmingCharacters(in: .whitespaces)
-        return good.isEmpty ? "Phone" : String(good.prefix(60))
     }
 }

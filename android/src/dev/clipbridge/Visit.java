@@ -5,6 +5,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import java.io.IOException;
+import java.net.ConnectException;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
@@ -58,10 +59,21 @@ final class Visit {
 
     private void run() {
         NearbyWire w = null;
+        Mux air = null;
+        boolean handedOver = false;
         try {
-            Socket s = service.files.connect(mac.addresses, mac.port);
+            Socket s = null;
+            try {
+                s = service.files.connect(mac.addresses, mac.port);
+            } catch (ConnectException e) {
+                Log.i(PhoneLink.TAG, "nearby Mac: " + e);
+            }
+            if (s == null && mac.device != null) {
+                air = Air.call(service, mac.device, mac.channel);
+                s = air.talk;
+            }
             if (s == null) {
-                problem("Couldn’t reach " + mac.name + ". Check that both devices use the same Wi-Fi.");
+                problem("Couldn’t reach " + mac.name + ". Try again, or open the Relay menu on it first.");
                 return;
             }
             SharedPreferences prefs = service.prefs();
@@ -90,14 +102,15 @@ final class Visit {
             if (over) return;
             List<NearbyWire.Item> names = new ArrayList<>();
             for (Files.Item f : items) names.add(new NearbyWire.Item(f.id, f.key, f.name, f.size));
-            int port = w.announce(names);
+            w.announce(names, air == null ? null : service.direct::forVisitor);
             // A Mac that asked again has forgotten this phone.
             if (answer == NearbyWire.ALWAYS) Nearby.keep(prefs, Nearby.RECEIVERS, mac.id, mac.name, w.keep);
             else if (code != null) Nearby.keep(prefs, Nearby.RECEIVERS, mac.id, mac.name, null);
-            Files.Batch batch = new Files.Batch(mac.name, mac.addresses, port, w);
+            Files.Batch batch = new Files.Batch(mac.name, air == null ? mac.addresses : w.addresses, w.port, w, air);
             w = null; // `Files` closes it
+            handedOver = true;
             main.post(() -> {
-                if (over) batch.end(true);
+                if (over) service.files.end(batch, true);
                 else {
                     service.files.send(items, batch);
                     Targets.update(service);
@@ -109,7 +122,10 @@ final class Visit {
             Log.w(PhoneLink.TAG, "nearby Mac: " + e);
             problem("Couldn’t send to " + mac.name + ". Try again.");
         } finally {
-            if (w != null) close(w);
+            if (w != null) {
+                close(w);
+                if (air != null) main.post(service.direct::endVisit);
+            } else if (air != null && !handedOver) air.close();
         }
     }
 

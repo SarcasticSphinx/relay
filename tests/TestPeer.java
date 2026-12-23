@@ -9,9 +9,39 @@ public class TestPeer {
     static byte[] key;
     static boolean allow = true;
 
+    /** Like the app, which only ends the talk and lets the channel close by itself after the last words. */
+    record Line(Mux mux) implements Closeable {
+        public void close() {
+            try { for (int i = 0; mux != null && !mux.isOver() && i < 40; i++) Thread.sleep(100); } catch (InterruptedException ignored) {}
+        }
+    }
+
+    /** With a network that starts with “air”, everything goes over one channel, as over Bluetooth. With “airnet” the phone makes a network for the files. */
+    static Mux air(String network, java.net.Socket s) throws IOException {
+        if (!network.startsWith("air")) return null;
+        if (network.equals("airlost")) new Thread(() -> {
+            try { Thread.sleep(700); s.close(); } catch (Exception ignored) {}
+        }).start();
+        InputStream in = s.getInputStream();
+        // Bluetooth is much slower than this computer, and hands over little at a time.
+        return new Mux(new FilterInputStream(in) {
+            @Override public int read(byte[] b, int at, int n) throws IOException { return super.read(b, at, Math.min(n, 700)); }
+        }, s.getOutputStream(), s);
+    }
+
+    static NearbySession.OwnNetwork own(String network) {
+        if (!network.startsWith("air")) return null;
+        return () -> network.equals("airnet") ? "\0DIRECT-ab-Relay\nsecret23".getBytes(StandardCharsets.US_ASCII) : new byte[] {1};
+    }
+
+    /** Where files go: over the network if there is one, otherwise over the channel. */
+    static Network files(NearbySession s, Mux air, String network) throws IOException {
+        return new Network(s.port, s.addresses.length == 0 && air != null ? air : null, air != null ? "good" : network);
+    }
+
     /** port, kept key or -, network, whether the user says the code matches, then the paths */
     static void nearby(String[] w, PrintStream out, HexFormat hex) {
-        try (Network net = new Network(Integer.parseInt(w[1]), "good"); NearbyWire n = new NearbyWire(net.connect(), w[2].equals("-") ? null : hex.parseHex(w[2]))) {
+        try (Network net = new Network(Integer.parseInt(w[1]), "good"); java.net.Socket s = net.connect(); Line line = new Line(air(w[3], s)); NearbyWire n = new NearbyWire(line.mux != null ? line.mux.talk : s, w[2].equals("-") ? null : hex.parseHex(w[2]))) {
             out.println("NCODE " + n.code);
             java.util.List<NearbyWire.Item> items = new java.util.ArrayList<>();
             long all = 0;
@@ -24,8 +54,10 @@ public class TestPeer {
             out.println("ANSWER " + answer);
             if (answer == NearbyWire.ALWAYS) out.println("KEEP " + hex.formatHex(n.keep));
             if (answer > NearbyWire.ALWAYS || w[4].equals("no")) return;
-            try (Network files = new Network(n.announce(items), w[3])) {
-                if (w[4].equals("watch")) { boolean s = n.stopped(); out.println("STOPPED " + s); return; }
+            n.announce(items, own(w[3]));
+            out.println("PLACE " + String.join(",", n.addresses));
+            try (Network files = files(n, line.mux, w[3])) {
+                if (w[4].equals("watch")) { out.println("STOPPED " + n.stopped()); return; }
                 if (w[4].equals("cancel")) { n.cancel(); Thread.sleep(300); }
                 for (int i = 0; i < items.size(); i++) {
                     NearbyWire.Item f = items.get(i);
@@ -45,7 +77,7 @@ public class TestPeer {
     /** Receives from a Mac: kept key or -, the user's answer, network, what the user does, then the folder */
     static void host(String[] w, PrintStream out, HexFormat hex) {
         byte[] kept = w[1].equals("-") ? null : hex.parseHex(w[1]);
-        try (java.net.Socket s = door.accept(); GuestWire g = new GuestWire(s, id -> {
+        try (java.net.Socket s = door.accept(); Line line = new Line(air(w[3], s)); GuestWire g = new GuestWire(line.mux != null ? line.mux.talk : s, id -> {
             try {
                 return kept != null && java.util.Arrays.equals(id, NearbySession.id(kept)) ? kept : null;
             } catch (java.security.GeneralSecurityException e) { return null; }
@@ -61,10 +93,11 @@ public class TestPeer {
             int answer = Integer.parseInt(w[2]);
             g.answer(answer);
             if (answer > NearbySession.ALWAYS) return;
-            java.util.List<NearbySession.Item> items = g.files();
+            java.util.List<NearbySession.Item> items = g.files(own(w[3]));
+            out.println("PLACE " + String.join(",", g.addresses));
             if (answer == NearbySession.ALWAYS) out.println("KEEP " + hex.formatHex(g.keep));
             if (w[4].equals("watch")) { out.println("STOPPED " + g.stopped()); return; }
-            try (Network net = new Network(g.port, w[3])) {
+            try (Network net = files(g, line.mux, w[3])) {
                 for (NearbySession.Item f : items) {
                     if (w[4].equals("cancel") && f != items.get(0)) { g.cancel(); break; }
                     if (w[4].equals("fail")) { g.failed(); break; }
@@ -90,7 +123,15 @@ public class TestPeer {
 
         final long most;
 
+        /** Over this channel instead, if there is one. */
+        final Mux air;
+
         Network(int port, String kind) {
+            this(port, null, kind);
+        }
+
+        Network(int port, Mux air, String kind) {
+            this.air = air;
             String[] k = kind.split(":");
             this.port = port;
             this.kind = k[0];
@@ -99,6 +140,7 @@ public class TestPeer {
 
         synchronized java.net.Socket connect() throws IOException {
             connections++;
+            if (air != null) return air.open();
             if (kind.equals("nowhere")) return null;
             // Nothing answers, then the Mac refuses, then it works, for every file.
             if (kind.equals("late") && connections % 3 == 1) return null;
@@ -170,6 +212,10 @@ public class TestPeer {
                 case "SHARE": link.share(null, hex.parseHex(w[1])); break;
                 case "MORE": link.sendMore(); break;
                 case "FILEMSG": out.println("SENT " + link.sendFileMessage(Byte.parseByte(w[1]), hex.parseHex(w[2]))); break;
+                case "ABOUT": // what the Mac says about itself, and back
+                    About b = About.of(hex.parseHex(w[1]));
+                    out.println(b == null ? "ABOUT null" : "ABOUT " + b.channel() + " " + b.id() + " " + b.paired() + " " + hex.formatHex(b.name().getBytes(StandardCharsets.UTF_8)) + " " + hex.formatHex(b.bytes()));
+                    break;
                 case "NAME_OF": out.println("SAFE " + hex.formatHex(FileWire.safeName(new String(hex.parseHex(w[1]), StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8))); break;
                 case "PUT": case "GET": // port, id, key, size, path, how the network behaves
                     try (Network net = new Network(Integer.parseInt(w[1]), w.length > 6 ? w[6] : "good")) {

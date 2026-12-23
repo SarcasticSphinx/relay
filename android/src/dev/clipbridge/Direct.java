@@ -12,6 +12,11 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.IntConsumer;
 
 /**
@@ -20,7 +25,7 @@ import java.util.function.IntConsumer;
  */
 final class Direct {
     private static final String TAG = PhoneLink.TAG;
-    static final byte MADE = 0, NOT_ALLOWED = 1, WIFI_OFF = 2, FAILED = 3;
+    static final byte MADE = 0, NOT_ALLOWED = 1, WIFI_OFF = 2, FAILED = 3, HOTSPOT = 4;
     /** It ends by itself when no file has moved for this long, in ms. */
     private static final long IDLE = 30_000;
 
@@ -36,6 +41,8 @@ final class Direct {
     private WifiP2pManager.Channel channel;
     private String name, password;
     private boolean up, making;
+    /** Another Mac than the paired one uses it. */
+    private boolean visited;
     private long used;
 
     Direct(ClipService service) {
@@ -51,31 +58,40 @@ final class Direct {
         return permitted(c) && c.getSystemService(LocationManager.class).isLocationEnabled();
     }
 
-    boolean isUp() {
-        return up;
+    /** True if one of these is in the phone's own network. Android always uses the same range for it. */
+    boolean has(String[] addresses) {
+        for (String a : addresses) if (up && a.startsWith("192.168.49.")) return true;
+        return false;
     }
 
-    void make(Answer answer) {
+    /** For the paired Mac, or for another one, which must not be able to come back later. */
+    void make(boolean visitor, Answer answer) {
         used = SystemClock.elapsedRealtime();
-        if (up) {
+        if (up && !visitor && !visited) {
             answer.is(MADE, name, password);
             return;
         }
+        if (up) end();
         manager = service.getSystemService(WifiP2pManager.class);
         boolean wifi = service.getSystemService(WifiManager.class).isWifiEnabled();
-        if (making || manager == null || !allowed(service) || !wifi) {
-            answer.is(!allowed(service) ? NOT_ALLOWED : !wifi ? WIFI_OFF : FAILED, null, null);
+        // Other devices may be using this phone's hotspot, which a network of its own could end.
+        boolean hotspot = hotspotOn();
+        if (making || manager == null || hotspot || !allowed(service) || !wifi) {
+            answer.is(hotspot ? HOTSPOT : !allowed(service) ? NOT_ALLOWED : !wifi ? WIFI_OFF : FAILED, null, null);
             return;
         }
         SharedPreferences prefs = service.prefs();
-        // Always the same, so that the Mac has one more known network and not hundreds.
-        name = prefs.getString("directName", null);
-        password = prefs.getString("directPassword", null);
+        // Always the same names, because a Mac keeps one password for each.
+        String kind = visitor ? "visitor" : "direct";
+        name = prefs.getString(kind + "Name", null);
+        password = visitor ? random(24) : prefs.getString("directPassword", null);
         if (name == null || password == null) {
-            name = "DIRECT-" + random(2) + "-Relay";
-            password = random(24);
-            prefs.edit().putString("directName", name).putString("directPassword", password).apply();
+            name = "DIRECT-" + random(2) + (visitor ? "-Relay-Files" : "-Relay");
+            if (!visitor) password = random(24);
+            SharedPreferences.Editor e = prefs.edit().putString(kind + "Name", name);
+            (visitor ? e : e.putString("directPassword", password)).apply();
         }
+        visited = visitor;
         making = true;
         long from = used;
         Answer once = (result, n, p) -> {
@@ -92,12 +108,23 @@ final class Direct {
             manager.requestGroupInfo(channel, old -> {
                 if (old == null) create(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, once);
                 // Left from an earlier run. Another app's network stays as it is.
-                else if (name.equals(old.getNetworkName())) manager.removeGroup(channel, then(() -> create(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, once), r -> once.is(FAILED, null, null)));
+                else if (old.isGroupOwner() && old.getNetworkName() != null && old.getNetworkName().matches("DIRECT-..-Relay(-Files)?")) manager.removeGroup(channel, then(() -> create(WifiP2pConfig.GROUP_OWNER_BAND_5GHZ, once), r -> once.is(FAILED, null, null)));
                 else once.is(FAILED, null, null);
             });
         } catch (RuntimeException e) {
             Log.w(TAG, "own network: " + e);
             once.is(FAILED, null, null);
+        }
+    }
+
+    /** Android has no official way to ask. */
+    private boolean hotspotOn() {
+        try {
+            WifiManager wifi = service.getSystemService(WifiManager.class);
+            return Boolean.TRUE.equals(WifiManager.class.getMethod("isWifiApEnabled").invoke(wifi));
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            Log.w(TAG, "hotspot: " + e);
+            return false;
         }
     }
 
@@ -146,6 +173,23 @@ final class Direct {
         if (service.files.isBusy()) used = now;
         if (now - used >= IDLE) end();
         else main.postDelayed(idle, IDLE / 3);
+    }
+
+    /** What another Mac has to know, for its session. Waits, so not on the main thread. */
+    byte[] forVisitor() {
+        CompletableFuture<byte[]> word = new CompletableFuture<>();
+        main.post(() -> make(true, (result, n, p) -> word.complete(Crypto.concat(new byte[] {result},
+                n == null ? new byte[0] : (n + "\n" + p).getBytes(StandardCharsets.UTF_8)))));
+        try {
+            return word.get(20, TimeUnit.SECONDS);
+        } catch (ExecutionException | InterruptedException | TimeoutException e) {
+            return new byte[] {FAILED};
+        }
+    }
+
+    /** Another Mac is done with it. */
+    void endVisit() {
+        if (visited) end();
     }
 
     void end() {

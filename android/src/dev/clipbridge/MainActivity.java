@@ -107,7 +107,10 @@ public class MainActivity extends Activity {
         super.onResume();
         resumed = true;
         ClipService.onChange = this::show;
-        if (ClipService.instance != null) ClipService.instance.watchScreenshots();
+        if (ClipService.instance != null) {
+            ClipService.instance.watchScreenshots();
+            ClipService.instance.guests.opened();
+        }
         show();
     }
 
@@ -250,7 +253,7 @@ public class MainActivity extends Activity {
                     else if (s.directPermitted) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                     else requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 5);
                 }));
-        rows.add(new Ui.Row(R.drawable.ic_mac, Ui.PURPLE, Ui.ON_PURPLE, "Receive from other Macs", "Macs on your Wi-Fi can ask to send files")
+        rows.add(new Ui.Row(R.drawable.ic_mac, Ui.PURPLE, Ui.ON_PURPLE, "Receive from other Macs", "Macs nearby can ask to send files")
                 .toggle(s.guests).onClick(v -> {
                     tick(v, !s.guests);
                     if (ClipService.instance != null) ClipService.instance.guests.setOn(!s.guests);

@@ -13,7 +13,7 @@ final class Sender {
     /// A problem after the window was closed.
     var tell: (String) -> Void = { _ in }
 
-    private let browser = PhoneBrowser()
+    private let browser = PhoneBrowser(), air = AirFinder()
     private var open: [Open] = []
     private var deliveries: [Delivery] = []
 
@@ -22,7 +22,18 @@ final class Sender {
         init(_ window: SendPanel, _ model: SendModel) { self.window = window; self.model = model }
     }
 
-    init() { browser.onChange = { [weak self] in self?.refresh() } }
+    init() {
+        browser.onChange = { [weak self] in self?.refresh() }
+        air.onChange = { [weak self] in self?.refresh() }
+    }
+
+    /// Those on this network, and those that are only close by.
+    private var phones: [PhoneBrowser.Phone] {
+        var all = browser.phones, others = air.phones
+        for i in all.indices { all[i].air = others.removeValue(forKey: all[i].id) }
+        all += others.values.map { .init(id: $0.about.id, name: $0.about.name, paired: $0.about.paired, addresses: [], air: $0) }
+        return all.sorted { ($0.name.lowercased(), $0.id) < ($1.name.lowercased(), $1.id) }
+    }
 
     // MARK: For the menu
 
@@ -60,6 +71,7 @@ final class Sender {
         window.setContentSize(host.view.fittingSize)
         open.append(o)
         browser.start()
+        air.start()
         refresh()
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         if let area = screen?.visibleFrame {
@@ -76,7 +88,7 @@ final class Sender {
     private func closed(_ o: Open) {
         guard open.contains(where: { $0 === o }) else { return }
         open.removeAll { $0 === o }
-        if open.isEmpty { browser.stop() }
+        if open.isEmpty { browser.stop(); air.stop() }
         // Nothing starts behind the user's back.
         for d in o.model.deliveries.values {
             switch d.state {
@@ -94,7 +106,7 @@ final class Sender {
         let own = ownPhone(), tag = own.map { NearbyPhones.tag("relay nearby paired phone", $0.key) }
         var all: [SendModel.Device] = []
         if let own { all.append(.init(id: SendModel.own, name: own.name.capitalizedFirst, detail: own.connected ? "Your phone" : "Not connected", enabled: own.connected, phone: nil)) }
-        for p in browser.phones where tag == nil || p.paired != tag {
+        for p in phones where tag == nil || p.paired != tag {
             all.append(.init(id: p.id, name: p.name, detail: KeptPhones.receivers.key(p.id) == nil ? "Nearby" : "Always accepts", enabled: true, phone: p))
         }
         let others = all.count - (own == nil ? 0 : 1)
@@ -116,9 +128,19 @@ final class Sender {
 
     private func visit(_ phone: PhoneBrowser.Phone, _ delivery: Delivery) {
         let files = delivery.files.map { PhoneVisit.File(url: $0, size: UInt64((try? $0.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)) }
-        let visit = PhoneVisit(files: files, kept: KeptPhones.receivers.key(phone.id), name: macName()) { Wire.connect(to: phone.addresses) }
+        let visit = PhoneVisit(files: files, kept: KeptPhones.receivers.key(phone.id), name: macName()) { [air] in
+            if let c = Wire.connect(to: phone.addresses) { return .init(socket: c, mux: nil) }
+            guard let device = phone.air, let mux = air.call(device) else { return nil }
+            return .init(socket: mux.talk, mux: mux)
+        }
         let name = phone.name, started = Date()
         visit.remember = { KeptPhones.receivers.keep($0, name: name, for: phone.id) }
+        visit.join = { result, network, password in
+            let addresses = result == 0 ? DirectNetwork.shared.visit(network, password) : []
+            if addresses.isEmpty { DispatchQueue.main.async { delivery.hint = Sender.advice(result, name) } }
+            return addresses
+        }
+        visit.leave = { DirectNetwork.shared.endVisit() }
         visit.onCode = { delivery.become(.comparing($0)) }
         visit.onStart = { delivery.become(.moving) }
         visit.onProgress = { delivery.progress($0, lost: $1) }
@@ -140,9 +162,19 @@ final class Sender {
         visit.start()
     }
 
+    /// Why files go over Bluetooth, and what would be faster. The number is what the phone said about a network of its own.
+    static func advice(_ result: UInt8, _ phone: String) -> String {
+        switch result {
+        case 1: return "To send much faster, turn on “Fast without shared Wi-Fi” in Relay on \(phone)."
+        case 2: return "To send much faster, turn on Wi-Fi on \(phone)."
+        case 4: return "To send much faster, connect this Mac to \(phone)’s hotspot, or turn the hotspot off."
+        default: return "Sending over Bluetooth, which is slow."
+        }
+    }
+
     private static func words(_ p: PhoneVisit.Problem, _ phone: String, _ began: Bool) -> String {
         switch p {
-        case .unreachable: return "Couldn’t reach \(phone). Unlock it and check that it’s on the same Wi-Fi."
+        case .unreachable: return "Couldn’t reach \(phone). Open Relay on it and try again."
         case .declined: return "\(phone) didn’t accept."
         case .full: return "There isn’t enough space on \(phone)."
         case .busy: return "\(phone) is busy. Try again in a moment."
@@ -269,7 +301,7 @@ struct SendView: View {
     private var hint: String {
         if model.devices.contains(where: { $0.phone != nil }) { return "Click a phone to send. Other phones ask before anything arrives." }
         let own = model.devices.contains(where: \.enabled) ? "Click your phone to send. " : ""
-        return own + (model.lookedLong ? "Other phones with Relay appear here while they’re unlocked and on this Wi-Fi." : "Looking for other phones with Relay…")
+        return own + (model.lookedLong ? "To send to another phone, open Relay on it. No shared Wi-Fi is needed." : "Looking for other phones with Relay…")
     }
 }
 

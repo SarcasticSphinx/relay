@@ -9,7 +9,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.IOException;
-import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
@@ -31,7 +30,7 @@ final class Guests {
     private final ClipService service;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final WifiManager.MulticastLock multicast;
-    private final Map<InetAddress, Long> declined = new HashMap<>();
+    private final Map<String, Long> declined = new HashMap<>();
     /** What is announced now; null while nothing is. */
     private String shown;
     private ServerSocket door;
@@ -64,13 +63,64 @@ final class Guests {
 
     // ---- Being found
 
+    /** For this long after Relay was opened, Macs without a shared Wi-Fi can find this phone, too. */
+    private static final long FINDABLE = 10 * 60_000;
+    private long findableUntil;
+    private Air.Host air;
+    private String airShown;
+    private final Runnable update = this::update;
+
+    /** The user opened Relay. */
+    void opened() {
+        findableUntil = SystemClock.elapsedRealtime() + FINDABLE;
+        main.removeCallbacks(update);
+        main.postDelayed(update, FINDABLE + 1000);
+        update();
+    }
+
+    /** Over Bluetooth, anybody close by could see this phone, so only for a while and only when the user wants it. */
+    private void updateAir(String now, String name, String tag) {
+        if (SystemClock.elapsedRealtime() > findableUntil) now = null;
+        if (now == null ? airShown == null : now.equals(airShown)) return;
+        if (air != null) air.stop();
+        air = now == null ? null : Air.Host.start(service, ownId(), tag, name, this::called);
+        airShown = air == null ? null : now;
+    }
+
+    /** Turning Bluetooth off ends it. */
+    void bluetoothChanged() {
+        updateAir(null, null, null);
+        update();
+    }
+
+    /** A Mac has come over Bluetooth. */
+    private void called(Mux mux, String from) {
+        synchronized (this) {
+            if (inside >= 4) {
+                mux.close();
+                return;
+            }
+            inside++;
+        }
+        new Thread(() -> {
+            try {
+                if (!meet(mux.talk, from, mux)) close(mux.talk);
+            } finally {
+                synchronized (this) {
+                    inside--;
+                }
+            }
+        }).start();
+    }
+
     /** Call when something this depends on may have changed. */
     void update() {
         byte[] key = service.loadKey();
         String tag = key == null ? "" : Nearby.ownTag(key), name = service.deviceName();
         String now = isOn() && service.files.unlocked() ? name + "\n" + tag : null;
+        updateAir(now, name, tag);
         if (now == null ? shown == null : now.equals(shown)) return;
-        stop();
+        hideFromWifi();
         if (now == null) return;
         NsdServiceInfo info = new NsdServiceInfo();
         try {
@@ -85,7 +135,7 @@ final class Guests {
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "can't be shown to Macs: " + e);
             listener = null;
-            stop();
+            hideFromWifi();
             return;
         }
         shown = now;
@@ -96,6 +146,12 @@ final class Guests {
 
     /** Nobody new can come. Those already here stay. */
     void stop() {
+        main.removeCallbacks(update);
+        updateAir(null, null, null);
+        hideFromWifi();
+    }
+
+    private void hideFromWifi() {
         shown = null;
         multicast.release();
         if (listener != null) try {
@@ -155,7 +211,8 @@ final class Guests {
             if (!room) close(s);
             else new Thread(() -> {
                 try {
-                    if (!meet(s)) close(s);
+                    // Only from the network this phone was found on, not from the internet.
+                    if (!Files.nextTo(s.getInetAddress().getHostAddress()) || !meet(s, s.getInetAddress().getHostAddress(), null)) close(s);
                 } finally {
                     synchronized (this) {
                         inside--;
@@ -166,10 +223,7 @@ final class Guests {
     }
 
     /** True once `Files` has the connection. */
-    private boolean meet(Socket s) {
-        InetAddress from = s.getInetAddress();
-        // Only from the network this phone was found on, not from the internet.
-        if (!Files.nextTo(from.getHostAddress())) return false;
+    private boolean meet(Socket s, String from, Mux air) {
         GuestWire w = null;
         try {
             SharedPreferences prefs = service.prefs();
@@ -177,13 +231,13 @@ final class Guests {
             GuestWire mac = w;
             int answer = !Files.hasRoom(w.size) ? NearbySession.FULL : w.code != null ? ask(w, from)
                     : onMain(() -> !service.files.unlocked() ? NearbySession.LOCKED : service.files.expect(mac) ? NearbySession.ACCEPT : NearbySession.BUSY);
-            Log.i(TAG, "another Mac, " + w.count + " files, " + w.size / 1024 + " KB, " + (w.code == null ? "known" : "new") + ", answer " + answer);
+            Log.i(TAG, "another Mac, " + w.count + " files, " + w.size / 1024 + " KB, " + (air == null ? "" : "over Bluetooth, ") + (w.code == null ? "known" : "new") + ", answer " + answer);
             if (answer == 0) return false; // the Mac is gone
             w.answer(answer);
             if (answer > NearbySession.ALWAYS) return false;
-            List<NearbySession.Item> files = w.files();
+            List<NearbySession.Item> files = w.files(air == null ? null : service.direct::forVisitor);
             if (answer == NearbySession.ALWAYS) Nearby.keep(prefs, Nearby.SENDERS, HexFormat.of().formatHex(NearbySession.id(w.keep)), w.mac, w.keep);
-            main.post(() -> service.files.receive(mac, files, from.getHostAddress()));
+            main.post(() -> service.files.receive(mac, files, air == null ? new String[] {from} : mac.addresses, air));
             return true;
         } catch (IOException | GeneralSecurityException | RuntimeException e) {
             Log.i(TAG, "another Mac: " + e);
@@ -191,12 +245,13 @@ final class Guests {
                 GuestWire gone = w;
                 main.post(() -> service.files.forget(gone));
             }
+            if (air != null) main.post(service.direct::endVisit);
             return false;
         }
     }
 
     /** Shows the question and waits; 0 when the Mac's user gave up. Not again right after a no. */
-    private int ask(GuestWire w, InetAddress from) {
+    private int ask(GuestWire w, String from) {
         synchronized (declined) {
             Long no = declined.get(from);
             if (no != null && SystemClock.elapsedRealtime() - no < REST) return NearbySession.BUSY;

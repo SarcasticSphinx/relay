@@ -57,6 +57,20 @@ final class NearbySession {
         try mine.sharedSecretFromKeyAgreement(with: .init(x963Representation: theirs)).withUnsafeBytes { Data($0) }
     }
 
+    /// Joins a network the phone has made, and returns this Mac's addresses there. With a result other than 0 there is none.
+    typealias Join = (_ result: UInt8, _ name: String, _ password: String) -> [String]
+
+    /// The last word before the files: where the phone connects for them. Over Bluetooth that is this Mac's place in the
+    /// phone's own network, or without one the same channel.
+    func tell(_ port: UInt16, over mux: Mux?, join: Join) throws {
+        guard let mux else { return try write(Link.bytes(port)) }
+        mux.lead(to: port)
+        Wire.limit(c, seconds: 30) // the phone needs a moment to make it
+        let word = try read(), lines = String(decoding: word.dropFirst(), as: UTF8.self).split(separator: "\n").map(String.init)
+        let made = word.first == 0 && lines.count == 2
+        try write(Link.bytes(port) + Data(join(made ? 0 : max(word.first ?? 3, 1), made ? lines[0] : "", made ? lines[1] : "").joined(separator: ",").utf8))
+    }
+
     /// From one thread at a time.
     func read() throws -> Data {
         let sealed = try NearbySession.frame(c)
@@ -116,6 +130,9 @@ final class NearbyServer {
     var hasRoom: (UInt64) -> Bool = { _ in true }
     var create: (_ id: Data) throws -> URL = { _ in throw CocoaError(.fileWriteUnknown) }
     var keep: (_ temporary: URL, _ name: String) throws -> URL = { u, _ in u }
+    /// For phones that came over Bluetooth: into their network, and out of it again.
+    var join: NearbySession.Join = { _, _, _ in [] }
+    var leave: () -> Void = {}
 
     /// How long the user has to answer, in seconds.
     var patience = 60.0
@@ -152,6 +169,17 @@ final class NearbyServer {
 
     func stop() { lock.withLock { running += 1 } }
 
+    /// A phone has come over Bluetooth. `address` tells it apart from others.
+    func welcome(_ mux: Mux, _ address: UInt32) {
+        guard lock.withLock({ if guests >= 4 { return false }; guests += 1; return true }) else { close(mux.talk); return }
+        Wire.thread { [self] in
+            let door = Door(mux.talk)
+            serve(mux.talk, address, door, mux)
+            door.close()
+            lock.withLock { guests -= 1 }
+        }
+    }
+
     // MARK: One connection
 
     /// A connection that another thread can end while it is open.
@@ -163,7 +191,7 @@ final class NearbyServer {
         func close() { lock.withLock { Darwin.close(c); c = -1 } }
     }
 
-    private func serve(_ c: Int32, _ address: UInt32, _ door: Door) {
+    private func serve(_ c: Int32, _ address: UInt32, _ door: Door, _ mux: Mux? = nil) {
         Wire.prepare(c, seconds: 10)
         do {
             var known = false
@@ -184,13 +212,14 @@ final class NearbyServer {
             let answer = known ? .accept : ask(request, c, address)
             guard answer == .accept || answer == .always else { return try session.write(Data([answer.rawValue])) }
             if known { DispatchQueue.main.async { self.onArriving(request) } }
-            let (files, complete) = (try? take(c, request, answer, known, session, door)) ?? ([], false)
+            let (files, complete) = (try? take(c, request, answer, known, session, door, mux)) ?? ([], false)
+            if mux != nil { leave() }
             DispatchQueue.main.async { request.onEnd(files, complete) }
         } catch {}
     }
 
     /// After the user's yes: the names of the files, then the files.
-    private func take(_ c: Int32, _ request: Request, _ answer: Answer, _ known: Bool, _ session: NearbySession, _ door: Door) throws -> ([URL], Bool) {
+    private func take(_ c: Int32, _ request: Request, _ answer: Answer, _ known: Bool, _ session: NearbySession, _ door: Door, _ mux: Mux?) throws -> ([URL], Bool) {
         try session.write(Data([answer.rawValue]))
         // A new phone's user compares the code before the names of the files come.
         Wire.limit(c, seconds: known ? 30 : 90)
@@ -202,7 +231,7 @@ final class NearbyServer {
         if answer == .always { remember(NearbySession.id(session.keep), session.keep, request.phone) }
         guard let place = Wire.listen() else { return ([], false) }
         defer { close(place.0) }
-        try session.write(Data([UInt8(place.1 >> 8), UInt8(place.1 & 255)]))
+        try session.tell(place.1, over: mux, join: join)
         return receive(c, request, headers, place, session, door)
     }
 

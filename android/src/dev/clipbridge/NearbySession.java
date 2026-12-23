@@ -23,7 +23,16 @@ abstract class NearbySession implements Closeable {
     /** While files move: the user stopped them, a file is safe, or it could not be saved. */
     private static final byte STOPPED = 0, SAVED = 1, FAILED = 2;
 
+    /** Over Bluetooth only: makes a network of this phone's own, and returns what the Mac has to know about it. */
+    interface OwnNetwork {
+        /** `result`, and with 0 also the name and the password on two lines. */
+        byte[] make();
+    }
+
     protected final Socket socket;
+    /** Where the Mac hands the files out or takes them, one after the other. No address means the one it talks from. */
+    int port;
+    String[] addresses = {};
     private byte[] sendKey, receiveKey;
     private long sent, got;
     /** Null when both sides kept a key; otherwise the 6 digits that must be the same on both screens. */
@@ -79,6 +88,18 @@ abstract class NearbySession implements Closeable {
 
     void failed() throws IOException, GeneralSecurityException {
         seal(new byte[] {FAILED});
+    }
+
+    /** The last word before the files. `own` is null when this goes over a network already. */
+    protected final void place(OwnNetwork own) throws IOException, GeneralSecurityException {
+        if (own != null) {
+            seal(own.make());
+            socket.setSoTimeout(60_000); // the Mac needs a moment to join it
+        }
+        byte[] where = open();
+        if (where.length < 2 || own == null && where.length > 2) throw new IOException("bad port");
+        port = ByteBuffer.wrap(where).getShort() & 0xffff;
+        if (where.length > 2) addresses = new String(where, 2, where.length - 2, StandardCharsets.US_ASCII).split(",");
     }
 
     protected final synchronized void seal(byte[] plain) throws IOException, GeneralSecurityException {

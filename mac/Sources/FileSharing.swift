@@ -41,7 +41,7 @@ final class FileSharing {
     private var queue: [(url: URL, delivery: Delivery)] = []
     private var outgoing: Outgoing?, incoming: Incoming?
     private let disk = DispatchQueue(label: "relay.disk")
-    private let direct = DirectNetwork()
+    private let direct = DirectNetwork.shared
     /// Waiting for the phone to say that it has made a network. The number tells one question from the next.
     private var asked: (number: Int, id: Data, then: (Bool) -> Void)?
     private var questions = 0, idle = 0
@@ -178,14 +178,16 @@ final class FileSharing {
     private func network(_ id: Data, _ p: Data) {
         guard let a = asked, a.id == id, let result = p.first else { return }
         asked = nil
-        hint = result == 1 ? "To send much faster, turn on “Fast without shared Wi-Fi” in Relay on \(phoneName())."
-            : result == 2 ? "To send much faster, turn on Wi-Fi on \(phoneName())." : nil
+        hint = result == 0 ? nil : Sender.advice(result, phoneName())
         let lines = String(decoding: p.dropFirst(), as: UTF8.self).split(separator: "\n").map(String.init)
         guard result == 0, lines.count == 2 else {
             log.notice("the phone's network: result \(result)")
             return a.then(false)
         }
-        direct.join(lines[0], lines[1], done: a.then)
+        direct.join(lines[0], lines[1]) { [weak self] ok in
+            if !ok { self?.endDirect() }
+            a.then(ok)
+        }
     }
 
     /// Both go back to their usual networks once nothing has followed for a moment.
@@ -196,9 +198,12 @@ final class FileSharing {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard let self, self.idle == turn, self.outgoing == nil, self.incoming == nil, self.direct.isJoined else { return }
             self.direct.leave()
-            _ = self.send(Link.Inner.network, Data(count: 5))
+            self.endDirect()
         }
     }
+
+    /// The phone's own network is no longer needed.
+    private func endDirect() { _ = send(Link.Inner.network, Data(count: 5)) }
 
     /// Relay is about to quit.
     func quit() { direct.leaveNow() }

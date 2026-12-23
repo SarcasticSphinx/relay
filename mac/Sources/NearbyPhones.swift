@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Files from other people's phones: shows this Mac to phones on the same network, and asks the user before anything arrives.
 final class NearbyPhones {
-    private let server = NearbyServer()
+    private let server = NearbyServer(), air = AirHost()
     private var name = "Mac", paired: Data?, service: DNSServiceRef?
     private var panel: NSPanel?
     private var arriving: [(request: NearbyServer.Request, line: String)] = []
@@ -32,6 +32,9 @@ final class NearbyPhones {
             return file
         }
         server.keep = { try FileSharing.keep($0, as: $1) }
+        server.join = { result, name, password in result == 0 ? DirectNetwork.shared.visit(name, password) : [] }
+        server.leave = { DirectNetwork.shared.endVisit() }
+        air.onVisitor = { [weak self] mux, from in self?.server.welcome(mux, from) }
         server.onRequest = { [weak self] in self?.ask($0) }
         server.onArriving = { [weak self] request in
             self?.follow(request) { files, complete in log.notice("files from a known phone: \(files.count), all: \(complete)") }
@@ -47,7 +50,16 @@ final class NearbyPhones {
         restart()
     }
 
+    /// The user opened Relay. For a while, phones without a shared network can find this Mac, too.
+    func opened() {
+        guard isOn else { return }
+        air.show(for: 600) { [weak self] channel in
+            About(channel: channel, id: KeptPhones.ownId, paired: self?.paired.map { NearbyPhones.tag("relay nearby paired", $0) }, name: self?.name ?? "Mac")
+        }
+    }
+
     private func restart() {
+        if !isOn { air.hide() }
         if let service { DNSServiceRefDeallocate(service) }
         service = nil
         server.stop()

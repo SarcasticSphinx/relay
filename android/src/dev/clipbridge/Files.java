@@ -110,6 +110,11 @@ final class Files {
         private final String[] addresses;
         private final int port;
         private final NearbySession wire;
+        /** Null if the two talk over a network. */
+        private final Mux air;
+        /** Since when the phone's own network has not worked, and whether to do without it. */
+        private long failing;
+        private boolean slow;
         /** One word after the other, because the Mac counts them. */
         private final ExecutorService talk = Executors.newSingleThreadExecutor();
         private int left;
@@ -118,7 +123,9 @@ final class Files {
             void say() throws IOException, GeneralSecurityException;
         }
 
-        Batch(String mac, String[] addresses, int port, NearbySession wire) {
+        Batch(String mac, String[] addresses, int port, NearbySession wire, Mux air) {
+            this.air = air;
+            slow = addresses.length == 0;
             this.mac = mac;
             this.addresses = addresses;
             this.port = port;
@@ -301,9 +308,9 @@ final class Files {
         f.busy = true;
         f.port = port;
         f.addresses = addresses;
-        f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
+        f.wire = new FileWire(f.id, f.key, f.size, () -> reach(f), n -> moved(f, n));
         if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no Bluetooth to fall back on
-        else if (service.direct.isUp()) f.wire.eager = 8_000; // the Mac has only just joined
+        else if (service.direct.has(f.addresses)) f.wire.eager = 8_000; // the Mac has only just joined
         sending.execute(() -> {
             boolean connected;
             try (Awake awake = new Awake(); FileInputStream in = new FileInputStream(f.source.getFileDescriptor())) {
@@ -389,7 +396,7 @@ final class Files {
                 close(other);
                 return true;
             });
-            if (problem != null || --f.batch.left == 0) f.batch.end(problem != null);
+            if (problem != null || --f.batch.left == 0) end(f.batch, problem != null);
         }
         next();
     }
@@ -430,9 +437,9 @@ final class Files {
     private void receive(Item f) {
         f.busy = true;
         f.started = System.currentTimeMillis();
-        f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
+        f.wire = new FileWire(f.id, f.key, f.size, () -> reach(f), n -> moved(f, n));
         if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no Bluetooth to fall back on
-        else if (service.direct.isUp()) f.wire.eager = 8_000; // the Mac has only just joined
+        else if (service.direct.has(f.addresses)) f.wire.eager = 8_000; // the Mac has only just joined
         show(f);
         receiving.execute(() -> {
             try (Awake awake = new Awake()) {
@@ -588,10 +595,10 @@ final class Files {
         return true;
     }
 
-    void receive(GuestWire w, List<NearbySession.Item> files, String address) {
-        Batch batch = new Batch(w.mac, new String[] {address}, w.port, w);
+    void receive(GuestWire w, List<NearbySession.Item> files, String[] addresses, Mux air) {
+        Batch batch = new Batch(w.mac, addresses, w.port, w, air);
         if (guest != w) {
-            batch.end(true);
+            end(batch, true);
             return;
         }
         for (NearbySession.Item i : files) {
@@ -635,7 +642,7 @@ final class Files {
             return;
         }
         guestFiles.clear();
-        b.end(f.cancelled);
+        end(b, f.cancelled);
         guest = null;
         startLater();
     }
@@ -661,7 +668,7 @@ final class Files {
         b.position(4);
         if (type == Link.IN_NETWORK) {
             if (b.get() == 0) service.direct.end();
-            else if (out != null || in != null) service.direct.make((result, name, password) -> service.link.sendFileMessage(Link.IN_NETWORK_IS,
+            else if (out != null || in != null) service.direct.make(false, (result, name, password) -> service.link.sendFileMessage(Link.IN_NETWORK_IS,
                     Crypto.concat(id, new byte[] {result}, name == null ? new byte[0] : (name + "\n" + password).getBytes(StandardCharsets.UTF_8))));
             return;
         }
@@ -723,7 +730,7 @@ final class Files {
             f.showing = false;
             f.over = true;
             stop(f);
-            if (f.batch != null) f.batch.end(true);
+            if (f.batch != null) end(f.batch, true);
         }
         queue.clear();
         hide();
@@ -837,7 +844,40 @@ final class Files {
         if (popup != null) popup.close();
     }
 
+    /** With `early`, the Mac hears that this phone's user stopped. */
+    void end(Batch b, boolean early) {
+        b.end(early);
+        if (b.air != null) main.postDelayed(service.direct::endVisit, 1500); // the last words may still be on their way
+    }
+
     // ---- Reaching the Mac
+
+    /** The fastest way that works at the moment. */
+    private Socket reach(Item f) throws IOException {
+        Batch b = f.batch;
+        if (b == null || b.air == null) return connect(f.addresses, f.port);
+        if (!b.slow) {
+            ConnectException refused = null;
+            try {
+                Socket s = connect(b.addresses, b.port);
+                if (s != null) {
+                    b.failing = 0;
+                    return s;
+                }
+            } catch (ConnectException e) {
+                refused = e;
+            }
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (b.failing == 0) b.failing = now;
+            if (now - b.failing < 10_000) {
+                if (refused != null) throw refused;
+                return null;
+            }
+            b.slow = true;
+            Log.i(TAG, "over Bluetooth from here");
+        }
+        return b.air.open();
+    }
 
     /** Null when no address of the Mac answers, for example on different networks. */
     Socket connect(String[] addresses, int port) throws ConnectException {
@@ -851,8 +891,9 @@ final class Files {
         ConnectException refused = null;
         for (String a : addresses) {
             if (!a.matches("[0-9.]{7,15}")) continue;
-            List<Network> ways = new ArrayList<>(networks);
-            if (nextTo(a)) ways.add(null); // the Mac may be using this phone's own hotspot, which is not one of the networks above
+            boolean own = service.direct.has(new String[] {a});
+            List<Network> ways = own ? new ArrayList<>() : new ArrayList<>(networks);
+            if (own || nextTo(a)) ways.add(null); // this phone's own network or hotspot is not one of the networks above
             for (Network n : ways) {
                 try {
                     Socket s = attempt(a, port, n);

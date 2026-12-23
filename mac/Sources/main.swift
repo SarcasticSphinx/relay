@@ -334,7 +334,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     // MARK: Menu
 
     private var menuOpen = false
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true; nearby.opened() }
     func menuDidClose(_ menu: NSMenu) { menuOpen = false; ShareMenu.refresh() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -359,7 +359,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         menu.addItem(.separator())
         let receive = add(menu, "Receive from other phones", #selector(toggleNearby))
         receive.state = nearby.isOn ? .on : .off
-        receive.toolTip = "Phones with Relay on your Wi-Fi can ask to send you files."
+        receive.toolTip = "Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open this menu."
         if nearby.remembersPhones { add(menu, "Forget always accepted phones", #selector(forgetNearby)) }
         let login = add(menu, "Open at login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off

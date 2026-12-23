@@ -129,6 +129,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             int s = i.getIntExtra(BluetoothAdapter.EXTRA_STATE, 0);
             if (s == BluetoothAdapter.STATE_ON) bluetooth.start();
             if (s == BluetoothAdapter.STATE_TURNING_OFF || s == BluetoothAdapter.STATE_OFF) bluetooth.stop();
+            guests.bluetoothChanged();
             stateChanged();
         }
     };

@@ -87,11 +87,11 @@ public class ShareActivity extends Activity implements Visit.Screen {
         for (Nearby.Kept k : Nearby.kept(service.prefs(), Nearby.RECEIVERS)) {
             if (!k.id.equals(target)) continue;
             wanted = k.id;
-            showWaiting("Looking for " + k.name, "It has to be on the same Wi-Fi.");
+            showWaiting("Looking for " + k.name, "Without a shared Wi-Fi, open the Relay menu there.");
             main.postDelayed(() -> {
                 if (wanted == null) return;
                 wanted = null;
-                onProblem(k.name + " isn’t on this Wi-Fi, or Relay isn’t open there.");
+                onProblem(k.name + " wasn’t found. Open the Relay menu there and try again.");
             }, 8000);
             return;
         }
@@ -382,8 +382,9 @@ public class ShareActivity extends Activity implements Visit.Screen {
             now.append('\n').append(m.id).append(m.name).append(known);
             others++;
         }
-        hint.setText(others > 0 ? "Another Mac asks its user before anything arrives." : !lookedLong ? "Looking for other Macs on this Wi-Fi…"
-                : "To send to another Mac, open Relay there and connect it to the same Wi-Fi as this phone.");
+        hint.setText(others > 0 ? "Another Mac asks its user before anything arrives." : !lookedLong ? "Looking for other Macs nearby…"
+                : Direct.allowed(this) ? "To send to another Mac, open the Relay menu there. No shared Wi-Fi is needed."
+                : "To send to another Mac, connect it to the same Wi-Fi. To do without, turn on “Fast without shared Wi-Fi” in Relay on this phone.");
         if (now.toString().equals(listed)) return;
         listed = now.toString();
         list.removeAllViews();

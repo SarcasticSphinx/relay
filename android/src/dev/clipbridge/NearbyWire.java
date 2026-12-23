@@ -35,14 +35,12 @@ final class NearbyWire extends NearbySession {
         return answer.length == 1 ? answer[0] : DECLINE;
     }
 
-    /** Names the files and returns the port where the Mac takes them, one after the other. */
-    int announce(List<Item> files) throws IOException, GeneralSecurityException {
+    /** Names the files, and learns where the Mac takes them. */
+    void announce(List<Item> files, OwnNetwork own) throws IOException, GeneralSecurityException {
         for (Item f : files) {
             byte[] n = f.name().getBytes(StandardCharsets.UTF_8);
             seal(ByteBuffer.allocate(44 + n.length).put(f.id()).putLong(f.size()).put(f.key()).put(n).array());
         }
-        byte[] port = open();
-        if (port.length != 2) throw new IOException("unexpected answer");
-        return ByteBuffer.wrap(port).getShort() & 0xffff;
+        place(own);
     }
 }

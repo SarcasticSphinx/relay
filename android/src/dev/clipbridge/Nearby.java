@@ -1,5 +1,6 @@
 package dev.clipbridge;
 
+import android.bluetooth.BluetoothDevice;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.nsd.NsdManager;
@@ -18,7 +19,7 @@ import java.util.Map;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-/** Finds Macs with Relay on the same network while the share list is open. Used on the main thread. */
+/** Finds Macs with Relay on the same network, or close by over Bluetooth, while the share list is open. Used on the main thread. */
 final class Nearby {
     private static final String TYPE = "_relay-share._tcp";
 
@@ -28,8 +29,13 @@ final class Nearby {
         final String paired;
         final String[] addresses;
         final int port;
+        /** For Bluetooth, in case there is no shared network; null when it was not found there. */
+        final BluetoothDevice device;
+        final int channel;
 
-        Mac(String id, String name, String paired, String[] addresses, int port) {
+        Mac(String id, String name, String paired, String[] addresses, int port, BluetoothDevice device, int channel) {
+            this.device = device;
+            this.channel = channel;
             this.id = id;
             this.name = name;
             this.paired = paired;
@@ -44,15 +50,23 @@ final class Nearby {
     private final Map<String, Mac> found = new HashMap<>();
     private final Map<String, NsdManager.ServiceInfoCallback> watched = new HashMap<>();
     private NsdManager.DiscoveryListener discovery;
+    /** Over Bluetooth, by id. */
+    private final Map<String, Mac> heard = new HashMap<>();
+    private final Air.Finder air;
 
     Nearby(Context context, Runnable onChange) {
         this.context = context;
         this.onChange = onChange;
         nsd = context.getSystemService(NsdManager.class);
+        air = new Air.Finder(context, (device, about) -> {
+            heard.put(about.id(), new Mac(about.id(), about.name(), about.paired(), new String[0], 0, device, about.channel()));
+            onChange.run();
+        });
     }
 
     void start() {
         if (discovery != null) return;
+        air.start();
         discovery = new NsdManager.DiscoveryListener() {
             @Override public void onDiscoveryStarted(String type) {}
             @Override public void onDiscoveryStopped(String type) {}
@@ -75,6 +89,7 @@ final class Nearby {
 
     void stop() {
         if (discovery == null) return;
+        air.stop();
         try {
             nsd.stopServiceDiscovery(discovery);
         } catch (IllegalArgumentException ignored) { // it never started
@@ -85,7 +100,12 @@ final class Nearby {
 
     /** By name. */
     List<Mac> macs() {
-        List<Mac> all = new ArrayList<>(found.values());
+        Map<String, Mac> byId = new HashMap<>(heard);
+        for (Mac m : found.values()) {
+            Mac h = heard.get(m.id);
+            byId.put(m.id, h == null ? m : new Mac(m.id, m.name, m.paired, m.addresses, m.port, h.device, h.channel));
+        }
+        List<Mac> all = new ArrayList<>(byId.values());
         all.sort((a, b) -> a.name.compareToIgnoreCase(b.name));
         return all;
     }
@@ -104,7 +124,7 @@ final class Nearby {
                 String[] addresses = now.getHostAddresses().stream().filter(a -> a instanceof Inet4Address).map(InetAddress::getHostAddress).toArray(String[]::new);
                 String id = attribute(now, "id");
                 if (addresses.length == 0 || id == null || !id.matches("[0-9a-f]{16}")) return;
-                found.put(name, new Mac(id, NearbySession.clean(name), attribute(now, "p"), addresses, now.getPort()));
+                found.put(name, new Mac(id, NearbySession.clean(name), attribute(now, "p"), addresses, now.getPort(), null, 0));
                 onChange.run();
             }
 

@@ -20,15 +20,21 @@ final class PhoneVisit {
     var onEnd: (Problem?) -> Void = { _ in }
     /// The phone always accepts this Mac from now on, or has forgotten it when the key is nil. On a background thread.
     var remember: (Data?) -> Void = { _ in }
+    /// Without a shared network: into the phone's own, and out of it again. On a background thread.
+    var join: NearbySession.Join = { _, _, _ in [] }
+    var leave: () -> Void = {}
     /// How long the user has to compare the code after the phone's user has accepted, and a lost phone to come back.
     var patience = 80.0, lostPatience = 120.0
 
-    private let files: [File], connect: () -> Int32?, kept: Data?, name: String
+    private let files: [File], connect: () -> Way?, kept: Data?, name: String
     private let lock = NSLock(), confirmed = DispatchSemaphore(value: 0)
     private var door: Int32 = -1, over = false, session: NearbySession?, current: FileServer?, reason: Problem?
 
-    /// `connect` returns a connected socket. `kept` is the key from an earlier time with this phone, `name` this Mac's.
-    init(files: [File], kept: Data?, name: String, connect: @escaping () -> Int32?) {
+    /// A connected socket, over a network or, with `mux`, over Bluetooth.
+    struct Way { let socket: Int32, mux: Mux? }
+
+    /// `kept` is the key from an earlier time with this phone, `name` this Mac's.
+    init(files: [File], kept: Data?, name: String, connect: @escaping () -> Way?) {
         self.files = files; self.kept = kept; self.name = name; self.connect = connect
     }
 
@@ -66,7 +72,9 @@ final class PhoneVisit {
     }
 
     private func run() throws {
-        guard let c = connect() else { throw Problem.unreachable }
+        guard let way = connect() else { throw Problem.unreachable }
+        let c = way.socket
+        defer { if way.mux != nil { leave() } }
         guard lock.withLock({ if over { return false }; door = c; return true }) else { close(c); throw Problem.stopped }
         Wire.prepare(c, seconds: 10)
         let session = try NearbySession(visiting: c, kept: kept)
@@ -84,11 +92,11 @@ final class PhoneVisit {
         }
         guard confirmed.wait(timeout: .now() + patience) == .success else { throw Problem.notConfirmed }
         guard !lock.withLock({ over }) else { throw Problem.stopped }
-        // The phone connects here for the files, over the network this connection uses.
+        // The phone connects here for the files.
         guard let place = Wire.listen() else { throw Problem.lost }
         defer { close(place.0) }
         for f in files { try session.write(f.id + Link.bytes(f.size) + f.key + Data(f.name.utf8)) }
-        try session.write(Link.bytes(place.1))
+        try session.tell(place.1, over: way.mux, join: join)
         if answer == NearbyServer.Answer.always.rawValue { remember(session.keep) } else if session.code != nil { remember(nil) }
         DispatchQueue.main.async { self.onStart() }
         Wire.limit(c, seconds: 0)

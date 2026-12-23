@@ -18,8 +18,6 @@ final class GuestWire extends NearbySession {
     final String mac;
     final int count;
     final long size;
-    /** Where the Mac hands the files out, one after the other. Set by `files`. */
-    int port;
 
     /** `keys` returns the key kept under an id, or null. */
     GuestWire(Socket s, UnaryOperator<byte[]> keys) throws IOException, GeneralSecurityException {
@@ -62,7 +60,7 @@ final class GuestWire extends NearbySession {
     }
 
     /** The names of the files, once the Mac's user has compared the code as well. No more than what was agreed to. */
-    List<Item> files() throws IOException, GeneralSecurityException {
+    List<Item> files(OwnNetwork own) throws IOException, GeneralSecurityException {
         socket.setSoTimeout(code == null ? 30_000 : 90_000);
         List<Item> all = new ArrayList<>();
         long left = size;
@@ -78,9 +76,7 @@ final class GuestWire extends NearbySession {
             all.add(new Item(id, key, FileWire.safeName(StandardCharsets.UTF_8.decode(b).toString()), bytes));
             socket.setSoTimeout(10_000);
         }
-        byte[] where = open();
-        if (where.length != 2) throw new IOException("bad port");
-        port = ByteBuffer.wrap(where).getShort() & 0xffff;
+        place(own);
         return all;
     }
 }
