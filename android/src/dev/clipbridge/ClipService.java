@@ -184,7 +184,8 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     }
 
     @Override public void ring(boolean on) {
-        if (on) ringer.start();
+        if (on && !wants(MAY_RING)) Log.i(TAG, "not ringing: switched off in Relay");
+        else if (on) ringer.start();
         else ringer.stop();
     }
 
@@ -269,6 +270,18 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     boolean inFront(String app) {
         AccessibilityNodeInfo root = app == null ? null : getRootInActiveWindow();
         return root != null && app.contentEquals(String.valueOf(root.getPackageName()));
+    }
+
+    // ---- Switches that are on until the user turns them off
+
+    static final String COPIES_OUT = "copiesOut", COPIES_IN = "copiesIn", MAY_RING = "mayRing";
+
+    boolean wants(String what) {
+        return prefs.getBoolean(what, true);
+    }
+
+    void setWants(String what, boolean on) {
+        prefs.edit().putBoolean(what, on).apply();
     }
 
     boolean sendsCodes() {
@@ -381,7 +394,8 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     private void copied() {
         if (SystemClock.elapsedRealtime() - remoteCopyAt < 1500) closePopup(); // our own copy from the Mac
-        else readClipboard();
+        else if (wants(COPIES_OUT)) readClipboard();
+        else link.keptCopy();
     }
 
     /** Listens for changes inside windows only while the pop-up is showing. */
@@ -521,6 +535,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     }
 
     @Override public void applyPicture(byte[] picture) {
+        if (!wants(COPIES_IN)) return;
         worker.execute(() -> {
             Uri uri = Pictures.save(this, picture);
             main.post(() -> {
@@ -575,6 +590,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     }
 
     @Override public void applyClip(String text) {
+        if (!wants(COPIES_IN)) return;
         setFromMac(ClipData.newPlainText("Relay", text));
         Log.i(TAG, "set copy from the Mac: " + text.length() + " characters");
     }

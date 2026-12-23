@@ -822,7 +822,7 @@ final class Files {
     }
 
     private void aside(Item f) {
-        f.ring = service.ring.visible();
+        f.ring = service.ring.takesFiles();
         f.aside = !f.ring;
         if (f.ring) service.ring.file(f, f == incoming);
     }

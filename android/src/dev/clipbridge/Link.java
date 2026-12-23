@@ -104,6 +104,11 @@ final class Link {
         newCopy(text, null);
     }
 
+    /** A copy that stays on the phone. An older one from the Mac must still not replace it. */
+    void keptCopy() {
+        if (!unsent && pictureAt < 0) setCopy(null, null, System.currentTimeMillis());
+    }
+
     void localPicture(byte[] picture) {
         if (picture.length == 0 || picture.length > MAX_PICTURE_BYTES || Arrays.equals(picture, lastPicture)) return;
         newCopy(null, picture);

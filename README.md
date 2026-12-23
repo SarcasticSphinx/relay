@@ -3,16 +3,16 @@
 Copy on your Mac and paste on your Android phone, or the other way around. Relay runs quietly on both and connects them directly, without
 an account or a server.
 
-- **Clipboard:** text and screenshots, in both directions, over Bluetooth.
+- **Clipboard:** text and screenshots, over Bluetooth. In both directions, or only the one you choose in the Android app.
 - **Files:** choose Share > Relay on either device, or drop a file on Relay’s menu bar icon, and pick where it goes. Your own devices
   have nothing to accept. Relay takes the fastest way there is: your Wi-Fi, a direct connection between the two when they share none, or
   Bluetooth. Files arrive in Downloads, and carry on by themselves if the connection drops.
 - **Other phones and Macs:** both lists also show other people’s devices with Relay nearby. Both compare a code, and the receiver
   accepts, once or always.
 - **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
-- **Phone:** see its battery level on the Mac, and make it ring.
-- **Around the camera:** the newest login code, the Clock app’s timer, what Spotify plays or a file on its way, between the clock and the
-  battery, if you turn that on. A tap opens it, holding the camera shows a card (on Spotify’s, a tap on the cover or the name opens the song), a swipe to the right along the top bar hides it, and one to the left brings it back. Codes stay for 30 seconds and files for a minute at most; paused music waits inside the camera for a tap. Timers need
+- **Phone:** see its battery level on the Mac, and make it ring, unless you turn that off.
+- **Hungry Void:** a ring around the phone’s camera. It shows the newest login code, the Clock app’s timer, what Spotify plays or a file on its way, between the clock and the
+  battery, if you turn that on. A tap opens it, holding the camera shows a card (on Spotify’s, a tap on the cover or the name opens the song), a swipe to the right along the top bar hides it, and one to the left brings it back. Codes stay for 30 seconds and files for a minute at most; paused music waits inside the camera for a tap. You choose which of these it shows. Timers need
   Google’s Clock on Android 17. The ring can move with the music; Android asks for the microphone permission for that, but Relay never listens
   to the microphone.
 

@@ -24,13 +24,25 @@ import java.util.function.BooleanSupplier;
 
 /** The building blocks of Pixel Settings on Android 17, with sizes measured from the real pages. */
 final class Ui {
-    static final int BLUE = 0xFFA1C9FF, ON_BLUE = 0xFF04409F, GREEN = 0xFF80DA88, ON_GREEN = 0xFF00522C, WHATSAPP = 0xFF25D366,
+    static final int BLUE = 0xFFA1C9FF, ON_BLUE = 0xFF04409F, GREEN = 0xFF80DA88, ON_GREEN = 0xFF00522C,
             ORANGE = 0xFFFFB683, ON_ORANGE = 0xFF753403,
-            PURPLE = 0xFFD9BAFD, ON_PURPLE = 0xFF5629A4,
-            CYAN = 0xFF67D4FF, ON_CYAN = 0xFF004D68;
-    private static final float OUTER = 20, INNER = 4, DISABLED = 0.38f;
+            PURPLE = 0xFFD9BAFD, ON_PURPLE = 0xFF5629A4;
+    private static final float OUTER = 20, INNER = 4, TILE = 24, DISABLED = 0.38f;
     /** Android's own “emphasized” curve, and one with a slight overshoot. Durations follow the phone's animation setting. */
     static final Interpolator EASE = new PathInterpolator(0.05f, 0.7f, 0.1f, 1), SPRING = new PathInterpolator(0.3f, 1.35f, 0.4f, 1);
+
+    /** The round pictures' colours, like in Pixel Settings. Everything else has the wallpaper's, which change with it. */
+    enum Hue {
+        BLUE(0xFFA1C9FF, 0xFF04409F), GREEN(0xFF80DA88, 0xFF00522C), ORANGE(0xFFFFB683, 0xFF753403), CYAN(0xFF67D4FF, 0xFF004D68),
+        VIOLET(0xFFC3C0FF, 0xFF3A2F9E), YELLOW(0xFFF5D060, 0xFF5A4300);
+
+        final int bright, on;
+
+        Hue(int bright, int on) {
+            this.bright = bright;
+            this.on = on;
+        }
+    }
 
     private final Context context;
     private final float density;
@@ -177,6 +189,10 @@ final class Ui {
             this.summary = summary;
         }
 
+        Row(int icon, Hue hue, String title, String summary) {
+            this(icon, hue.bright, hue.on, title, summary);
+        }
+
         Row onClick(View.OnClickListener a) {
             action = a;
             return this;
@@ -287,19 +303,258 @@ final class Ui {
             setFocusable(true); // read as one item
         }
 
-        private void swap(TextView t, String s, boolean animate) {
-            if (s != null && s.contentEquals(t.getText()) && t.getVisibility() == VISIBLE) return;
-            t.setText(s);
-            t.setVisibility(s == null ? GONE : VISIBLE);
-            if (!animate || s == null) return;
-            t.setAlpha(0);
-            t.animate().alpha(1).setDuration(300).setInterpolator(EASE);
-        }
-
         @Override protected void drawableStateChanged() {
             super.drawableStateChanged();
             if (morph != null) morph.set(isPressed() && row != null && row.action != null);
         }
+    }
+
+    // ---- Tiles of the first page. Each has its picture at the top, its words at the bottom and its switch, if any, at the top right.
+
+    static final class Tile {
+        final int icon;
+        /** Of the round picture; null for a plain one. */
+        final Hue hue;
+        final String title, summary;
+        View.OnClickListener action, flip;
+        /** Null for a tile without a switch. */
+        Boolean checked;
+        /** Filled with the wallpaper's colour. */
+        boolean strong;
+
+        Tile(int icon, Hue hue, String title, String summary) {
+            this.icon = icon;
+            this.hue = hue;
+            this.title = title;
+            this.summary = summary;
+        }
+
+        Tile onClick(View.OnClickListener a) {
+            action = a;
+            return this;
+        }
+
+        /** With `flip` the switch has taps of its own; without, the whole tile is the switch. */
+        Tile toggle(boolean on, View.OnClickListener flip) {
+            checked = on;
+            this.flip = flip;
+            return this;
+        }
+
+        Tile strong(boolean s) {
+            strong = s;
+            return this;
+        }
+    }
+
+    enum Shape {WIDE, SMALL, PLAIN, CAMERA}
+
+    final class TileView extends android.widget.FrameLayout {
+        private final GradientDrawable card = shape(0, TILE, TILE), mask = shape(-1, TILE, TILE);
+        private final Morph morph = new Morph(t -> {
+            float r = dp(TILE + (14 - TILE) * t);
+            card.setCornerRadius(r);
+            mask.setCornerRadius(r);
+        });
+        private final ImageView icon;
+        private final TextView title, summary;
+        private final Camera camera;
+        private final Toggle toggle;
+        private ValueAnimator filling;
+        private float filled;
+        private Tile tile;
+
+        TileView(Tile t, Shape shape) {
+            super(Ui.this.context);
+            boolean beside = shape == Shape.WIDE || shape == Shape.SMALL;
+            int high = dp(shape == Shape.WIDE ? 112 : shape == Shape.SMALL ? 64 : shape == Shape.CAMERA ? 240 : 116);
+            LinearLayout content = new LinearLayout(Ui.this.context);
+            content.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+            if (beside) content.setGravity(Gravity.CENTER_VERTICAL);
+            int side = dp(shape == Shape.WIDE ? 24 : 16), above = dp(shape == Shape.SMALL ? 12 : 16);
+            content.setPaddingRelative(side, above, dp(16), above);
+            content.setMinimumHeight(high);
+            setMinimumHeight(high);
+
+            camera = shape == Shape.CAMERA ? new Camera(Boolean.TRUE.equals(t.checked)) : null;
+            icon = new ImageView(Ui.this.context);
+            icon.setScaleType(shape == Shape.WIDE ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER);
+            if (shape == Shape.WIDE) icon.setPadding(dp(14), dp(14), dp(14), dp(14));
+            int size = dp(shape == Shape.WIDE ? 64 : shape == Shape.SMALL ? 24 : 40);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
+            if (beside) p.setMarginEnd(dp(shape == Shape.WIDE ? 20 : 12));
+            content.addView(icon, p);
+            if (camera != null) {
+                p = new LinearLayout.LayoutParams(-1, dp(112), 1);
+                p.topMargin = p.bottomMargin = dp(8);
+                content.addView(camera, p);
+            } else if (!beside) content.addView(new View(Ui.this.context), new LinearLayout.LayoutParams(1, dp(12), 1));
+
+            LinearLayout words = new LinearLayout(Ui.this.context);
+            words.setOrientation(LinearLayout.VERTICAL);
+            title = text("", shape == Shape.WIDE ? 20 : 16, shape == Shape.WIDE ? "variable-title-large-emphasized" : "variable-title-medium", R.color.title);
+            summary = text("", 14, "variable-body-medium", R.color.summary);
+            summary.setPadding(0, dp(1), 0, 0);
+            words.addView(title);
+            words.addView(summary);
+            content.addView(words, beside ? new LinearLayout.LayoutParams(0, -2, 1) : new LinearLayout.LayoutParams(-1, -2));
+            addView(content, new LayoutParams(-1, -1));
+
+            toggle = t.checked == null ? null : new Toggle(t.checked);
+            if (toggle != null) {
+                android.widget.FrameLayout around = new android.widget.FrameLayout(Ui.this.context); // room for the finger
+                around.addView(toggle, new LayoutParams(dp(52), dp(32), Gravity.CENTER));
+                addView(around, new LayoutParams(dp(84), dp(72), Gravity.TOP | Gravity.END));
+                if (t.flip != null) {
+                    around.setOnClickListener(v -> tile.flip.onClick(v));
+                    around.setContentDescription(t.title);
+                    around.setAccessibilityDelegate(role(Switch.class, true, () -> Boolean.TRUE.equals(tile.checked)));
+                }
+            }
+            if (t.checked != null && t.flip == null)
+                setAccessibilityDelegate(role(Switch.class, true, () -> Boolean.TRUE.equals(tile.checked)));
+            setBackground(t.action == null ? card : pressable(card, mask, R.color.title));
+            if (t.action != null) setOnClickListener(v -> tile.action.onClick(v));
+            setFocusable(true);
+            bind(t, false);
+        }
+
+        /** Shows new contents; when animated, only what changed moves or fades. */
+        void bind(Tile t, boolean animate) {
+            Tile old = tile;
+            tile = t;
+            if (old == null || old.icon != t.icon) icon.setImageResource(t.icon);
+            swap(title, t.title, animate);
+            swap(summary, t.summary, animate);
+            if (toggle != null) toggle.set(t.checked, animate);
+            if (camera != null) camera.set(t.checked, animate);
+            float to = t.strong ? 1 : 0;
+            if (filling != null) filling.cancel();
+            if (!animate || filled == to) {
+                fill(to);
+                return;
+            }
+            filling = ValueAnimator.ofFloat(filled, to);
+            filling.setDuration(400);
+            filling.setInterpolator(EASE);
+            filling.addUpdateListener(a -> fill((float) a.getAnimatedValue()));
+            filling.start();
+        }
+
+        private void fill(float t) {
+            filled = t;
+            card.setColor(mix(color(R.color.card), color(R.color.primary), t));
+            title.setTextColor(mix(color(R.color.title), color(R.color.on_primary), t));
+            summary.setTextColor(mix(color(R.color.summary), color(R.color.on_primary), t));
+            Hue h = tile.hue;
+            if (h == null) {
+                icon.setImageTintList(ColorStateList.valueOf(color(R.color.primary)));
+                return;
+            }
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(mix(h.bright, color(R.color.on_primary), t));
+            icon.setBackground(circle);
+            icon.setImageTintList(ColorStateList.valueOf(mix(h.on, color(R.color.primary), t)));
+        }
+
+        @Override protected void drawableStateChanged() {
+            super.drawableStateChanged();
+            if (morph != null) morph.set(isPressed() && tile != null && tile.action != null);
+        }
+
+        @Override public void dispatchSetPressed(boolean pressed) {} // the switch isn't pressed with the tile
+    }
+
+    private static int mix(int from, int to, float t) {
+        return (int) new ArgbEvaluator().evaluate(t, from, to);
+    }
+
+    private static void swap(TextView t, String s, boolean animate) {
+        if (s != null && s.contentEquals(t.getText()) && t.getVisibility() == View.VISIBLE) return;
+        t.setText(s);
+        t.setVisibility(s == null ? View.GONE : View.VISIBLE);
+        if (!animate || s == null) return;
+        t.setAlpha(0);
+        t.animate().alpha(1).setDuration(300).setInterpolator(EASE);
+    }
+
+    /** The phone's camera with Relay's ring around it: in waves when it is on, a thin plain circle when it is off. */
+    private final class Camera extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final android.graphics.Path path = new android.graphics.Path();
+        private ValueAnimator running;
+        private float on;
+
+        Camera(boolean on) {
+            super(Ui.this.context);
+            this.on = on ? 1 : 0;
+        }
+
+        void set(boolean now, boolean animate) {
+            float to = now ? 1 : 0;
+            if (running != null) running.cancel();
+            if (!animate || on == to) {
+                on = to;
+                invalidate();
+                return;
+            }
+            running = ValueAnimator.ofFloat(on, to);
+            running.setDuration(600);
+            running.setInterpolator(EASE);
+            running.addUpdateListener(a -> {
+                on = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            running.start();
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            float x = getWidth() / 2f, y = getHeight() / 2f, all = Math.min(dp(48), Math.min(x, y)), r = all * 0.8f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFF000000);
+            c.drawCircle(x, y, all, paint);
+            path.rewind();
+            for (int i = 0; i < 240; i++) {
+                double a = i * Math.PI / 120;
+                float at = r + all * on * (float) (0.05 * Math.sin(9 * a) + 0.03 * Math.sin(7 * a + 1));
+                float px = x + at * (float) Math.sin(a), py = y - at * (float) Math.cos(a);
+                if (i == 0) path.moveTo(px, py);
+                else path.lineTo(px, py);
+            }
+            path.close();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            paint.setStrokeWidth(dp(2) + dp(3) * on);
+            // On black in both themes, so always the light one of the wallpaper's colours.
+            paint.setColor(mix(0xFF5E606A, Ui.this.context.getColor(android.R.color.system_primary_dark), on));
+            c.drawPath(path, paint);
+        }
+    }
+
+    /** Tiles next to each other, equally high; below each other when the text is very large. */
+    LinearLayout beside(View... tiles) {
+        LinearLayout row = new LinearLayout(context);
+        boolean large = context.getResources().getConfiguration().fontScale > 1.3f;
+        row.setOrientation(large ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        for (int i = 0; i < tiles.length; i++) {
+            LinearLayout.LayoutParams p = large ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -1, 1);
+            if (i > 0 && large) p.topMargin = dp(8);
+            else if (i > 0) p.setMarginStart(dp(8));
+            row.addView(tiles[i], p);
+        }
+        return row;
+    }
+
+    LinearLayout below(View... tiles) {
+        LinearLayout column = new LinearLayout(context);
+        column.setOrientation(LinearLayout.VERTICAL);
+        for (int i = 0; i < tiles.length; i++) {
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2, 1);
+            if (i > 0) p.topMargin = dp(8);
+            column.addView(tiles[i], p);
+        }
+        return column;
     }
 
     /** A card with free content. */
@@ -340,6 +595,7 @@ final class Ui {
         private final ArgbEvaluator blend = new ArgbEvaluator();
         private final Drawable check = Ui.this.context.getDrawable(R.drawable.ic_check).mutate(), cross = Ui.this.context.getDrawable(R.drawable.ic_close).mutate();
         private ValueAnimator running;
+        private final int track = color(R.color.primary), knob = color(R.color.on_primary);
         private boolean on;
         private float position;
 
@@ -370,32 +626,32 @@ final class Ui {
         }
 
         private int between(int off, int on, float t) {
-            return (int) blend.evaluate(t, color(off), color(on));
+            return (int) blend.evaluate(t, color(off), on);
         }
 
         @Override protected void onDraw(Canvas c) {
             float w = getWidth(), h = getHeight(), line = dp(2), t = Math.max(0, Math.min(1, position));
             paint.setStyle(Paint.Style.FILL);
-            paint.setColor(between(R.color.round_button, R.color.primary, t));
+            paint.setColor(between(R.color.round_button, track, t));
             c.drawRoundRect(0, 0, w, h, h / 2, h / 2, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(line);
-            paint.setColor(between(R.color.outline, R.color.primary, t));
+            paint.setColor(between(R.color.outline, track, t));
             c.drawRoundRect(line / 2, line / 2, w - line / 2, h - line / 2, h / 2, h / 2, paint);
             paint.setStyle(Paint.Style.FILL);
             float shift = getLayoutDirection() == LAYOUT_DIRECTION_RTL ? 1 - position : position;
             float room = h / 2 - dp(12) - dp(1); // a small overshoot stays inside the track
             float x = Math.max(h / 2 - room, Math.min(w - h / 2 + room, h / 2 + shift * (w - h))), y = h / 2;
-            paint.setColor(between(R.color.outline, R.color.on_primary, t));
+            paint.setColor(between(R.color.outline, knob, t));
             c.drawCircle(x, y, dp(12), paint);
-            icon(c, cross, x, y, 1 - 2 * t, R.color.round_button);
-            icon(c, check, x, y, 2 * t - 1, R.color.primary);
+            icon(c, cross, x, y, 1 - 2 * t, color(R.color.round_button));
+            icon(c, check, x, y, 2 * t - 1, track);
         }
 
         private void icon(Canvas c, Drawable d, float x, float y, float strength, int tint) {
             if (strength <= 0) return;
             int half = dp(8);
-            d.setTint(color(tint));
+            d.setTint(tint);
             d.setAlpha(Math.round(255 * strength));
             d.setBounds(Math.round(x) - half, Math.round(y) - half, Math.round(x) + half, Math.round(y) + half);
             d.draw(c);

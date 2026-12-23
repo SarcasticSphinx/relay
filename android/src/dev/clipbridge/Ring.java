@@ -90,6 +90,28 @@ final class Ring {
         else stop();
     }
 
+    /** What it shows, and whether it moves with the music. All are on until the user turns them off. */
+    static final String CODES = "ringCodes", TIMERS = "ringTimers", MUSIC = "ringMusic", FILES = "ringFiles", MOVES = "ringMoves";
+
+    void setShows(String what, boolean on) {
+        service.setWants(what, on);
+        if (!isOn()) return;
+        if (what.equals(MUSIC)) musicChanged();
+        else if (what.equals(MOVES)) update();
+        else if (!on) {
+            for (Thing t : new ArrayList<>(things))
+                if (what.equals(CODES) && t instanceof Code || what.equals(TIMERS) && t instanceof Timer || what.equals(FILES) && t instanceof Moving) remove(t);
+        } else if (what.equals(TIMERS) && CodeListener.instance != null) CodeListener.instance.lookForTimer(this);
+    }
+
+    private boolean moves() {
+        return Sound.permitted(service) && service.wants(MOVES);
+    }
+
+    boolean takesFiles() {
+        return visible() && service.wants(FILES);
+    }
+
     private void start() {
         watchMusic();
         if (CodeListener.instance != null) CodeListener.instance.lookForTimer(this);
@@ -302,7 +324,7 @@ final class Ring {
     // ---- Login codes
 
     void code(String code, CharSequence from) {
-        if (!isOn()) return;
+        if (!isOn() || !service.wants(CODES)) return;
         for (Thing t : new ArrayList<>(things)) if (t instanceof Code) remove(t);
         Code c = new Code(code, from == null ? "" : from.toString());
         add(c, 20_000);
@@ -396,7 +418,7 @@ final class Ring {
     // ---- Timers. Android 17's Clock says in its notification when the timer ends, and offers the same buttons.
 
     void timer(StatusBarNotification posted) {
-        if (!isOn()) return;
+        if (!isOn() || !service.wants(TIMERS)) return;
         Bundle value = countdown(posted.getNotification());
         Timer t = timer(posted.getKey());
         if (value == null) {
@@ -659,6 +681,7 @@ final class Ring {
 
     private void musicChanged() {
         MediaController on = null, same = null;
+        List<MediaController> players = service.wants(MUSIC) ? this.players : List.of();
         for (MediaController c : players) {
             if (on == null && plays(c)) on = c;
             if (music != null && c.getSessionToken().equals(music.player.getSessionToken())) same = c;
@@ -852,7 +875,7 @@ final class Ring {
         }
 
         @Override public float[] notes(float dt) {
-            return Sound.permitted(service) ? sound.levels(on(), dt) : null;
+            return moves() ? sound.levels(on(), dt) : null;
         }
 
         @Override public int[] buttons() {
@@ -874,7 +897,7 @@ final class Ring {
         }
 
         @Override public long next() {
-            return on() && Sound.permitted(service) ? 1 : 1000; // the ring moves with the sound
+            return on() && moves() ? 1 : 1000; // the ring moves with the sound
         }
     }
 
@@ -1178,7 +1201,7 @@ final class Ring {
             float goal = now != null && !gone && large == null && !asleep() ? 1 : a.out + b.out > 3 ? there : 0;
             come(goal, dt);
             Music m = same && shown instanceof Music i ? i : null;
-            boolean sounds = m != null && !gone && large == null && there > 0 && Sound.permitted(service);
+            boolean sounds = m != null && !gone && large == null && there > 0 && moves();
             float room = ring + (sounds && m.on() ? 5.2f : 3.6f);
             body = near(room, body + (room - body) * (1 - (float) Math.exp(-12 * dt)));
 

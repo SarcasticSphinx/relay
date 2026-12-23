@@ -2,12 +2,14 @@ package dev.clipbridge;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.app.NotificationManager;
 import android.bluetooth.le.ScanFilter;
 import android.companion.AssociationInfo;
 import android.companion.AssociationRequest;
 import android.companion.BluetoothLeDeviceFilter;
 import android.companion.CompanionDeviceManager;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -33,14 +35,15 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Setup, then the connection status and the login code switches. Looks like a page of Pixel Settings. */
+/** Setup, then a page of tiles. Each opens a group of settings, which looks like a page of Pixel Settings. */
 public class MainActivity extends Activity {
     /** A paired device. There can be one Mac at a time for now; the screen shows however many are in the list. */
     record Device(String name, boolean connected) {}
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound;
+        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound,
+                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -64,6 +67,14 @@ public class MainActivity extends Activity {
             s.direct = Direct.allowed(c);
             s.ring = service.ring.isOn();
             s.sound = Sound.permitted(c);
+            s.copiesOut = service.wants(ClipService.COPIES_OUT);
+            s.copiesIn = service.wants(ClipService.COPIES_IN);
+            s.mayRing = service.wants(ClipService.MAY_RING);
+            s.ringCodes = service.wants(Ring.CODES);
+            s.ringTimers = service.wants(Ring.TIMERS);
+            s.ringMusic = service.wants(Ring.MUSIC);
+            s.ringFiles = service.wants(Ring.FILES);
+            s.ringMoves = service.wants(Ring.MOVES);
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -71,7 +82,8 @@ public class MainActivity extends Activity {
 
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
-                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + code + devices;
+                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + copiesOut + copiesIn + mayRing
+                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + " " + code + devices;
         }
     }
 
@@ -80,15 +92,19 @@ public class MainActivity extends Activity {
     private ScrollView scroll;
     private LinearLayout page, actions;
     private final List<Ui.RowView> rowViews = new ArrayList<>();
+    private final List<Ui.TileView> tileViews = new ArrayList<>();
+    /** The pages opened from the first one, the current one last. */
+    private final ArrayList<String> path = new ArrayList<>();
     private String shown, screen, actionsShown;
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
-    private boolean pairAgain, guide, permissionRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
+    private boolean permissionRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
     /** Shown while linking for WhatsApp codes, or when it failed. */
     private String whatsAppNote;
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        if (saved != null && saved.getStringArrayList("path") != null) path.addAll(saved.getStringArrayList("path"));
         ui = new Ui(this);
         stage = new FrameLayout(this);
         getWindow().setDecorFitsSystemWindows(false);
@@ -98,6 +114,11 @@ public class MainActivity extends Activity {
             return insets;
         });
         setContentView(stage);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putStringArrayList("path", path);
     }
 
     private void padForBars() {
@@ -125,13 +146,21 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     @Override public void onBackPressed() {
-        if (guide || pairAgain) goBack();
+        if (!path.isEmpty()) goBack();
         else super.onBackPressed();
     }
 
+    private String place() {
+        return path.isEmpty() ? "" : path.get(path.size() - 1);
+    }
+
+    private void go(String to) {
+        path.add(to);
+        show();
+    }
+
     private void goBack() {
-        if (guide) guide = false;
-        else pairAgain = false;
+        if (!path.isEmpty()) path.remove(path.size() - 1);
         show();
     }
 
@@ -139,27 +168,33 @@ public class MainActivity extends Activity {
 
     private void show() {
         State s = State.read(this);
-        boolean pairing = s.permitted && s.running && s.bluetoothOn && s.code == null && (!s.paired || pairAgain);
+        boolean pairing = s.permitted && s.running && s.bluetoothOn && s.code == null && (!s.paired || place().equals("pair"));
         ClipService.pairingScreenOpen = pairing && resumed;
-        String now = s + " " + pairAgain + guide + permissionRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
+        String now = s + " " + path + permissionRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
         if (now.equals(shown)) return;
         shown = now;
 
+        String place = place();
         if (s.code != null) {
-            open("code " + s.code, 3, () -> showCode(s.code), List.of());
-        } else if (guide) {
-            open("guide", 2, this::showGuide, List.of());
-        } else if (s.permitted && s.running && pairAgain) {
-            open("pair", 1, () -> showPairAgain(s), pairAgainRows(s));
+            open("code " + s.code, 9, () -> showCode(s.code), List.of());
+        } else if (place.equals("guide")) {
+            open("guide", path.size(), this::showGuide, List.of());
+        } else if (s.permitted && s.running && place.equals("pair")) {
+            open("pair", path.size(), () -> showPairAgain(s), pairAgainRows(s));
         } else if (s.permitted && s.running && s.paired) {
             if (resumed && !pairing) Notices.prepare(this);
-            List<Ui.Row> rows = new ArrayList<>(deviceRows(s));
-            rows.addAll(fileRows(s));
-            rows.addAll(screenshotRows(s));
-            rows.addAll(codeRows(s));
-            rows.addAll(ringRows(s));
-            open("status " + s.devices.size() + s.remembersGuests, 0, () -> showStatus(s), rows);
+            Group group = group(place, s);
+            if (group != null) {
+                List<Ui.Row> rows = group.rows();
+                open(place + " " + rows.size(), path.size(), () -> showGroup(group), rows);
+            } else {
+                boolean there = "home".equals(screen);
+                open("home", 0, () -> showHome(s), List.of());
+                List<Ui.Tile> tiles = tiles(s);
+                if (there) for (int i = 0; i < tiles.size(); i++) tileViews.get(i).bind(tiles.get(i), true);
+            }
         } else {
+            path.clear();
             open("setup", 0, () -> showSetup(s), setupRows(s));
             setupActions(s);
         }
@@ -171,11 +206,14 @@ public class MainActivity extends Activity {
             for (int i = 0; i < rows.size(); i++) rowViews.get(i).bind(rows.get(i), true);
             return;
         }
+        boolean samePage = screen != null && screen.split(" ")[0].equals(name.split(" ")[0]); // only with more or fewer rows
+        int scrolled = scroll == null ? 0 : scroll.getScrollY();
         ScrollView old = scroll;
         boolean forward = newDepth >= depth;
         screen = name;
         depth = newDepth;
         rowViews.clear();
+        tileViews.clear();
         actions = null;
         actionsShown = null;
         page = new LinearLayout(this);
@@ -190,6 +228,11 @@ public class MainActivity extends Activity {
         stage.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         if (old == null) {
             enter();
+            return;
+        }
+        if (samePage) {
+            stage.removeView(old);
+            scroll.post(() -> scroll.scrollTo(0, scrolled));
             return;
         }
         float side = ui.dp(forward ? 64 : -64);
@@ -209,47 +252,141 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void showStatus(State s) {
+    // ---- The first page
+
+    private List<Ui.Tile> tiles(State s) {
+        Device mac = s.devices.get(0);
+        List<String> ring = new ArrayList<>();
+        if (s.ringCodes) ring.add("codes");
+        if (s.ringTimers && s.whatsAppLinked) ring.add("timers");
+        if (s.ringMusic && s.whatsAppLinked) ring.add("Spotify");
+        if (s.ringFiles) ring.add("files");
+        String codes = s.smsCodes && s.whatsAppCodes ? "SMS and WhatsApp" : s.smsCodes ? "SMS" : s.whatsAppCodes ? "WhatsApp" : "Off";
+        String copies = s.copiesOut && s.copiesIn ? "Both ways" : s.copiesOut ? "Phone to Mac" : s.copiesIn ? "Mac to phone" : "Off";
+        return List.of(
+                new Ui.Tile(R.drawable.ic_mac, Ui.Hue.CYAN, mac.name(), macSays(s, mac)).strong(mac.connected()).onClick(v -> go("mac")),
+                new Ui.Tile(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", !s.ring ? "Off" : ring.isEmpty() ? "Nothing chosen" : sentence(ring))
+                        .toggle(s.ring, v -> toggleRing(v, s)).onClick(v -> go("camera")),
+                new Ui.Tile(R.drawable.ic_files, Ui.Hue.GREEN, "Files", s.guests ? "From Macs nearby" : "From your Mac").onClick(v -> go("files")),
+                new Ui.Tile(R.drawable.ic_codes, Ui.Hue.BLUE, "Login codes", codes).onClick(v -> go("codes")),
+                new Ui.Tile(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "Clipboard", copies).onClick(v -> go("clipboard")),
+                new Ui.Tile(R.drawable.ic_screenshot, Ui.Hue.YELLOW, "Screenshots", photosRefused && !s.screenshots ? "Allow photos in Permissions first" : "Copy to your Mac")
+                        .toggle(s.screenshots, null).onClick(v -> {
+                            tick(v, !s.screenshots);
+                            toggleScreenshots();
+                        }),
+                new Ui.Tile(R.drawable.ic_add, null, "Pair a Mac", null).onClick(v -> go("pair")),
+                new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help")));
+    }
+
+    private static String sentence(List<String> words) {
+        String s = String.join(", ", words);
+        return s.substring(0, 1).toUpperCase(java.util.Locale.ROOT) + s.substring(1);
+    }
+
+    private static String macSays(State s, Device d) {
+        return d.connected() ? "Connected" : s.bluetoothOn ? "Not nearby or asleep" : "Turn on Bluetooth to connect";
+    }
+
+    private void showHome(State s) {
         header("Relay", false);
-        label("Devices", 16);
-        add(ui.group(deviceRows(s), rowViews), 12);
-        label("Files", 24);
-        add(ui.group(fileRows(s), rowViews), 12);
-        label("Screenshots", 24);
-        add(ui.group(screenshotRows(s), rowViews), 12);
-        label("Login codes", 24);
-        add(ui.group(codeRows(s), rowViews), 12);
-        label("Camera", 24);
-        add(ui.group(ringRows(s), rowViews), 12);
-        label("Help", 24);
-        addGuideRow(12);
-        footer("To send one screenshot, choose Share, then Relay. It replaces what’s on your Mac’s clipboard. Files and photos you share go to your Mac’s Downloads.");
+        Ui.Shape[] shapes = {Ui.Shape.WIDE, Ui.Shape.CAMERA, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.SMALL, Ui.Shape.SMALL};
+        List<Ui.Tile> tiles = tiles(s);
+        for (int i = 0; i < shapes.length; i++) tileViews.add(ui.new TileView(tiles.get(i), shapes[i]));
+        add(tileViews.get(0), 12);
+        add(ui.beside(tileViews.get(1), ui.below(tileViews.get(2), tileViews.get(3))), 8);
+        add(ui.beside(tileViews.get(4), tileViews.get(5)), 8);
+        add(ui.beside(tileViews.get(6), tileViews.get(7)), 8);
+    }
+
+    // ---- The groups behind the tiles
+
+    /** Rows that belong together, under a label or none. */
+    record Part(String label, List<Ui.Row> rows) {}
+
+    record Group(String title, List<Part> parts, String note) {
+        List<Ui.Row> rows() {
+            List<Ui.Row> all = new ArrayList<>();
+            for (Part p : parts) all.addAll(p.rows);
+            return all;
+        }
+    }
+
+    /** Null for any other page. */
+    private Group group(String place, State s) {
+        return switch (place) {
+            case "mac" -> new Group("Your Mac", List.of(new Part(null, deviceRows(s)), new Part(null, List.of(
+                    choice(R.drawable.ic_ringing, Ui.Hue.ORANGE, "Ring this phone", "Your Mac can find it, even on silent", s.mayRing, ClipService.MAY_RING))),
+                    new Part(null, List.of(row(R.drawable.ic_add, Ui.Hue.ORANGE, "Pair with a different Mac", null).onClick(v -> go("pair"))))), null);
+            case "camera" -> new Group("Hungry Void", ringParts(s), "Tap the camera to open what it shows, or hold it for a card. Swipe the top bar right to hide it and left to bring it back.");
+            case "files" -> new Group("Files", List.of(new Part(null, fileRows(s))), "Files and photos you share to Relay go to your Mac’s Downloads.");
+            case "codes" -> new Group("Login codes", List.of(new Part(null, codeRows(s))), "Relay copies only the code to your Mac. It never keeps the message.");
+            case "clipboard" -> new Group("Clipboard", List.of(new Part(null, List.of(
+                    choice(R.drawable.ic_to_mac, Ui.Hue.BLUE, "Phone to Mac", "Copy here, paste on your Mac", s.copiesOut, ClipService.COPIES_OUT),
+                    choice(R.drawable.ic_from_mac, Ui.Hue.VIOLET, "Mac to phone", "Copy on your Mac, paste here", s.copiesIn, ClipService.COPIES_IN)))),
+                    "To send one screenshot, choose Share, then Relay. It replaces what’s on your Mac’s clipboard.");
+            case "help" -> new Group("Help", List.of(new Part(null, List.of(
+                    row(R.drawable.ic_help, Ui.Hue.BLUE, "How to connect", "Step by step, with pictures").onClick(v -> go("guide")),
+                    row(R.drawable.ic_shield, Ui.Hue.GREEN, "Permissions", "What Android lets Relay use").onClick(v -> openAppSettings()),
+                    row(R.drawable.ic_info, Ui.Hue.ORANGE, "Version", version())))), null);
+            default -> null;
+        };
+    }
+
+    private void showGroup(Group g) {
+        header(g.title, true);
+        for (int i = 0; i < g.parts.size(); i++) {
+            Part p = g.parts.get(i);
+            if (p.label != null) label(p.label, 24);
+            add(ui.group(p.rows, rowViews), i == 0 ? 16 : p.label != null ? 12 : 8);
+        }
+        if (g.note != null) footer(g.note);
+    }
+
+    private static Ui.Row row(int icon, Ui.Hue hue, String title, String summary) {
+        return new Ui.Row(icon, hue, title, summary);
+    }
+
+    private Ui.Row quiet(int icon, String title, String summary) {
+        return new Ui.Row(icon, ui.color(R.color.secondary_container), ui.color(R.color.on_secondary_container), title, summary);
+    }
+
+    /** A switch that needs nothing from Android. */
+    private Ui.Row choice(int icon, Ui.Hue hue, String title, String summary, boolean on, String key) {
+        return row(icon, hue, title, summary).toggle(on).onClick(v -> {
+            tick(v, !on);
+            if (ClipService.instance != null) ClipService.instance.setWants(key, !on);
+            show();
+        });
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
     }
 
     private List<Ui.Row> deviceRows(State s) {
         List<Ui.Row> rows = new ArrayList<>();
         for (Device d : s.devices) {
-            Ui.Row row = d.connected() ? new Ui.Row(R.drawable.ic_mac, Ui.CYAN, Ui.ON_CYAN, d.name(), "Connected")
-                    : quiet(R.drawable.ic_mac, d.name(), s.bluetoothOn ? "Not nearby or asleep" : "Turn on Bluetooth to connect");
+            Ui.Row row = d.connected() ? row(R.drawable.ic_mac, Ui.Hue.CYAN, d.name(), macSays(s, d)) : quiet(R.drawable.ic_mac, d.name(), macSays(s, d));
             if (!s.bluetoothOn) row.onClick(v -> openBluetooth());
             rows.add(row);
         }
-        rows.add(new Ui.Row(R.drawable.ic_add, Ui.ORANGE, Ui.ON_ORANGE, "Pair with a different Mac", null).onClick(v -> {
-            pairAgain = true;
-            show();
-        }));
         return rows;
     }
 
     private List<Ui.Row> fileRows(State s) {
         List<Ui.Row> rows = new ArrayList<>();
-        rows.add(new Ui.Row(R.drawable.ic_files, Ui.GREEN, Ui.ON_GREEN, "Received files", "Keep them in your notifications")
+        rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Received files", "Keep them in your notifications")
                 .toggle(s.notices).onClick(v -> {
                     // Android asks once; after that only its own settings can change this.
-                    if (!Notices.prepare(this)) startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                    if (!Notices.prepare(this)) startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
                 }));
-        rows.add(new Ui.Row(R.drawable.ic_direct, Ui.CYAN, Ui.ON_CYAN, "Fast without shared Wi-Fi",
+        rows.add(row(R.drawable.ic_direct, Ui.Hue.CYAN, "Fast without shared Wi-Fi",
                 s.direct ? "Your phone and Mac connect directly" : s.directPermitted ? "Turn on location to use this"
                         : directRefused ? "Allow precise location in Permissions first" : "Android asks for location, which Relay never uses")
                 .toggle(s.direct).onClick(v -> {
@@ -258,26 +395,24 @@ public class MainActivity extends Activity {
                     else if (s.directPermitted) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                     else requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 5);
                 }));
-        rows.add(new Ui.Row(R.drawable.ic_mac, Ui.PURPLE, Ui.ON_PURPLE, "Receive from other Macs", "Macs nearby can ask to send files")
+        rows.add(row(R.drawable.ic_mac_in, Ui.Hue.VIOLET, "Receive from other Macs", "Macs nearby can ask to send files")
                 .toggle(s.guests).onClick(v -> {
                     tick(v, !s.guests);
                     if (ClipService.instance != null) ClipService.instance.guests.setOn(!s.guests);
                     show();
                 }));
-        if (s.remembersGuests) rows.add(quiet(R.drawable.ic_close, "Forget always accepted Macs", "They have to ask again").onClick(v -> {
+        if (s.remembersGuests) rows.add(row(R.drawable.ic_forget, Ui.Hue.ORANGE, "Forget always accepted Macs", "They have to ask again").onClick(v -> {
             if (ClipService.instance != null) ClipService.instance.guests.forgetAll();
             show();
         }));
+        rows.add(row(R.drawable.ic_folder, Ui.Hue.GREEN, "Open Downloads", "Where received files are").onClick(v -> {
+            try {
+                startActivity(new Intent(DownloadManager.ACTION_VIEW_DOWNLOADS));
+            } catch (ActivityNotFoundException e) {
+                Log.w(PhoneLink.TAG, "no app shows downloads");
+            }
+        }));
         return rows;
-    }
-
-    private List<Ui.Row> screenshotRows(State s) {
-        return List.of(new Ui.Row(R.drawable.ic_screenshot, Ui.PURPLE, Ui.ON_PURPLE, "New screenshots",
-                photosRefused && !s.screenshots ? "Allow photos in Permissions first" : "Copy each one to your Mac")
-                .toggle(s.screenshots).onClick(v -> {
-                    tick(v, !s.screenshots);
-                    toggleScreenshots();
-                }));
     }
 
     private void toggleScreenshots() {
@@ -296,13 +431,12 @@ public class MainActivity extends Activity {
         // Linking needs the Mac, but only the first time.
         boolean canToggle = s.whatsAppCodes || s.whatsAppLinked || s.connected;
         return List.of(
-                new Ui.Row(R.drawable.ic_sms, Ui.BLUE, Ui.ON_BLUE, "Text messages",
-                        smsRefused && !s.smsCodes ? "Allow SMS in Permissions first" : "Copy codes to your Mac")
+                row(R.drawable.ic_sms, Ui.Hue.BLUE, "Text messages", smsRefused && !s.smsCodes ? "Allow SMS in Permissions first" : "Copy codes to your Mac")
                         .toggle(s.smsCodes).onClick(v -> {
                             tick(v, !s.smsCodes);
                             toggleSms();
                         }),
-                new Ui.Row(R.drawable.ic_whatsapp, Ui.WHATSAPP, 0xFFFFFFFF, "WhatsApp",
+                row(R.drawable.ic_whatsapp, Ui.Hue.GREEN, "WhatsApp",
                         whatsAppNote != null ? whatsAppNote : s.whatsAppCodes || s.whatsAppLinked ? "Copy codes to your Mac"
                                 : s.connected ? "Needs notification access. " + (s.ring ? "Only WhatsApp and Clock are read." : "Only WhatsApp is read.") : "Connect to your Mac first")
                         .toggle(s.whatsAppCodes).enabled(canToggle).onClick(v -> {
@@ -311,26 +445,52 @@ public class MainActivity extends Activity {
                         }));
     }
 
-    private List<Ui.Row> ringRows(State s) {
-        List<Ui.Row> rows = new ArrayList<>();
-        rows.add(new Ui.Row(R.drawable.ic_ring, Ui.ORANGE, Ui.ON_ORANGE, "Around the camera",
-                s.ring && !s.whatsAppLinked ? "Spotify and timers need notification access" : "Codes, timers, Spotify and files")
-                .toggle(s.ring).onClick(v -> {
-                    tick(v, !s.ring);
-                    ClipService service = ClipService.instance;
-                    if (service == null) return;
-                    service.ring.setOn(!s.ring);
-                    if (!s.ring && !s.whatsAppLinked && s.connected) setUpWhatsApp(); // asks for the notification access
-                    show();
-                }));
-        // Only until it is allowed; from then on, Android's settings are the place to take it back.
-        if (s.ring && !s.sound) rows.add(new Ui.Row(R.drawable.ic_ring_play, Ui.ORANGE, Ui.ON_ORANGE, "Move with the music",
-                soundRefused ? "Allow Microphone in Android’s settings" : "Android asks for the microphone. Relay never listens to it.")
-                .onClick(v -> {
-                    if (soundRefused) openAppSettings();
-                    else requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 6);
-                }));
-        return rows;
+    private List<Part> ringParts(State s) {
+        String access = whatsAppNote != null ? whatsAppNote : "Needs notification access";
+        return List.of(
+                new Part(null, List.of(row(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", "Around the camera")
+                        .toggle(s.ring).onClick(v -> toggleRing(v, s)))),
+                new Part("What it shows", List.of(
+                        shows(R.drawable.ic_codes, Ui.Hue.BLUE, "Login codes", "For 30 seconds", s, s.ringCodes, Ring.CODES),
+                        shows(R.drawable.ic_timer, Ui.Hue.YELLOW, "Timers", s.whatsAppLinked ? "From the Clock app" : access, s, s.ringTimers && s.whatsAppLinked, Ring.TIMERS),
+                        shows(R.drawable.ic_music, Ui.Hue.GREEN, "Spotify", s.whatsAppLinked ? "While it plays" : access, s, s.ringMusic && s.whatsAppLinked, Ring.MUSIC),
+                        shows(R.drawable.ic_files, Ui.Hue.CYAN, "Files", "While they are on their way", s, s.ringFiles, Ring.FILES))),
+                new Part("Movement", List.of(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Move with the music",
+                        s.sound ? "Follows the real sound" : soundRefused ? "Allow Microphone in Permissions first" : "Android asks for the microphone. Relay never listens to it.")
+                        .toggle(s.sound && s.ringMoves).enabled(s.ring && s.ringMusic && s.whatsAppLinked).onClick(v -> {
+                            if (s.sound) flip(v, Ring.MOVES, !s.ringMoves);
+                            else if (soundRefused) openAppSettings();
+                            else requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 6);
+                        }))));
+    }
+
+    private Ui.Row shows(int icon, Ui.Hue hue, String title, String summary, State s, boolean on, String key) {
+        boolean reads = key.equals(Ring.TIMERS) || key.equals(Ring.MUSIC);
+        return row(icon, hue, title, summary).toggle(on).enabled(s.ring).onClick(v -> {
+            if (reads && !s.whatsAppLinked) allowNotifications(s);
+            flip(v, key, !on);
+        });
+    }
+
+    private void flip(View v, String key, boolean on) {
+        tick(v, on);
+        if (ClipService.instance != null) ClipService.instance.ring.setShows(key, on);
+        show();
+    }
+
+    private void toggleRing(View v, State s) {
+        tick(v, !s.ring);
+        if (ClipService.instance == null) return;
+        ClipService.instance.ring.setOn(!s.ring);
+        if (!s.ring && !s.whatsAppLinked && s.connected) setUpWhatsApp(); // asks for the notification access
+        show();
+    }
+
+    /** The first time, Android wants the Mac to be there. */
+    private void allowNotifications(State s) {
+        CompanionDeviceManager companions = getSystemService(CompanionDeviceManager.class);
+        if (s.connected || companions != null && !companions.getMyAssociations().isEmpty()) setUpWhatsApp();
+        else whatsAppNote = "Connect to your Mac first";
     }
 
     private static void tick(View v, boolean on) {
@@ -360,9 +520,9 @@ public class MainActivity extends Activity {
     }
 
     private Ui.Row step(int current, int number, int icon, String title, String summary, View.OnClickListener action) {
-        if (number < current) return new Ui.Row(R.drawable.ic_check, Ui.GREEN, Ui.ON_GREEN, title, "Done");
+        if (number < current) return row(R.drawable.ic_check, Ui.Hue.GREEN, title, "Done");
         if (number > current) return quiet(icon, title, summary).enabled(false);
-        return new Ui.Row(icon, Ui.BLUE, Ui.ON_BLUE, title, summary).onClick(action);
+        return row(icon, Ui.Hue.BLUE, title, summary).onClick(action);
     }
 
     private void setupActions(State s) {
@@ -391,10 +551,7 @@ public class MainActivity extends Activity {
     }
 
     private void addGuideRow(int gapAbove) {
-        Ui.Row row = quiet(R.drawable.ic_help, "How to connect", "Step by step, with pictures").onClick(v -> {
-            guide = true;
-            show();
-        });
+        Ui.Row row = row(R.drawable.ic_help, Ui.Hue.BLUE, "How to connect", "Step by step, with pictures").onClick(v -> go("guide"));
         add(ui.group(List.of(row), new ArrayList<>()), gapAbove);
     }
 
@@ -415,12 +572,8 @@ public class MainActivity extends Activity {
 
     private List<Ui.Row> pairAgainRows(State s) {
         if (!s.bluetoothOn) return List.of(quiet(R.drawable.ic_mac, "Bluetooth is off", "Turn it on to continue").onClick(v -> openBluetooth()));
-        return List.of(new Ui.Row(R.drawable.ic_mac, Ui.BLUE, Ui.ON_BLUE, "Waiting for the other Mac",
+        return List.of(row(R.drawable.ic_mac, Ui.Hue.CYAN, "Waiting for the other Mac",
                 s.devices.isEmpty() ? null : "This replaces " + s.devices.get(0).name()));
-    }
-
-    private Ui.Row quiet(int icon, String title, String summary) {
-        return new Ui.Row(icon, ui.color(R.color.secondary_container), ui.color(R.color.on_secondary_container), title, summary);
     }
 
     private void showCode(String code) {
@@ -441,8 +594,8 @@ public class MainActivity extends Activity {
     }
 
     private void confirm(boolean matches) {
-        if (matches) pairAgain = false;
-        guide = false;
+        if (matches) path.clear();
+        else path.remove("guide");
         if (ClipService.instance != null) ClipService.instance.confirmCode(matches);
     }
 
@@ -523,6 +676,7 @@ public class MainActivity extends Activity {
             smsRefused = checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED;
         } else if (request == 6) {
             soundRefused = !Sound.permitted(this);
+            if (!soundRefused && ClipService.instance != null) ClipService.instance.ring.setShows(Ring.MOVES, true);
         } else if (request == 5) {
             directRefused = !Direct.permitted(this);
         } else if (request == 4) {

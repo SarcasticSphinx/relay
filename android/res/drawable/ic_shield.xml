@@ -1,0 +1,6 @@
+<!-- One set: 1.8 thick lines with round ends. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="1.8" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M12,3.6l6.8,2.6v5.2c0,4.2 -2.8,7.3 -6.8,9c-4,-1.7 -6.8,-4.8 -6.8,-9V6.2zM9.2,12l2,2l3.6,-3.8" />
+</vector>
