@@ -4,6 +4,7 @@ import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
@@ -347,7 +348,7 @@ final class Ui {
         }
     }
 
-    enum Shape {WIDE, SMALL, PLAIN, CAMERA}
+    enum Shape {WIDE, SMALL, PLAIN, VOID}
 
     final class TileView extends android.widget.FrameLayout {
         private final GradientDrawable card = shape(0, TILE, TILE), mask = shape(-1, TILE, TILE);
@@ -358,7 +359,7 @@ final class Ui {
         });
         private final ImageView icon;
         private final TextView title, summary;
-        private final Camera camera;
+        private final Hole hole;
         private final Toggle toggle;
         private ValueAnimator filling;
         private float filled;
@@ -367,7 +368,7 @@ final class Ui {
         TileView(Tile t, Shape shape) {
             super(Ui.this.context);
             boolean beside = shape == Shape.WIDE || shape == Shape.SMALL;
-            int high = dp(shape == Shape.WIDE ? 112 : shape == Shape.SMALL ? 64 : shape == Shape.CAMERA ? 240 : 116);
+            int high = dp(shape == Shape.WIDE ? 112 : shape == Shape.SMALL ? 64 : shape == Shape.VOID ? 240 : 116);
             LinearLayout content = new LinearLayout(Ui.this.context);
             content.setOrientation(beside ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
             if (beside) content.setGravity(Gravity.CENTER_VERTICAL);
@@ -376,7 +377,8 @@ final class Ui {
             content.setMinimumHeight(high);
             setMinimumHeight(high);
 
-            camera = shape == Shape.CAMERA ? new Camera(Boolean.TRUE.equals(t.checked)) : null;
+            hole = shape == Shape.VOID ? new Hole(Boolean.TRUE.equals(t.checked)) : null;
+            if (hole != null) addView(hole, new LayoutParams(-1, -1)); // behind everything
             icon = new ImageView(Ui.this.context);
             icon.setScaleType(shape == Shape.WIDE ? ImageView.ScaleType.FIT_CENTER : ImageView.ScaleType.CENTER);
             if (shape == Shape.WIDE) icon.setPadding(dp(14), dp(14), dp(14), dp(14));
@@ -384,16 +386,15 @@ final class Ui {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(size, size);
             if (beside) p.setMarginEnd(dp(shape == Shape.WIDE ? 20 : 12));
             content.addView(icon, p);
-            if (camera != null) {
-                icon.setVisibility(INVISIBLE); // the ring is its picture; this only keeps it clear of the switch
-                p = new LinearLayout.LayoutParams(-1, dp(112), 1);
-                p.topMargin = p.bottomMargin = dp(8);
-                content.addView(camera, p);
+            if (hole != null) {
+                icon.setVisibility(GONE); // the hole is its picture
+                content.addView(new View(Ui.this.context), new LinearLayout.LayoutParams(1, dp(160), 1));
             } else if (!beside) content.addView(new View(Ui.this.context), new LinearLayout.LayoutParams(1, dp(12), 1));
 
             LinearLayout words = new LinearLayout(Ui.this.context);
             words.setOrientation(LinearLayout.VERTICAL);
-            title = text("", shape == Shape.WIDE ? 20 : 16, shape == Shape.WIDE ? "variable-title-large-emphasized" : "variable-title-medium", R.color.title);
+            boolean large = shape == Shape.WIDE || shape == Shape.VOID;
+            title = text("", large ? 20 : 16, large ? "variable-title-large-emphasized" : "variable-title-medium", R.color.title);
             summary = text("", 14, "variable-body-medium", R.color.summary);
             summary.setPadding(0, dp(1), 0, 0);
             words.addView(title);
@@ -428,7 +429,7 @@ final class Ui {
             swap(title, t.title, animate);
             swap(summary, t.summary, animate);
             if (toggle != null) toggle.set(t.checked, animate);
-            if (camera != null) camera.set(t.checked, animate);
+            if (hole != null) hole.set(t.checked, animate);
             float to = t.strong ? 1 : 0;
             if (filling != null) filling.cancel();
             if (!animate || filled == to) {
@@ -444,7 +445,7 @@ final class Ui {
 
         private void fill(float t) {
             filled = t;
-            card.setColor(mix(color(R.color.card), color(R.color.primary), t));
+            card.setColor(hole != null ? 0xFF000000 : mix(color(R.color.card), color(R.color.primary), t));
             title.setTextColor(mix(color(R.color.title), color(R.color.on_primary), t));
             summary.setTextColor(mix(color(R.color.summary), color(R.color.on_primary), t));
             Hue h = tile.hue;
@@ -480,16 +481,33 @@ final class Ui {
         t.animate().alpha(1).setDuration(300).setInterpolator(EASE);
     }
 
-    /** The phone's camera with Relay's ring around it: in waves when it is on, a thin plain circle when it is off. */
-    private final class Camera extends View {
+    /** With the dark theme's colours, for what is black in both themes. */
+    Ui dark() {
+        Configuration c = new Configuration(context.getResources().getConfiguration());
+        c.uiMode = c.uiMode & ~Configuration.UI_MODE_NIGHT_MASK | Configuration.UI_MODE_NIGHT_YES;
+        return new Ui(context.createConfigurationContext(c));
+    }
+
+    /**
+     * Hungry Void: the ring in waves, and thin rings that are drawn into it one after the other. It swells a little with each.
+     * Switched off, or without animations on the phone, it stands still.
+     */
+    private final class Hole extends View {
+        private static final int RINGS = 3;
+        private static final float FALL = 7; // seconds from the edge to the ring
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.graphics.Path path = new android.graphics.Path();
+        private final int light = color(R.color.primary), off = 0xFF5E606A;
         private ValueAnimator running;
-        private float on;
+        private float on, time;
+        private long last;
 
-        Camera(boolean on) {
+        Hole(boolean on) {
             super(Ui.this.context);
             this.on = on ? 1 : 0;
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeJoin(Paint.Join.ROUND);
         }
 
         void set(boolean now, boolean animate) {
@@ -501,7 +519,7 @@ final class Ui {
                 return;
             }
             running = ValueAnimator.ofFloat(on, to);
-            running.setDuration(600);
+            running.setDuration(700);
             running.setInterpolator(EASE);
             running.addUpdateListener(a -> {
                 on = (float) a.getAnimatedValue();
@@ -510,25 +528,42 @@ final class Ui {
             running.start();
         }
 
+        /** As high as the tile's words make it. */
+        @Override protected void onMeasure(int w, int h) {
+            setMeasuredDimension(getDefaultSize(0, w), MeasureSpec.getMode(h) == MeasureSpec.EXACTLY ? MeasureSpec.getSize(h) : 0);
+        }
+
         @Override protected void onDraw(Canvas c) {
-            float x = getWidth() / 2f, y = getHeight() / 2f, all = Math.min(dp(48), Math.min(x, y)), r = all * 0.8f;
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0xFF000000);
-            c.drawCircle(x, y, all, paint);
+            boolean moves = on > 0 && ValueAnimator.areAnimatorsEnabled();
+            long now = android.os.SystemClock.uptimeMillis();
+            if (moves) time += Math.min(0.05f, (now - last) / 1000f);
+            last = now;
+
+            float x = getWidth() / 2f, y = dp(100), r = dp(48), far = Math.min(x, dp(100)) - dp(4), full = 0;
+            for (int i = 0; i < RINGS && on > 0; i++) {
+                float t = (time / FALL + (i + 0.4f) / RINGS) % 1, in = t * t; // faster and faster
+                full = Math.max(full, Math.max(0, 1 - (1 - t) * 12)); // about to be swallowed
+                full = Math.max(full, Math.max(0, 1 - t * 9));
+                ring(c, x, y, far + (r - far) * in, dp(1) + dp(2) * in, 0.02f + 0.05f * in, i * 2 + time * 0.3f, light, on * Math.min(1, t * 3) * (0.16f + 0.5f * in));
+            }
+            float swell = full * full * on;
+            ring(c, x, y, r + dp(2) * swell, dp(2) + dp(4) * on + dp(2) * swell, 0.075f * on, time * 0.5f, mix(off, light, on), 1);
+            if (moves) postInvalidateDelayed(16);
+        }
+
+        private void ring(Canvas c, float x, float y, float r, float line, float waves, float turned, int color, float alpha) {
             path.rewind();
-            for (int i = 0; i < 240; i++) {
-                double a = i * Math.PI / 120;
-                float at = r + all * on * (float) (0.05 * Math.sin(9 * a) + 0.03 * Math.sin(7 * a + 1));
+            for (int i = 0; i < 180; i++) {
+                double a = i * Math.PI / 90;
+                float at = r * (1 + waves * (float) (0.62 * Math.sin(9 * a + turned * 2) + 0.38 * Math.sin(7 * a - turned * 3)));
                 float px = x + at * (float) Math.sin(a), py = y - at * (float) Math.cos(a);
                 if (i == 0) path.moveTo(px, py);
                 else path.lineTo(px, py);
             }
             path.close();
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeJoin(Paint.Join.ROUND);
-            paint.setStrokeWidth(dp(2) + dp(3) * on);
-            // On black in both themes, so always the light one of the wallpaper's colours.
-            paint.setColor(mix(0xFF5E606A, Ui.this.context.getColor(android.R.color.system_primary_dark), on));
+            paint.setStrokeWidth(line);
+            paint.setColor(color);
+            paint.setAlpha(Math.round(255 * Math.max(0, Math.min(1, alpha))));
             c.drawPath(path, paint);
         }
     }

@@ -290,9 +290,12 @@ public class MainActivity extends Activity {
 
     private void showHome(State s) {
         header("Relay", false);
-        Ui.Shape[] shapes = {Ui.Shape.WIDE, Ui.Shape.CAMERA, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.SMALL, Ui.Shape.SMALL};
+        Ui.Shape[] shapes = {Ui.Shape.WIDE, Ui.Shape.VOID, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.SMALL, Ui.Shape.SMALL};
         List<Ui.Tile> tiles = tiles(s);
-        for (int i = 0; i < shapes.length; i++) tileViews.add(ui.new TileView(tiles.get(i), shapes[i]));
+        for (int i = 0; i < shapes.length; i++) {
+            Ui look = shapes[i] == Ui.Shape.VOID ? ui.dark() : ui;
+            tileViews.add(look.new TileView(tiles.get(i), shapes[i]));
+        }
         add(tileViews.get(0), 12);
         add(ui.beside(tileViews.get(1), ui.below(tileViews.get(2), tileViews.get(3))), 8);
         add(ui.beside(tileViews.get(4), tileViews.get(5)), 8);
