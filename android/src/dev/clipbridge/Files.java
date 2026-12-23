@@ -388,7 +388,7 @@ final class Files {
         Log.i(TAG, "file to the Mac: " + (problem == null ? "sent" : "not sent") + ", " + f.size / 1024 + " KB in " + ms + " ms"
                 + (f.slow ? " over Bluetooth" : ""));
         if (problem != null && f.batch == null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : FAILED));
-        if (problem == null && f.ring) service.ring.fileDone(f, null);
+        if (problem == null && f.ring) service.ring.fileDone(f, null, null);
         else if (problem == null) popup().finish(f, "Sent to " + mac(f), null, null);
         else if (!f.cancelled) problem(problem);
         if (problem != null) service.ring.fileGone(f);
@@ -538,7 +538,7 @@ final class Files {
             int notice = Notices.newId();
             notices.received(notice, f.saved, f.name, f.size, mac(f), f.picture);
             Runnable open = () -> go(OpenActivity.OPEN, f, notice), folder = () -> go(OpenActivity.FOLDER, f, notice);
-            if (f.ring) service.ring.fileDone(f, open);
+            if (f.ring) service.ring.fileDone(f, open, folder);
             else popup().finish(f, "Saved to Downloads", open, folder);
             if (f.aside) {
                 // The card was put away, so it comes back once, when nothing more follows.
@@ -765,7 +765,10 @@ final class Files {
         f.markAt = SystemClock.elapsedRealtime();
         main.postDelayed(() -> notice(f), 700); // a small file is there sooner than that
         if (!unlocked() || asking != null || SystemClock.elapsedRealtime() < asideUntil || other != null && (other.aside || other.ring)) aside(f);
-        else popup().start(f, f.name, f == incoming, mac(f), f.size);
+        else {
+            service.ring.shrink();
+            popup().start(f, f.name, f == incoming, mac(f), f.size);
+        }
     }
 
     private String mac(Item f) {
@@ -777,6 +780,18 @@ final class Files {
         for (Item f : new Item[] {incoming, outgoing}) {
             if (f != null && f.showing && !f.ring) aside(f);
         }
+    }
+
+    /** The other way around: the camera was held, so the file has its card again. False if the card is needed for a question. */
+    boolean expand(Item f, boolean incoming, boolean done, Runnable open, Runnable folder) {
+        if (asking != null) return false;
+        f.ring = false;
+        if (done) popup().finished(f, f.name, incoming, mac(f), f.size, incoming ? "Saved to Downloads" : "Sent to " + mac(f), open, folder);
+        else {
+            popup().start(f, f.name, incoming, mac(f), f.size);
+            popup().progress(f, f.moved);
+        }
+        return true;
     }
 
     private void aside(Item f) {

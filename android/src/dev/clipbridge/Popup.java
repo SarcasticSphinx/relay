@@ -57,10 +57,10 @@ final class Popup {
     private static final int QUESTION_TOP = 50;
     private static final int CARD = 0xFF17181C, EDGE = 0x24FFFFFF, TITLE = 0xFFF2F2F7, DETAIL = 0xFFB4B6C0, TRACK = 0xFF35373F;
     /** A soft spring that goes about 2% too far. */
-    private static final Interpolator OPEN = t -> t >= 1 ? 1 : (float) (1 - Math.exp(-7.2 * t) * (Math.cos(5.8 * t) + 7.2 / 5.8 * Math.sin(5.8 * t)));
+    static final Interpolator OPEN = t -> t >= 1 ? 1 : (float) (1 - Math.exp(-7.2 * t) * (Math.cos(5.8 * t) + 7.2 / 5.8 * Math.sin(5.8 * t)));
 
     /** The way back: quick enough at first to carry on from the finger. */
-    private static final Interpolator BACK = new PathInterpolator(0.3f, 0.25f, 0.45f, 1);
+    static final Interpolator BACK = new PathInterpolator(0.3f, 0.25f, 0.45f, 1);
 
     private final AccessibilityService service;
     private final WindowManager windows;
