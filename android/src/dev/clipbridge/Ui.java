@@ -385,6 +385,7 @@ final class Ui {
             if (beside) p.setMarginEnd(dp(shape == Shape.WIDE ? 20 : 12));
             content.addView(icon, p);
             if (camera != null) {
+                icon.setVisibility(INVISIBLE); // the ring is its picture; this only keeps it clear of the switch
                 p = new LinearLayout.LayoutParams(-1, dp(112), 1);
                 p.topMargin = p.bottomMargin = dp(8);
                 content.addView(camera, p);
