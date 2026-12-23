@@ -6,24 +6,55 @@ import android.os.Parcelable;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.util.Log;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Finds login codes in new WhatsApp messages. Notifications from other apps are ignored without looking at their
- * contents, and so are group chats. Nothing is stored, and nothing but the code is sent.
+ * Finds login codes in new WhatsApp messages and, for the ring around the camera, the Clock app's timer. Notifications
+ * from other apps are ignored without looking at their contents, and so are group chats. Nothing is stored, and nothing
+ * but the code is sent.
  */
 public class CodeListener extends NotificationListenerService {
     private static final List<String> APPS = Arrays.asList("com.whatsapp", "com.whatsapp.w4b");
     private static final long MAX_AGE_MS = 2 * 60 * 1000;
 
+    /** Set while Android lets this read notifications. */
+    static CodeListener instance;
+
     /** Time of the newest message handled per chat: WhatsApp posts the same message again when anything changes. */
     private final Map<String, Long> handled = new HashMap<>();
 
+    @Override public void onListenerConnected() {
+        instance = this;
+        if (ClipService.instance != null) ClipService.instance.ring.linked();
+    }
+
+    @Override public void onListenerDisconnected() {
+        instance = null;
+    }
+
+    /** A timer that was already running. Asks Android only for the Clock app's notifications. */
+    void lookForTimer(Ring ring) {
+        List<String> keys = new ArrayList<>();
+        for (String k : getCurrentRanking().getOrderedKeys()) if (k.contains("|" + Ring.CLOCK + "|")) keys.add(k);
+        if (keys.isEmpty()) return;
+        StatusBarNotification[] all = getActiveNotifications(keys.toArray(new String[0]));
+        if (all != null) for (StatusBarNotification n : all) ring.timer(n);
+    }
+
+    @Override public void onNotificationRemoved(StatusBarNotification gone) {
+        if (gone != null && Ring.CLOCK.equals(gone.getPackageName()) && ClipService.instance != null) ClipService.instance.ring.timerGone(gone.getKey());
+    }
+
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         ClipService service = ClipService.instance;
+        if (posted != null && Ring.CLOCK.equals(posted.getPackageName()) && service != null) {
+            service.ring.timer(posted);
+            return;
+        }
         if (posted == null || !APPS.contains(posted.getPackageName()) || service == null || !service.sendsWhatsAppCodes()) return;
         Notification n = posted.getNotification();
         if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0 || n.extras.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION)) return;
@@ -48,7 +79,9 @@ public class CodeListener extends NotificationListenerService {
 
         String code = LoginCode.find(text.toString());
         Log.i(PhoneLink.TAG, "WhatsApp message: " + (code != null ? "login code found" : hiddenByAndroid(text) ? "hidden by Android" : "no login code"));
-        if (code != null) service.link.sendCode(code);
+        if (code == null) return;
+        service.link.sendCode(code);
+        service.ring.code(code, n.extras.getCharSequence(Notification.EXTRA_TITLE));
     }
 
     private static boolean hiddenByAndroid(CharSequence text) {

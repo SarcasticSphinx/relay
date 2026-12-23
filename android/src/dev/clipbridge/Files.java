@@ -86,6 +86,8 @@ final class Files {
         volatile boolean over, full, cancelled;
         /** Its card was put away. */
         boolean aside;
+        /** It is shown around the camera instead of on a card. */
+        boolean ring;
         /** Moves it directly; null over Bluetooth. */
         volatile FileWire wire;
         volatile long moved;
@@ -386,8 +388,10 @@ final class Files {
         Log.i(TAG, "file to the Mac: " + (problem == null ? "sent" : "not sent") + ", " + f.size / 1024 + " KB in " + ms + " ms"
                 + (f.slow ? " over Bluetooth" : ""));
         if (problem != null && f.batch == null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : FAILED));
-        if (problem == null) popup().finish(f, "Sent to " + mac(f), null, null);
+        if (problem == null && f.ring) service.ring.fileDone(f, null);
+        else if (problem == null) popup().finish(f, "Sent to " + mac(f), null, null);
         else if (!f.cancelled) problem(problem);
+        if (problem != null) service.ring.fileGone(f);
         notMoving(f);
         if (outgoing == f) outgoing = null;
         if (f.batch != null) {
@@ -534,8 +538,9 @@ final class Files {
             int notice = Notices.newId();
             notices.received(notice, f.saved, f.name, f.size, mac(f), f.picture);
             Runnable open = () -> go(OpenActivity.OPEN, f, notice), folder = () -> go(OpenActivity.FOLDER, f, notice);
-            popup().finish(f, "Saved to Downloads", open, folder);
-            if (f.aside) {
+            if (f.ring) service.ring.fileDone(f, open);
+            else popup().finish(f, "Saved to Downloads", open, folder);
+            if (f.aside && !f.ring) {
                 // The card was put away, so it comes back once, when nothing more follows.
                 lastly = () -> {
                     if (unlocked()) popup().finished(f, f.name, true, mac(f), f.size, "Saved to Downloads", open, folder);
@@ -547,6 +552,7 @@ final class Files {
             return;
         }
         boolean shown = f.showing;
+        service.ring.fileGone(f);
         notMoving(f);
         if (shown && !f.cancelled) problem(f.full ? "There isn’t enough space on this phone for " + f.name : "Couldn’t receive " + f.name + ". Try again.");
         if (f.batch == null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : f.full ? FULL : FAILED));
@@ -758,7 +764,10 @@ final class Files {
         lastly = null;
         f.markAt = SystemClock.elapsedRealtime();
         main.postDelayed(() -> notice(f), 700); // a small file is there sooner than that
-        if (!unlocked() || asking != null || SystemClock.elapsedRealtime() < asideUntil || other != null && other.aside) f.aside = true;
+        if (service.ring.visible()) {
+            f.ring = true;
+            service.ring.file(f, f == incoming);
+        } else if (!unlocked() || asking != null || SystemClock.elapsedRealtime() < asideUntil || other != null && other.aside) f.aside = true;
         else popup().start(f, f.name, f == incoming, mac(f), f.size);
     }
 
@@ -769,7 +778,7 @@ final class Files {
     /** The card is gone, but its files carry on. */
     private void putAside() {
         for (Item f : new Item[] {incoming, outgoing}) {
-            if (f != null && f.showing) f.aside = true;
+            if (f != null && f.showing && !f.ring) f.aside = true;
         }
     }
 
@@ -804,7 +813,7 @@ final class Files {
         }
     }
 
-    private void cancel(Item f) {
+    void cancel(Item f) {
         f.cancelled = true;
         if (f == incoming) finishReceiving(f, false);
         else finishSending(f, "Cancelled");

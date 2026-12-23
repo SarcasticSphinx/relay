@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted;
+        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
             s.remembersGuests = service.guests.remembers();
             s.directPermitted = Direct.permitted(c);
             s.direct = Direct.allowed(c);
+            s.ring = service.ring.isOn();
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -69,7 +70,7 @@ public class MainActivity extends Activity {
 
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
-                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + " " + code + devices;
+                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + " " + code + devices;
         }
     }
 
@@ -155,6 +156,7 @@ public class MainActivity extends Activity {
             rows.addAll(fileRows(s));
             rows.addAll(screenshotRows(s));
             rows.addAll(codeRows(s));
+            rows.addAll(ringRows(s));
             open("status " + s.devices.size() + s.remembersGuests, 0, () -> showStatus(s), rows);
         } else {
             open("setup", 0, () -> showSetup(s), setupRows(s));
@@ -216,6 +218,8 @@ public class MainActivity extends Activity {
         add(ui.group(screenshotRows(s), rowViews), 12);
         label("Login codes", 24);
         add(ui.group(codeRows(s), rowViews), 12);
+        label("Camera", 24);
+        add(ui.group(ringRows(s), rowViews), 12);
         label("Help", 24);
         addGuideRow(12);
         footer("To send one screenshot, choose Share, then Relay. It replaces what’s on your Mac’s clipboard. Files and photos you share go to your Mac’s Downloads.");
@@ -299,11 +303,24 @@ public class MainActivity extends Activity {
                         }),
                 new Ui.Row(R.drawable.ic_whatsapp, Ui.WHATSAPP, 0xFFFFFFFF, "WhatsApp",
                         whatsAppNote != null ? whatsAppNote : s.whatsAppCodes || s.whatsAppLinked ? "Copy codes to your Mac"
-                                : s.connected ? "Needs notification access. Only WhatsApp is read." : "Connect to your Mac first")
+                                : s.connected ? "Needs notification access. " + (s.ring ? "Only WhatsApp and Clock are read." : "Only WhatsApp is read.") : "Connect to your Mac first")
                         .toggle(s.whatsAppCodes).enabled(canToggle).onClick(v -> {
                             tick(v, !s.whatsAppCodes);
                             toggleWhatsApp();
                         }));
+    }
+
+    private List<Ui.Row> ringRows(State s) {
+        return List.of(new Ui.Row(R.drawable.ic_ring, Ui.ORANGE, Ui.ON_ORANGE, "Around the camera",
+                s.ring && !s.whatsAppLinked ? "Music and timers need notification access" : "Codes, music, timers and files")
+                .toggle(s.ring).onClick(v -> {
+                    tick(v, !s.ring);
+                    ClipService service = ClipService.instance;
+                    if (service == null) return;
+                    service.ring.setOn(!s.ring);
+                    if (!s.ring && !s.whatsAppLinked && s.connected) setUpWhatsApp(); // asks for the notification access
+                    show();
+                }));
     }
 
     private static void tick(View v, boolean on) {

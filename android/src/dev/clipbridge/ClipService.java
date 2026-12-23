@@ -6,10 +6,13 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.bluetooth.BluetoothAdapter;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.database.ContentObserver;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
@@ -53,6 +56,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     final Files files = new Files(this);
     Guests guests;
     final Direct direct = new Direct(this);
+    Ring ring;
     PhoneLink bluetooth;
     String code;
 
@@ -80,6 +84,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         prefs = getSharedPreferences("clipbridge", MODE_PRIVATE);
         bluetooth = new PhoneLink(this, this);
         files.start();
+        ring = new Ring(this);
         registerReceiver(bluetoothChanged, new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED));
         ringer = new Ringer(this, prefs, this::macName, this::statusChanged);
         registerReceiver(batteryChanged, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -115,6 +120,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             guests.stop();
             direct.end();
             files.stop();
+            ring.stop();
             bluetooth.stop();
             closeReader();
             stateChanged();
@@ -123,6 +129,11 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     }
 
     @Override public void onInterrupt() {}
+
+    @Override public void onConfigurationChanged(Configuration c) {
+        super.onConfigurationChanged(c);
+        if (ring != null) ring.update(); // turned sideways or back
+    }
 
     private final BroadcastReceiver bluetoothChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -139,10 +150,12 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         @Override public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 files.hide();
+                ring.hide();
                 guests.update();
             } else main.postDelayed(() -> {
                 if (instance != ClipService.this) return;
                 files.startReceiving();
+                ring.update();
                 guests.update();
             }, 350);
         }
@@ -180,14 +193,83 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         @Override public void onReceive(Context c, Intent i) {
             if (!sendsCodes() || prefs.getString("key", null) == null) return;
             StringBuilder body = new StringBuilder();
+            String from = null;
             for (SmsMessage part : Telephony.Sms.Intents.getMessagesFromIntent(i)) {
                 if (part != null && part.getMessageBody() != null) body.append(part.getMessageBody());
+                if (part != null && from == null) from = part.getDisplayOriginatingAddress();
             }
             String code = LoginCode.find(body.toString());
             Log.i(TAG, "text message: " + (code == null ? "no login code" : "login code found"));
-            if (code != null) link.sendCode(code);
+            if (code == null) return;
+            link.sendCode(code);
+            ring.code(code, from);
         }
     };
+
+    /** Where a login code would go: the empty text field in use. Null if there is none, or if something is written in it. */
+    AccessibilityNodeInfo codeField() {
+        AccessibilityNodeInfo n = findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+        return n != null && n.isEditable() && empty(n) ? n : null;
+    }
+
+    private static boolean empty(AccessibilityNodeInfo n) {
+        return n.isShowingHintText() || n.getText() == null || n.getText().length() == 0;
+    }
+
+    /** Types a code into the field in use, or one character into each of a row of small ones. */
+    boolean fillIn(String code) {
+        AccessibilityNodeInfo n = codeField();
+        if (n == null) return false;
+        AccessibilityNodeInfo around = n.getParent();
+        for (int up = 0; up < 3 && around != null; up++, around = around.getParent()) {
+            List<AccessibilityNodeInfo> fields = new ArrayList<>();
+            fields(around, fields);
+            if (fields.size() < code.length()) continue;
+            if (fields.size() > code.length() || !sideBySide(fields)) break;
+            boolean all = true;
+            for (int i = 0; i < fields.size(); i++) all &= type(fields.get(i), code.substring(i, i + 1));
+            return all;
+        }
+        if (n.getMaxTextLength() > 0 && n.getMaxTextLength() < code.length()) return false;
+        return type(n, code);
+    }
+
+    /** Small boxes in one row, and not, for example, the fields of a form. */
+    private static boolean sideBySide(List<AccessibilityNodeInfo> fields) {
+        Rect first = new Rect(), r = new Rect();
+        fields.get(0).getBoundsInScreen(first);
+        for (AccessibilityNodeInfo f : fields) {
+            f.getBoundsInScreen(r);
+            if (Math.abs(r.top - first.top) > first.height() / 2 || r.width() > 2 * r.height()) return false;
+        }
+        return true;
+    }
+
+    private static void fields(AccessibilityNodeInfo n, List<AccessibilityNodeInfo> found) {
+        if (n.isEditable() && empty(n)) found.add(n);
+        for (int i = 0; i < n.getChildCount() && found.size() < 12; i++) if (n.getChild(i) != null) fields(n.getChild(i), found);
+    }
+
+    private static boolean type(AccessibilityNodeInfo n, String s) {
+        Bundle b = new Bundle();
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, s);
+        return n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
+    }
+
+    /** Marked as sensitive, so that keyboards do not show it and Relay does not send it to the Mac a second time. */
+    void copyCode(String code) {
+        ClipData c = ClipData.newPlainText("Relay", code);
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
+        c.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(c);
+    }
+
+    /** Whether the user is in this app at the moment. */
+    boolean inFront(String app) {
+        AccessibilityNodeInfo root = app == null ? null : getRootInActiveWindow();
+        return root != null && app.contentEquals(String.valueOf(root.getPackageName()));
+    }
 
     boolean sendsCodes() {
         return prefs.getBoolean("codes", false)
