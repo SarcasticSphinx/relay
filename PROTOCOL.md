@@ -28,7 +28,8 @@ Sealed content:
 
 - `0C | id | size (8) | key (32) | UTF-8 name` a file is offered (either way), `0D | id | port (2) | addresses` where the Mac
   listens for it, as IPv4 addresses with commas
-- `0E | id | result` 1 = saved, 2 = failed or cancelled, 3 = no direct connection, 4 = the phone is locked, 5 = not enough space, 6 = cancelled on the phone
+- `0E | id | result` 1 = saved, 2 = failed or cancelled, 3 = no direct connection, 4 = the phone is locked, 5 = not enough space, 6 = cancelled by
+  the user, 7 = the phone is receiving something else and starts this one afterwards
 - `0F | id | bytes` the next part of a file that goes over Bluetooth
 
 Pictures are compressed files of at most 4 MiB: WebP from the phone, HEIC from the Mac, scaled to at most 5.5 megapixels and
@@ -67,7 +68,11 @@ The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none ans
 Bluetooth in `0F` parts, and a larger one is not sent. A file from the Mac waits while the phone is locked. Names are cleaned of path
 characters, a taken name gets a number, and 200 MiB of storage always stays free. An unfinished file is deleted.
 
-## Files for a Mac that is not paired
+## Files between devices that are not paired
+A phone can send to any Mac with Relay on the same network, and a Mac to any phone. Whoever sends makes the connection, and the
+receiver's user accepts first.
+
+### To a Mac
 A Mac announces `_relay-share._tcp` on its local network, unless its user turns that off. The text record has `id`, a random number that
 lets a phone recognize the Mac again, and `p`, the start of SHA256(`relay nearby paired` | pairing key), by which its own phone leaves it
 out of the list of other Macs.
@@ -90,3 +95,26 @@ everything is AES-256-GCM with one key per direction (`phone to mac`, `mac to ph
 After 2, both keep HKDF(key, salt as above, `relay nearby keep`). The key id is the start of SHA256(`relay nearby id` | that key). The connection
 stays open while files move, and `0` from either side means that its user stopped them. The Mac hears at most 4 phones at a time,
 shows one question at a time for up to a minute, and after a no ignores that address for half a minute.
+
+### To a phone
+A phone announces `_relay-phone._tcp` while it is unlocked, unless its user turns that off. Its `id` works like the Mac's. Its `p` is the
+start of SHA256(`relay nearby paired phone` | pairing key), so that nobody else can tell which phone and Mac belong together. It only
+listens to devices on its own network.
+
+The Mac connects, and everything is as above with the roles changed:
+1. Mac → phone `RLP1 | key id (8) | SHA256(macPub | macNonce)`
+2. Phone → Mac `known (1) | phonePub | phoneNonce (16)`
+3. Mac → phone `macPub | macNonce (16)`
+
+The names in the key and the code are `relay nearby to phone v1` and `relay nearby to phone code v1`, and the salt is macNonce | phoneNonce.
+
+4. Mac → phone `count (2) | total size (8) | Mac's name`
+5. Unless the Mac is known, both show the code. The phone's user accepts or declines, and the Mac's user confirms the code.
+6. Phone → Mac 1 to 5 as above, or 6 = the phone is locked
+7. Mac → phone `id (4) | size (8) | key (32) | name` for every file, then the port where it hands them out
+
+The Mac listens for the files here, too, so the phone connects to that port at the address the Mac came from and fetches them one
+after the other. On the first connection the phone says `1 | id` when a file is safe, in case the Mac missed the end of the file's own
+connection, and `2` when it could not save one. `0` from either side means that its user stopped them.
+
+The phone's limits are the same as the Mac's. A file from the paired Mac comes before a question about another one.

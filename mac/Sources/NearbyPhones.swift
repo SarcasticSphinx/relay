@@ -16,8 +16,8 @@ final class NearbyPhones {
     }
 
     init() {
-        server.knownKey = { KeptPhones.key($0) }
-        server.remember = { KeptPhones.add($0, $1, $2) }
+        server.knownKey = { KeptPhones.senders.key($0.hex) }
+        server.remember = { KeptPhones.senders.keep($1, name: $2, for: $0.hex) }
         server.hasRoom = { FileSharing.hasRoom(for: $0) }
         server.create = { id in
             let fm = FileManager.default, folder = FileSharing.folder
@@ -55,7 +55,7 @@ final class NearbyPhones {
         var text = Data()
         func put(_ s: String) { text.append(UInt8(s.utf8.count)); text.append(contentsOf: s.utf8) }
         put("id=\(KeptPhones.ownId)")
-        if let paired { put("p=\(Data(SHA256.hash(data: Data("relay nearby paired".utf8) + paired).prefix(8)).hex)") }
+        if let paired { put("p=\(NearbyPhones.tag("relay nearby paired", paired))") }
         var shown = name
         while shown.utf8.count > 63 { shown.removeLast() } // the longest name the network allows
         let problem = text.withUnsafeBytes {
@@ -67,8 +67,11 @@ final class NearbyPhones {
         DNSServiceSetDispatchQueue(service, .main)
     }
 
-    var remembersPhones: Bool { !KeptPhones.isEmpty }
-    func forgetPhones() { KeptPhones.forget() }
+    /// Tells a paired phone and Mac apart from others, and nobody else can link the two.
+    static func tag(_ what: String, _ key: Data) -> String { Data(SHA256.hash(data: Data(what.utf8) + key).prefix(8)).hex }
+
+    var remembersPhones: Bool { !KeptPhones.senders.isEmpty }
+    func forgetPhones() { KeptPhones.senders.forget() }
 
     // MARK: Files on their way
 
@@ -211,19 +214,29 @@ struct RequestView: View {
     }
 }
 
-/// Phones the user chose to always accept, readable only by this user account.
-enum KeptPhones {
+/// Keys kept with other phones, readable only by this user account.
+final class KeptPhones {
+    /// Phones the user chose to always accept, by the id of the key.
+    static let senders = KeptPhones("nearby.plist")
+    /// Phones that always accept this Mac, by the id they announce.
+    static let receivers = KeptPhones("nearby-receivers.plist")
+
     private struct Phone: Codable { var key: Data, name: String }
-    private static let url = KeyFile.url.deletingLastPathComponent().appendingPathComponent("nearby.plist")
-    private static let lock = NSLock()
-    private static var phones: [String: Phone] = (try? PropertyListDecoder().decode([String: Phone].self, from: Data(contentsOf: url))) ?? [:]
+    private let url: URL, lock = NSLock()
+    private var phones: [String: Phone]
 
-    static var isEmpty: Bool { lock.withLock { phones.isEmpty } }
-    static func key(_ id: Data) -> Data? { lock.withLock { phones[id.hex]?.key } }
-    static func add(_ id: Data, _ key: Data, _ name: String) { change { $0[id.hex] = Phone(key: key, name: name) } }
-    static func forget() { change { $0 = [:] } }
+    private init(_ file: String) {
+        url = KeyFile.url.deletingLastPathComponent().appendingPathComponent(file)
+        phones = (try? PropertyListDecoder().decode([String: Phone].self, from: Data(contentsOf: url))) ?? [:]
+    }
 
-    private static func change(_ edit: (inout [String: Phone]) -> Void) {
+    var isEmpty: Bool { lock.withLock { phones.isEmpty } }
+    func key(_ id: String) -> Data? { lock.withLock { phones[id]?.key } }
+    /// Without a key it is forgotten.
+    func keep(_ key: Data?, name: String, for id: String) { change { $0[id] = key.map { Phone(key: $0, name: name) } } }
+    func forget() { change { $0 = [:] } }
+
+    private func change(_ edit: (inout [String: Phone]) -> Void) {
         lock.withLock {
             edit(&phones)
             let fm = FileManager.default

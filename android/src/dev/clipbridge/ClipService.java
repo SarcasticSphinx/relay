@@ -51,6 +51,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     final Link link = new Link(this);
     final Files files = new Files(this);
+    Guests guests;
     PhoneLink bluetooth;
     String code;
 
@@ -90,6 +91,8 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
                 Manifest.permission.BROADCAST_SMS, null);
         instance = this;
+        guests = new Guests(this);
+        guests.update();
         bluetooth.start();
         watchScreenshots();
         stateChanged();
@@ -108,6 +111,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             if (screenshots != null) getContentResolver().unregisterContentObserver(screenshots);
             screenshots = null;
             worker.shutdown();
+            guests.stop();
             files.stop();
             bluetooth.stop();
             closeReader();
@@ -127,11 +131,17 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         }
     };
 
-    /** Files from the Mac wait for the phone to be unlocked, and start once the lock screen has moved away. */
+    /** Files from the Mac wait for the phone to be unlocked, and start once the lock screen has moved away. Other Macs see it only then. */
     private final BroadcastReceiver screenChanged = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) files.hide();
-            else main.postDelayed(files::startReceiving, 350);
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                files.hide();
+                guests.update();
+            } else main.postDelayed(() -> {
+                if (instance != ClipService.this) return;
+                files.startReceiving();
+                guests.update();
+            }, 350);
         }
     };
 
@@ -501,6 +511,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     @Override public void saveKey(byte[] key) {
         prefs.edit().putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).remove("macName").commit();
         Targets.update(this);
+        guests.update();
     }
 
     void confirmCode(boolean matches) {

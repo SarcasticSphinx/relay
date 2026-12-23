@@ -4,24 +4,23 @@ import AppKit
 /// small ones go over Bluetooth when there is none. Used on the main thread.
 final class FileSharing {
     static let maxBluetooth = 3 << 20
-    enum Result { static let received: UInt8 = 1, failed: UInt8 = 2, noNetwork: UInt8 = 3, locked: UInt8 = 4, full: UInt8 = 5, cancelled: UInt8 = 6 }
+    enum Result { static let received: UInt8 = 1, failed: UInt8 = 2, noNetwork: UInt8 = 3, locked: UInt8 = 4, full: UInt8 = 5, cancelled: UInt8 = 6, waiting: UInt8 = 7 }
     /// Left free on the disk after a file has arrived.
     static let spare: Int64 = 200 << 20
 
     /// Sends a message to the phone; false when it is not connected.
     var send: (UInt8, Data) -> Bool = { _, _ in false }
-    /// Something the user must know, because a file they sent did not arrive.
-    var onProblem: (String) -> Void = { _ in }
     var phoneName: () -> String = { "your phone" }
 
     private final class Outgoing {
         let url: URL, name: String, size: UInt64, id = Link.random(4), key = Link.random(32), started = Date()
-        var server: FileServer?, parts: Data?, moved: UInt64 = 0
-        /// The phone is locked and starts by itself once it is unlocked.
+        /// What it belongs to, and how much of that was sent before it.
+        let delivery: Delivery, before: UInt64
+        var server: FileServer?, parts: Data?
+        var moved: UInt64 = 0 { didSet { delivery.progress(before + moved) } }
+        /// The phone is locked or busy and starts by itself later.
         var waiting = false
-        /// The connection was lost and the phone is looking for this Mac again.
-        var lost = false
-        init(url: URL, size: UInt64) { self.url = url; self.size = size; name = FileServer.safeName(url.lastPathComponent) }
+        init(url: URL, size: UInt64, delivery: Delivery, before: UInt64) { self.url = url; self.size = size; self.delivery = delivery; self.before = before; name = FileServer.safeName(url.lastPathComponent) }
     }
 
     private final class Incoming {
@@ -30,48 +29,45 @@ final class FileSharing {
         init(id: Data, name: String, size: UInt64) { self.id = id; self.name = name; self.size = size }
     }
 
-    private var queue: [URL] = []
+    private var queue: [(url: URL, delivery: Delivery)] = []
     private var outgoing: Outgoing?, incoming: Incoming?
     private let disk = DispatchQueue(label: "relay.disk")
 
-    /// For the menu, for example “Sending film.mp4: 40%”.
+    /// For the menu, for example “Receiving film.mp4: 40%”.
     var activity: [String] {
-        func line(_ verb: String, _ name: String, _ moved: UInt64, _ size: UInt64, _ lost: Bool) -> String {
-            "\(verb) \(name): \(size == 0 ? 0 : moved * 100 / size)%\(lost ? ", waiting for Wi-Fi" : "")"
-        }
-        return [outgoing.map { $0.waiting && $0.moved == 0 ? "Unlock \(phoneName()) to send \($0.name)" : line("Sending", $0.name, $0.moved, $0.size, $0.lost) }, incoming.map { line("Receiving", $0.name, $0.moved, $0.size, $0.lost) }].compactMap { $0 }
+        incoming.map { ["Receiving \($0.name): \($0.size == 0 ? 0 : $0.moved * 100 / $0.size)%\($0.lost ? ", waiting for Wi-Fi" : "")"] } ?? []
     }
 
-    func cancelAll() {
-        queue = []
-        if let o = outgoing { finish(o, problem: nil, ok: false, result: Result.cancelled) }
+    func cancelReceiving() {
         if let i = incoming { finish(i, ok: false, result: Result.cancelled) }
     }
 
     // MARK: Mac to phone
 
-    func share(_ urls: [URL]) {
-        queue += urls
+    func send(_ delivery: Delivery) {
+        delivery.cancel = { [weak self, weak delivery] in
+            guard let self, let delivery, !delivery.isOver else { return }
+            delivery.become(.cancelled)
+            self.queue.removeAll { $0.delivery === delivery }
+            if let o = self.outgoing, o.delivery === delivery { self.finish(o, problem: nil, ok: false, result: Result.cancelled) }
+        }
+        queue += delivery.files.map { ($0, delivery) }
         next()
     }
 
     private func next() {
         guard outgoing == nil, !queue.isEmpty else { return }
-        let url = queue.removeFirst()
-        let info = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey])
-        guard info?.isDirectory != true else {
-            onProblem("Relay can’t send folders. Compress “\(url.lastPathComponent)” first, then send the .zip file.")
+        let (url, delivery) = queue.removeFirst()
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, let file = try? FileHandle(forReadingFrom: url) else {
+            queue.removeAll { $0.delivery === delivery }
+            delivery.become(.failed("Relay can’t open “\(url.lastPathComponent)”."))
             return next()
         }
-        guard let size = info?.fileSize, let file = try? FileHandle(forReadingFrom: url) else {
-            onProblem("Relay can’t open “\(url.lastPathComponent)”.")
-            return next()
-        }
-        let o = Outgoing(url: url, size: UInt64(size))
+        let o = Outgoing(url: url, size: UInt64(size), delivery: delivery, before: delivery.done)
         outgoing = o
         let server = FileServer(id: o.id, key: o.key, size: o.size, job: .send(file))
         o.server = server
-        server.onProgress = { [weak o] n in DispatchQueue.main.async { o?.moved = n; o?.lost = false } }
+        server.onProgress = { [weak self, weak o] n in DispatchQueue.main.async { if let o, self?.outgoing === o { o.moved = n } } }
         server.onEnd = { [weak self] problem in
             try? file.close()
             DispatchQueue.main.async {
@@ -85,7 +81,7 @@ final class FileSharing {
             // This Mac's address may have changed, for example on another network.
             server.onLost = { DispatchQueue.main.async {
                 guard let self, self.outgoing === o else { return }
-                o.lost = true
+                o.delivery.progress(o.before + o.moved, lost: true)
                 _ = self.send(Link.Inner.place, o.id + FileSharing.place(port))
             } }
             DispatchQueue.main.async {
@@ -127,11 +123,17 @@ final class FileSharing {
         guard outgoing === o else { return }
         outgoing = nil
         log.notice("file to phone: \(ok ? "sent" : "not sent", privacy: .public), \(o.size / 1024) KB in \(Int(Date().timeIntervalSince(o.started) * 1000)) ms\(o.parts == nil ? "" : " over Bluetooth", privacy: .public)")
-        if !ok {
+        if ok {
+            o.delivery.done += o.size
+            o.delivery.progress(o.delivery.done)
+            if !queue.contains(where: { $0.delivery === o.delivery }) { o.delivery.become(.sent) }
+        } else {
             o.server?.cancel()
             _ = send(Link.Inner.fileResult, o.id + [result])
+            // What stopped this file would stop the others, too.
+            queue.removeAll { $0.delivery === o.delivery }
+            o.delivery.become(.failed(problem ?? "It was cancelled on \(phoneName())."))
         }
-        if let problem { onProblem(problem) }
         next()
     }
 
@@ -257,7 +259,11 @@ final class FileSharing {
                 case Result.received: if o.parts != nil { finish(o, problem: nil, ok: true) } else { o.server?.confirmed() }
                 case Result.locked:
                     o.waiting = true
+                    o.delivery.become(.waiting("Unlock \(phoneName()) to start."))
                     log.notice("the phone is locked; the file waits")
+                case Result.waiting:
+                    o.waiting = true
+                    o.delivery.become(.waiting("\(phoneName().capitalizedFirst) is receiving something else first."))
                 case Result.noNetwork where o.parts == nil: overBluetooth(o)
                 case Result.full: finish(o, problem: "\(phoneName().capitalizedFirst) doesn’t have enough space for “\(o.name)”.", ok: false)
                 case Result.cancelled: finish(o, problem: nil, ok: false)

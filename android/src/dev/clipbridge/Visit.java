@@ -65,7 +65,7 @@ final class Visit {
                 return;
             }
             SharedPreferences prefs = service.prefs();
-            w = wire = new NearbyWire(s, Nearby.keptKey(prefs, mac.id));
+            w = wire = new NearbyWire(s, Nearby.keptKey(prefs, Nearby.RECEIVERS, mac.id));
             if (over) return;
             String code = w.code;
             if (code == null) confirmed.countDown();
@@ -92,8 +92,8 @@ final class Visit {
             for (Files.Item f : items) names.add(new NearbyWire.Item(f.id, f.key, f.name, f.size));
             int port = w.announce(names);
             // A Mac that asked again has forgotten this phone.
-            if (answer == NearbyWire.ALWAYS) Nearby.keep(prefs, mac.id, mac.name, w.keep);
-            else if (code != null) Nearby.keep(prefs, mac.id, mac.name, null);
+            if (answer == NearbyWire.ALWAYS) Nearby.keep(prefs, Nearby.RECEIVERS, mac.id, mac.name, w.keep);
+            else if (code != null) Nearby.keep(prefs, Nearby.RECEIVERS, mac.id, mac.name, null);
             Files.Batch batch = new Files.Batch(mac.name, mac.addresses, port, w);
             w = null; // `Files` closes it
             main.post(() -> {

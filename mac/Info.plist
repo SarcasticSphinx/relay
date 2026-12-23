@@ -6,14 +6,14 @@
 <key>CFBundleExecutable</key><string>Relay</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.6</string>
-<key>CFBundleVersion</key><string>12</string>
+<key>CFBundleShortVersionString</key><string>2.7</string>
+<key>CFBundleVersion</key><string>13</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Relay uses Bluetooth to share your clipboard and files with your phone.</string>
 <key>NSDownloadsFolderUsageDescription</key><string>Relay saves files from your phone in Downloads.</string>
-<key>NSLocalNetworkUsageDescription</key><string>Relay shows this Mac to phones on your Wi-Fi, so they can ask to send you files.</string>
-<key>NSBonjourServices</key><array><string>_relay-share._tcp</string></array>
+<key>NSLocalNetworkUsageDescription</key><string>Relay finds phones on your Wi-Fi to send files to, and shows them this Mac, so they can ask to send you files.</string>
+<key>NSBonjourServices</key><array><string>_relay-share._tcp</string><string>_relay-phone._tcp</string></array>
 <key>CFBundleDocumentTypes</key><array><dict>
 <key>CFBundleTypeName</key><string>File to send</string>
 <key>CFBundleTypeRole</key><string>Viewer</string>

@@ -175,3 +175,19 @@ rect 170 90 38 17 6 soft
 text 189 99 8 screen Decline
 rect 213 90 43 17 6 primary
 text 234.5 99 8 onprimary Accept
+scene choose
+use window 0 0 1
+rect 64 46 15 19 2.5 primary
+left 86 52 9.5 ink Holiday.mov
+rect 86 60 34 4 2 soft
+line 1 soft 50 74 270 74
+dot 104 102 16 brand
+rect 99.5 93 9 18 2.6 white
+dot 160 102 16 primary
+rect 155.5 93 9 18 2.6 white
+ring 140 82 40 40 20 2 mark
+dot 216 102 16 primary
+rect 211.5 93 9 18 2.6 white
+text 104 131 8.5 ink Pixel 8a
+text 160 131 8.5 ink Sam’s Pixel
+text 216 131 8.5 ink Rafi’s phone

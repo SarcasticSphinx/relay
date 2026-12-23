@@ -84,7 +84,7 @@ public class ShareActivity extends Activity implements Visit.Screen {
         nearby = new Nearby(this, this::onMacs);
         build();
         service.openFiles(uris, this::onOpen);
-        for (Nearby.Kept k : Nearby.kept(service.prefs())) {
+        for (Nearby.Kept k : Nearby.kept(service.prefs(), Nearby.RECEIVERS)) {
             if (!k.id.equals(target)) continue;
             wanted = k.id;
             showWaiting("Looking for " + k.name, "It has to be on the same Wi-Fi.");
@@ -377,7 +377,7 @@ public class ShareActivity extends Activity implements Visit.Screen {
         int others = 0;
         for (Nearby.Mac m : nearby.macs()) {
             if (own != null && own.equals(m.paired)) continue;
-            boolean known = Nearby.keptKey(service.prefs(), m.id) != null;
+            boolean known = Nearby.keptKey(service.prefs(), Nearby.RECEIVERS, m.id) != null;
             rows.add(new Ui.Row(R.drawable.ic_mac, Ui.PURPLE, Ui.ON_PURPLE, m.name, known ? "Nearby · Always accepts" : "Nearby").onClick(v -> to(m)));
             now.append('\n').append(m.id).append(m.name).append(known);
             others++;

@@ -80,6 +80,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private let files = FileSharing()
     private let dropTarget = DropTarget()
     private let nearby = NearbyPhones()
+    private let sender = Sender()
     private let bluetooth = Bluetooth()
     private let clipboard = Clipboard()
     private let beacon = Beacon()
@@ -113,8 +114,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         bluetooth.onRoom = { [weak self] in if self?.link.sendMore() == false { self?.files.sendMore() } }
         files.send = { [weak self] type, body in self?.link.sendFileMessage(type, body) ?? false }
         files.phoneName = { [weak self] in self?.savedPhoneName ?? "your phone" }
-        files.onProblem = { [weak self] in self?.tell($0) }
-        dropTarget.onDrop = { [weak self] in self?.send($0) }
+        sender.ownPhone = { [weak self] in
+            guard let self, let key = self.pairingKey else { return nil }
+            return (self.savedPhoneName, key, self.link.secure)
+        }
+        sender.sendToOwnPhone = { [weak self] in self?.files.send($0) }
+        sender.macName = { [weak self] in self?.deviceName ?? "Mac" }
+        sender.tell = { [weak self] in self?.tell($0) }
+        dropTarget.onDrop = { [weak self] in self?.sender.send($0) }
         dropTarget.attach(to: statusItem)
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
@@ -139,16 +146,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if pairingKey == nil { showPairing() }
     }
 
-    /// Gives the phone up to 10 seconds to connect, for example when sharing has just started Relay.
-    private func send(_ urls: [URL], attempts: Int = 40) {
-        guard pairingKey != nil, !link.secure, attempts > 0 else { return files.share(urls) }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.send(urls, attempts: attempts - 1) }
-    }
-
     /// Files from the Share menu.
     func application(_ application: NSApplication, open urls: [URL]) {
         log.notice("files from the Share menu: \(urls.count)")
-        send(urls)
+        sender.send(urls)
     }
 
     /// Opening the app again from Applications or Spotlight: pair if needed, otherwise show the menu.
@@ -318,6 +319,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         statusItem.button?.image = Logo.menuBar
         statusItem.button?.setAccessibilityLabel("Relay: \(status)")
         statusItem.button?.appearsDisabled = !link.secure
+        sender.refresh()
     }
 
     private var status: String {
@@ -340,11 +342,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             menu.addItem(withTitle: "Battery: \(phone.battery)%\(phone.charging ? ", charging" : "")", action: nil, keyEquivalent: "")
             add(menu, phone.ringing ? "Stop ringing" : "Ring \(savedPhoneName)", #selector(toggleRing))
         }
-        for line in files.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
-        if !files.activity.isEmpty { add(menu, "Cancel", #selector(cancelFiles)) }
-        for line in nearby.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
-        if !nearby.activity.isEmpty { add(menu, "Stop receiving", #selector(cancelNearby)) }
-        if link.secure { add(menu, "Send files…", #selector(chooseFiles)) }
+        for line in sender.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
+        if !sender.activity.isEmpty { add(menu, "Stop sending", #selector(cancelSending)) }
+        for line in files.activity + nearby.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
+        if !(files.activity + nearby.activity).isEmpty { add(menu, "Stop receiving", #selector(cancelReceiving)) }
+        add(menu, "Send files…", #selector(chooseFiles))
         if !ShareMenu.isOn { add(menu, "Add to Share menu", #selector(addToShareMenu)) }
         if pairingKey != nil, !clipboard.alwaysAllowed {
             add(menu, "Allow clipboard access…", #selector(openClipboardSettings))
@@ -373,25 +375,25 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     @objc private func addToShareMenu() { ShareMenu.turnOn { [weak self] in self?.model.inShareMenu = ShareMenu.isOn } }
 
-    @objc private func cancelFiles() { files.cancelAll() }
-    @objc private func cancelNearby() { nearby.cancelAll() }
+    @objc private func cancelSending() { sender.cancelAll() }
+    @objc private func cancelReceiving() { files.cancelReceiving(); nearby.cancelAll() }
     @objc private func toggleNearby() { nearby.isOn.toggle() }
     @objc private func forgetNearby() { nearby.forgetPhones() }
 
     @objc private func chooseFiles() {
         let panel = NSOpenPanel()
         panel.allowsMultipleSelection = true
-        panel.prompt = "Send"
-        panel.message = "Choose files to send to \(savedPhoneName)"
+        panel.prompt = "Continue"
+        panel.message = "Choose files to send"
         NSApp.activate()
-        if panel.runModal() == .OK { send(panel.urls) }
+        if panel.runModal() == .OK { sender.send(panel.urls) }
     }
 
     /// “Send with Relay” when right-clicking files in Finder.
     @objc func sendFiles(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         let urls = DropTarget.files(on: pasteboard)
         log.notice("files from Finder: \(urls.count)")
-        send(urls)
+        sender.send(urls)
     }
 
     private func tell(_ problem: String) {

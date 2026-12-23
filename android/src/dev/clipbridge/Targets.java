@@ -18,7 +18,7 @@ final class Targets {
     static void update(ClipService service) {
         List<ShortcutInfo> all = new ArrayList<>();
         if (service.loadKey() != null) all.add(target(service, PAIRED, service.macName(), 0));
-        for (Nearby.Kept k : Nearby.kept(service.prefs())) if (all.size() < 4) all.add(target(service, k.id, k.name, all.size()));
+        for (Nearby.Kept k : Nearby.kept(service.prefs(), Nearby.RECEIVERS)) if (all.size() < 4) all.add(target(service, k.id, k.name, all.size()));
         try {
             manager(service).setDynamicShortcuts(all);
         } catch (IllegalArgumentException | IllegalStateException e) {

@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices;
+        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -58,6 +58,8 @@ public class MainActivity extends Activity {
             s.smsCodes = service.sendsCodes();
             s.notices = Notices.allowed(c);
             s.screenshots = service.sendsScreenshots();
+            s.guests = service.guests.isOn();
+            s.remembersGuests = service.guests.remembers();
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -65,7 +67,7 @@ public class MainActivity extends Activity {
 
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
-                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + code + devices;
+                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + code + devices;
         }
     }
 
@@ -148,7 +150,7 @@ public class MainActivity extends Activity {
             rows.addAll(fileRows(s));
             rows.addAll(screenshotRows(s));
             rows.addAll(codeRows(s));
-            open("status " + s.devices.size(), 0, () -> showStatus(s), rows);
+            open("status " + s.devices.size() + s.remembersGuests, 0, () -> showStatus(s), rows);
         } else {
             open("setup", 0, () -> showSetup(s), setupRows(s));
             setupActions(s);
@@ -230,12 +232,24 @@ public class MainActivity extends Activity {
     }
 
     private List<Ui.Row> fileRows(State s) {
-        return List.of(new Ui.Row(R.drawable.ic_files, Ui.GREEN, Ui.ON_GREEN, "Received files", "Keep them in your notifications")
+        List<Ui.Row> rows = new ArrayList<>();
+        rows.add(new Ui.Row(R.drawable.ic_files, Ui.GREEN, Ui.ON_GREEN, "Received files", "Keep them in your notifications")
                 .toggle(s.notices).onClick(v -> {
                     // Android asks once; after that only its own settings can change this.
                     if (!Notices.prepare(this)) startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
                 }));
+        rows.add(new Ui.Row(R.drawable.ic_mac, Ui.PURPLE, Ui.ON_PURPLE, "Receive from other Macs", "Macs on your Wi-Fi can ask to send files")
+                .toggle(s.guests).onClick(v -> {
+                    tick(v, !s.guests);
+                    if (ClipService.instance != null) ClipService.instance.guests.setOn(!s.guests);
+                    show();
+                }));
+        if (s.remembersGuests) rows.add(quiet(R.drawable.ic_close, "Forget always accepted Macs", "They have to ask again").onClick(v -> {
+            if (ClipService.instance != null) ClipService.instance.guests.forgetAll();
+            show();
+        }));
+        return rows;
     }
 
     private List<Ui.Row> screenshotRows(State s) {

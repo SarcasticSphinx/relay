@@ -1,10 +1,94 @@
 import CryptoKit
 import Foundation
 
+/// An encrypted connection between this Mac and a phone it is not paired with (see PROTOCOL.md). Whoever sends files makes it.
+final class NearbySession {
+    /// While files move: the user stopped them, a file is safe, or it could not be saved.
+    static let stopped: UInt8 = 0, saved: UInt8 = 1, failed: UInt8 = 2
+
+    /// Nil when both sides kept a key; otherwise the 6 digits that must be the same on both screens.
+    let code: String?
+    /// To keep if the receiver always accepts the sender.
+    let keep: Data
+    private let c: Int32, sendKey: SymmetricKey, receiveKey: SymmetricKey, lock = NSLock()
+    private var sent: UInt64 = 0, got: UInt64 = 0
+
+    /// `first` belongs to the side that made the connection; `kept` is nil unless both have it.
+    private init(_ c: Int32, _ secret: Data, kept: Data?, first: Data, second: Data, nonces: Data, label: String) {
+        let key = Link.hkdf(secret + (kept ?? Data()), salt: nonces, info: label + " v1")
+        let n = SHA256.hash(data: Data((label + " code v1").utf8) + first + second + nonces).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
+        self.c = c
+        code = kept != nil ? nil : String(format: "%06u", n % 1_000_000)
+        keep = Link.hkdf(key, salt: nonces, info: "relay nearby keep")
+        sendKey = SymmetricKey(data: Link.hkdf(key, salt: nonces, info: "mac to phone"))
+        receiveKey = SymmetricKey(data: Link.hkdf(key, salt: nonces, info: "phone to mac"))
+    }
+
+    /// Names a kept key without giving it away.
+    static func id(_ kept: Data) -> Data { Data(SHA256.hash(data: Data("relay nearby id".utf8) + kept).prefix(8)) }
+
+    /// A phone has connected. `keys` returns the key kept under an id.
+    convenience init(visitor c: Int32, keys: (Data) -> Data?) throws {
+        // The phone commits to its key first, so nobody in between can search for a matching code.
+        let first = try NearbySession.frame(c)
+        guard first.count == 44, first.prefix(4) == Data("RLY1".utf8) else { throw FileServer.Problem.badData }
+        let kept = keys(Data(first[4..<12]))
+        let mine = P256.KeyAgreement.PrivateKey(), pub = mine.publicKey.x963Representation, nonce = Link.random(16)
+        try NearbySession.write(c, Data([kept == nil ? 0 : 1]) + pub + nonce)
+        let reveal = try NearbySession.frame(c)
+        guard reveal.count == 81, Data(SHA256.hash(data: reveal)) == first.suffix(32) else { throw FileServer.Problem.badData }
+        let phone = Data(reveal.prefix(65))
+        self.init(c, try NearbySession.secret(mine, phone), kept: kept, first: phone, second: pub, nonces: Data(reveal.suffix(16)) + nonce, label: "relay nearby")
+    }
+
+    /// This Mac has connected to a phone. `kept` is the key from an earlier time with it.
+    convenience init(visiting c: Int32, kept: Data?) throws {
+        let mine = P256.KeyAgreement.PrivateKey(), pub = mine.publicKey.x963Representation, nonce = Link.random(16), reveal = pub + nonce
+        try NearbySession.write(c, Data("RLP1".utf8) + (kept.map(NearbySession.id) ?? Data(count: 8)) + Data(SHA256.hash(data: reveal)))
+        let answer = try NearbySession.frame(c)
+        guard answer.count == 82 else { throw FileServer.Problem.badData }
+        let phone = Data(answer[1..<66])
+        try NearbySession.write(c, reveal)
+        self.init(c, try NearbySession.secret(mine, phone), kept: answer[0] == 1 ? kept : nil, first: pub, second: phone, nonces: nonce + answer.suffix(16),
+                  label: "relay nearby to phone")
+    }
+
+    private static func secret(_ mine: P256.KeyAgreement.PrivateKey, _ theirs: Data) throws -> Data {
+        try mine.sharedSecretFromKeyAgreement(with: .init(x963Representation: theirs)).withUnsafeBytes { Data($0) }
+    }
+
+    /// From one thread at a time.
+    func read() throws -> Data {
+        let sealed = try NearbySession.frame(c)
+        guard sealed.count > 16 else { throw FileServer.Problem.badData }
+        let box = try AES.GCM.SealedBox(nonce: Link.nonce(got), ciphertext: sealed.dropLast(16), tag: sealed.suffix(16))
+        got += 1
+        return try AES.GCM.open(box, using: receiveKey)
+    }
+
+    func write(_ data: Data) throws {
+        try lock.withLock {
+            let box = try AES.GCM.seal(data, using: sendKey, nonce: Link.nonce(sent))
+            sent += 1
+            try NearbySession.write(c, box.ciphertext + box.tag)
+        }
+    }
+
+    private static func frame(_ c: Int32) throws -> Data {
+        let n = Int(Link.uint64(try Wire.read(c, 2)))
+        guard n > 0, n <= 2048 else { throw FileServer.Problem.badData }
+        return try Wire.read(c, n)
+    }
+
+    private static func write(_ c: Int32, _ data: Data) throws {
+        try Wire.write(c, Data([UInt8(data.count >> 8), UInt8(data.count & 255)]) + data)
+    }
+}
+
 /// Files from phones this Mac is not paired with, over the shared network (see PROTOCOL.md). A new phone is only listened to
 /// once the user has accepted it; one that is always accepted proves itself with a key both kept.
 final class NearbyServer {
-    enum Answer: UInt8 { case accept = 1, always = 2, decline = 3, full = 4, busy = 5 }
+    enum Answer: UInt8 { case accept = 1, always = 2, decline = 3, full = 4, busy = 5, locked = 6 }
 
     /// A phone that wants to send something. All calls here and from here are on the main thread.
     final class Request {
@@ -79,88 +163,47 @@ final class NearbyServer {
         func close() { lock.withLock { Darwin.close(c); c = -1 } }
     }
 
-    /// An encrypted connection to one phone.
-    private struct Session {
-        let c: Int32, send: SymmetricKey, receive: SymmetricKey
-        var sent: UInt64 = 0, got: UInt64 = 0
-
-        mutating func read() throws -> Data {
-            let sealed = try NearbyServer.frame(c)
-            guard sealed.count > 16 else { throw FileServer.Problem.badData }
-            let box = try AES.GCM.SealedBox(nonce: Link.nonce(got), ciphertext: sealed.dropLast(16), tag: sealed.suffix(16))
-            got += 1
-            return try AES.GCM.open(box, using: receive)
-        }
-
-        mutating func write(_ data: Data) throws {
-            let box = try AES.GCM.seal(data, using: send, nonce: Link.nonce(sent))
-            sent += 1
-            try NearbyServer.write(c, box.ciphertext + box.tag)
-        }
-    }
-
-    private static func frame(_ c: Int32) throws -> Data {
-        let n = Int(Link.uint64(try Wire.read(c, 2)))
-        guard n > 0, n <= 2048 else { throw FileServer.Problem.badData }
-        return try Wire.read(c, n)
-    }
-
-    private static func write(_ c: Int32, _ data: Data) throws {
-        try Wire.write(c, Data([UInt8(data.count >> 8), UInt8(data.count & 255)]) + data)
-    }
-
     private func serve(_ c: Int32, _ address: UInt32, _ door: Door) {
         Wire.prepare(c, seconds: 10)
         do {
-            // The phone commits to its key first, so nobody in between can search for a matching code.
-            let first = try NearbyServer.frame(c)
-            guard first.count == 44, first.prefix(4) == Data("RLY1".utf8) else { return }
-            let id = Data(first[4..<12]), commitment = first.suffix(32), known = knownKey(id)
-            let mine = P256.KeyAgreement.PrivateKey(), myPub = mine.publicKey.x963Representation, myNonce = Link.random(16)
-            try NearbyServer.write(c, Data([known == nil ? 0 : 1]) + myPub + myNonce)
-            let second = try NearbyServer.frame(c)
-            guard second.count == 81, Data(SHA256.hash(data: second)) == commitment else { return }
-            let phonePub = Data(second.prefix(65)), nonces = Data(second.suffix(16)) + myNonce
-            let secret = try mine.sharedSecretFromKeyAgreement(with: .init(x963Representation: phonePub)).withUnsafeBytes { Data($0) }
-            let key = Link.hkdf(secret + (known ?? Data()), salt: nonces, info: "relay nearby v1")
-            let n = SHA256.hash(data: Data("relay nearby code v1".utf8) + phonePub + myPub + nonces).prefix(4).reduce(UInt32(0)) { $0 << 8 | UInt32($1) }
-            var session = Session(c: c, send: SymmetricKey(data: Link.hkdf(key, salt: nonces, info: "mac to phone")),
-                                  receive: SymmetricKey(data: Link.hkdf(key, salt: nonces, info: "phone to mac")))
+            var known = false
+            let session = try NearbySession(visitor: c) { id in
+                let key = knownKey(id)
+                known = key != nil
+                return key
+            }
             // Reading this also proves that a known phone has the kept key.
             let offer = try session.read()
             guard offer.count > 10 else { return }
             let name = FileServer.safeName(String(decoding: offer.dropFirst(10), as: UTF8.self))
-            let request = Request(phone: String(name.prefix(60)), code: String(format: "%06u", n % 1_000_000),
+            let request = Request(phone: String(name.prefix(60)), code: session.code ?? "",
                                   count: Int(Link.uint64(offer.prefix(2))), size: Link.uint64(offer[2..<10]))
             guard (1...1000).contains(request.count) else { return }
             request.cancel = { door.end() }
             if !hasRoom(request.size) { return try session.write(Data([Answer.full.rawValue])) }
-            let answer = known != nil ? .accept : ask(request, c, address)
+            let answer = known ? .accept : ask(request, c, address)
             guard answer == .accept || answer == .always else { return try session.write(Data([answer.rawValue])) }
-            if known != nil { DispatchQueue.main.async { self.onArriving(request) } }
-            let (files, complete) = (try? take(request, answer, known != nil, &session, key, nonces, door)) ?? ([], false)
+            if known { DispatchQueue.main.async { self.onArriving(request) } }
+            let (files, complete) = (try? take(c, request, answer, known, session, door)) ?? ([], false)
             DispatchQueue.main.async { request.onEnd(files, complete) }
         } catch {}
     }
 
     /// After the user's yes: the names of the files, then the files.
-    private func take(_ request: Request, _ answer: Answer, _ known: Bool, _ session: inout Session, _ key: Data, _ nonces: Data, _ door: Door) throws -> ([URL], Bool) {
+    private func take(_ c: Int32, _ request: Request, _ answer: Answer, _ known: Bool, _ session: NearbySession, _ door: Door) throws -> ([URL], Bool) {
         try session.write(Data([answer.rawValue]))
         // A new phone's user compares the code before the names of the files come.
-        Wire.limit(session.c, seconds: known ? 30 : 90)
+        Wire.limit(c, seconds: known ? 30 : 90)
         var headers: [Data] = []
         for _ in 0..<request.count {
             headers.append(try session.read())
-            Wire.limit(session.c, seconds: 10)
+            Wire.limit(c, seconds: 10)
         }
-        if answer == .always {
-            let kept = Link.hkdf(key, salt: nonces, info: "relay nearby keep")
-            remember(Data(SHA256.hash(data: Data("relay nearby id".utf8) + kept).prefix(8)), kept, request.phone)
-        }
+        if answer == .always { remember(NearbySession.id(session.keep), session.keep, request.phone) }
         guard let place = Wire.listen() else { return ([], false) }
         defer { close(place.0) }
         try session.write(Data([UInt8(place.1 >> 8), UInt8(place.1 & 255)]))
-        return receive(request, headers, place, session, door)
+        return receive(c, request, headers, place, session, door)
     }
 
     /// Shows the request to the user and waits. One at a time, and not again right after a no.
@@ -197,7 +240,7 @@ final class NearbyServer {
     }
 
     /// The files come one after the other, each over connections of its own that may be lost and made again.
-    private func receive(_ request: Request, _ headers: [Data], _ place: (Int32, UInt16), _ session: Session, _ door: Door) -> ([URL], Bool) {
+    private func receive(_ c: Int32, _ request: Request, _ headers: [Data], _ place: (Int32, UInt16), _ session: NearbySession, _ door: Door) -> ([URL], Bool) {
         let state = NSLock()
         var stopped = false, current: FileServer?, files: [URL] = [], before: UInt64 = 0
         func stop() {
@@ -207,17 +250,15 @@ final class NearbyServer {
         DispatchQueue.main.async {
             request.cancel = {
                 DispatchQueue.global().async {
-                    var session = session
-                    if !state.withLock({ stopped }) { try? session.write(Data([0])) } // so that the phone doesn't try again
+                    if !state.withLock({ stopped }) { try? session.write(Data([NearbySession.stopped])) } // so that the phone doesn't try again
                     stop()
                 }
             }
         }
         // The phone says so when its user cancels. Silence only means that the connection was lost.
-        Wire.limit(session.c, seconds: 0)
+        Wire.limit(c, seconds: 0)
         Wire.thread {
-            var session = session
-            if let message = try? session.read(), message == Data([0]) { stop() }
+            if let message = try? session.read(), message == Data([NearbySession.stopped]) { stop() }
         }
         defer { door.end() }
         for header in headers {
@@ -237,12 +278,14 @@ final class NearbyServer {
                 guard state.withLock({ if Date().timeIntervalSince(shown) < 0.1 { return false }; shown = Date(); return true }) else { return }
                 DispatchQueue.main.async { request.onProgress(name, sofar + moved) }
             }
-            let over = DispatchSemaphore(value: 0)
+            // Until then the phone may still ask for the last answer, and the next file needs the same port.
+            let closed = DispatchSemaphore(value: 0)
             var good = false
-            server.onEnd = { good = $0 == nil; over.signal() }
+            server.onEnd = { good = $0 == nil }
+            server.onClosed = { closed.signal() }
             if state.withLock({ if !stopped { current = server }; return stopped }) { try? FileManager.default.removeItem(at: temporary); return (files, false) }
             server.listen { _ in }
-            over.wait()
+            closed.wait()
             guard good, let saved else {
                 try? file.close()
                 try? FileManager.default.removeItem(at: temporary)

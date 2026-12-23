@@ -180,11 +180,18 @@ func transfer(_ content: Data, toMac: Bool, size: Int? = nil, phoneKey: Data? = 
     return (phone, macOK == true && (saved || !toMac), (try? Data(contentsOf: b)) == content)
 }
 let film = Data((0..<3_000_001).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ $0 >> 9) })
+let long = Data((0..<30_000_001).map { UInt8(truncatingIfNeeded: $0 &* 13 &+ $0 >> 11) })
+let one1 = folder.appendingPathComponent("one.bin"), two = folder.appendingPathComponent("two.txt"); try long.write(to: one1); try Data("hello".utf8).write(to: two)
+
+// The parts below don't depend on each other, so run.sh runs them at the same time. Without a part, everything runs.
+let part = CommandLine.arguments.dropFirst(2).first
+func runs(_ name: String) -> Bool { part == nil || part == name }
+
+if runs("files") {
 for (what, data) in [("a file", film), ("an empty file", Data()), ("exactly one chunk", film.prefix(FileServer.chunk))] {
     let up = transfer(Data(data), toMac: true), down = transfer(Data(data), toMac: false)
     check("\(what) reaches the Mac whole", up == ("OK", true, true)); check("\(what) reaches the phone whole", down == ("OK", true, true))
 }
-let long = Data((0..<30_000_001).map { UInt8(truncatingIfNeeded: $0 &* 13 &+ $0 >> 11) })
 for network in ["good", "cut", "freeze"] {
     let up = transfer(long, toMac: true, network: network), c1 = connections, down = transfer(long, toMac: false, network: network), c2 = connections
     check("a large file reaches the Mac whole, network \(network), \(c1) connections", up == ("OK", true, true) && (network == "good" ? c1 == 3 : c1 > 8))
@@ -213,9 +220,9 @@ for (bad, good) in [("../../.zshrc", "_.._.zshrc"), (".hidden", "hidden"), ("a/b
     let phone = r.command("NAME_OF " + hex(Data(bad.utf8))).first.map { String(decoding: unhex($0.dropFirst(5)), as: UTF8.self) }
     check("safe file name for \(bad.debugDescription)", FileServer.safeName(bad) == good && (bad.isEmpty || phone == good))
 }
-r.command("FILEMSG 12 0a0b0c0d"); r.settle(); check("file messages reach the Mac", r.fileMessage?.0 == 12 && r.fileMessage?.1 == Data([10, 11, 12, 13]))
-check("file messages reach the phone", r.link.sendFileMessage(13, Data([1, 2])) && { r.settle(); return r.phoneFileMessage == "13 0102" }())
+}
 
+if runs("from phones") {
 // Phones this Mac is not paired with
 let nearby = NearbyServer(), keys = NSLock()
 var kept: [Data: Data] = [:], inbox: [String: Data] = [:], answerWith = NearbyServer.Answer.accept, asked: [NearbyServer.Request] = [], ended: Bool?, quietly = 0, room = true
@@ -229,7 +236,6 @@ var respond = true, stopIt = false
 nearby.onRequest = { q in asked.append(q); q.onEnd = { _, ok in ended = ok }; if respond { q.answer(answerWith) }; if stopIt { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { q.cancel() } } }
 nearby.onArriving = { q in q.onEnd = { files, _ in quietly += files.count } }
 let door = nearby.start()!
-let one1 = folder.appendingPathComponent("one.bin"), two = folder.appendingPathComponent("two.txt"); try long.write(to: one1); try Data("hello".utf8).write(to: two)
 func visit(_ key: String = "-", network: String = "good", says: String = "yes", port: UInt16? = nil) -> [String] {
     inbox = [:]; asked = []; ended = nil; quietly = 0
     var lines: [String]?
@@ -269,8 +275,91 @@ answerWith = .decline; v = visit(); check("a declined phone is told", v.contains
 v = visit(); check("and can't ask again right away", v.contains("ANSWER 5") && asked.isEmpty)
 nearby.stop(); RunLoop.main.run(until: Date().addingTimeInterval(0.6)); check("a stopped Mac takes nothing", visit().last == "ERR")
 check("no unfinished files are left", (try! FileManager.default.contentsOfDirectory(atPath: folder.path)).filter { $0.hasPrefix("in-") }.count == 10)
+}
+
+if runs("to phones") {
+// Other phones, as receivers
+let phoneFolder = folder.appendingPathComponent("phone"); try FileManager.default.createDirectory(at: phoneFolder, withIntermediateDirectories: true)
+let phoneDoor = UInt16(r.command("OPEN").first!.dropFirst(5))!
+func reach() -> Int32? {
+    var a = sockaddr_in(); a.sin_family = sa_family_t(AF_INET); a.sin_port = phoneDoor.bigEndian; a.sin_addr.s_addr = inet_addr("127.0.0.1")
+    return Wire.connect(to: [a])
+}
+var said: [String] = [], codeHere: String?, trouble: PhoneVisit.Problem?, keptHere: Data??, progress: [UInt64] = [], started = false
+func deliver(_ files: [URL] = [one1, two], kept: Data? = nil, phoneKey: String = "-", answer: Int = 1, network: String = "good", phone: String = "yes", confirms: Bool = true, stop: Double? = nil) -> Bool {
+    for f in try! FileManager.default.contentsOfDirectory(at: phoneFolder, includingPropertiesForKeys: nil) { try! FileManager.default.removeItem(at: f) }
+    said = []; codeHere = nil; trouble = nil; keptHere = .none; progress = []; started = false
+    var lines: [String]?, over = false
+    Thread.detachNewThread { let l = r.command("HOST \(phoneKey) \(answer) \(network) \(phone) \(phoneFolder.path)"); DispatchQueue.main.async { lines = l } }
+    let visit = PhoneVisit(files: files.map { .init(url: $0, size: UInt64((try? Data(contentsOf: $0).count) ?? 5)) }, kept: kept, name: "Sam’s Mac\u{202E}", connect: reach)
+    visit.patience = 1; visit.lostPatience = 3
+    visit.onCode = { codeHere = $0; if confirms { visit.confirm() } }
+    visit.onStart = { started = true }
+    visit.onProgress = { n, _ in progress.append(n) }
+    visit.remember = { k in DispatchQueue.main.async { keptHere = .some(k) } }
+    visit.onEnd = { trouble = $0; over = true }
+    visit.start()
+    if let stop { DispatchQueue.main.asyncAfter(deadline: .now() + stop) { visit.cancel() } }
+    let end = Date().addingTimeInterval(25)
+    while !over || lines == nil, Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    said = lines ?? ["TIMEOUT"]
+    return over && trouble == nil
+}
+func onPhone(_ name: String) -> Data? { try? Data(contentsOf: phoneFolder.appendingPathComponent(name)) }
+func whole() -> Bool { onPhone("one.bin") == long && onPhone("two.txt") == Data("hello".utf8) }
+func failed(_ p: String) -> Bool { trouble.map { "\($0)".hasPrefix(p) } ?? false }
+check("files reach another phone once accepted", deliver() && said.last == "OK" && whole() && started)
+check("both screens show the same code there, too", codeHere.map { "NCODE " + $0 } == said.first && codeHere?.count == 6)
+check("the phone's user sees who and how much", said[1] == "OFFER 2 30000006 Sam’s Mac".replacingOccurrences(of: "’", with: "?") || said[1].hasPrefix("OFFER 2 30000006 Sam"))
+check("the Mac shows how much has arrived, up to everything", progress.last == 30_000_006 && zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
+check("a phone that accepts once is not remembered", keptHere == .some(nil))
+for network in ["cut", "freeze"] { check("another phone's files survive a network that is \(network)", deliver(network: network) && whole()) }
+let empty = folder.appendingPathComponent("empty.txt"); try Data().write(to: empty)
+check("empty files and many files arrive", deliver([empty, two, one1]) && onPhone("empty.txt") == Data() && whole())
+check("a phone can always accept", deliver(answer: 2) && whole())
+let phoneKeeps = String(said.first { $0.hasPrefix("KEEP") }?.dropFirst(5) ?? "-"), macKeeps = keptHere ?? nil
+check("both keep the same key", macKeeps != nil && macKeeps.map(hex) == phoneKeeps)
+check("after that there is no code", deliver(kept: macKeeps, phoneKey: phoneKeeps, confirms: false) && codeHere == nil && said.first == "NCODE null" && whole())
+check("a Mac with the wrong key gets nowhere", { // it names the right key but has another one
+    let l = { () -> [String] in
+        var lines: [String]?
+        Thread.detachNewThread { let x = r.command("HOST \(phoneKeeps) 1 good yes \(phoneFolder.path)"); DispatchQueue.main.async { lines = x } }
+        let c = reach()!; Wire.prepare(c, seconds: 2)
+        var hello = Data("RLP1".utf8) + NearbySession.id(macKeeps!) + Data(count: 32); hello = Data([0, UInt8(hello.count)]) + hello
+        try? Wire.write(c, hello); _ = try? Wire.read(c, 84); try? Wire.write(c, Data([0, 81]) + Data(count: 81)); close(c)
+        while lines == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        return lines!
+    }()
+    return l == ["ERR"]
+}())
+check("a phone that forgot this Mac asks again, with a code", deliver(kept: macKeeps) && codeHere != nil && whole() && keptHere == .some(nil))
+check("nothing is sent unless the Mac's user confirms the code", !deliver(confirms: false) && failed("notConfirmed") && onPhone("one.bin") == nil)
+for (a, why) in [(3, "declined"), (4, "full"), (5, "busy"), (6, "locked")] { check("a phone that says \(why)", !deliver(answer: a) && failed(why) && !started) }
+check("cancelling while the phone's user thinks reaches the phone", !deliver(phone: "think", stop: 0.4) && failed("stopped") && said.last == "GONE true")
+check("cancelling on the way reaches the phone", !deliver(phone: "watch", stop: 0.6) && failed("stopped") && said.last == "STOPPED true")
+check("cancelling on the phone reaches the Mac", !deliver(phone: "cancel") && failed("stopped") && onPhone("two.txt") == nil)
+check("a phone that can't save says so", !deliver(phone: "fail") && failed("notSaved"))
+check("a phone that is gone is noticed", !deliver(network: "nowhere") && failed("lost"))
+check("a file that disappeared is noticed", !deliver([two, folder.appendingPathComponent("gone.txt")]) && failed("cannotOpen"))
+check("a phone takes no more than it was told", {
+    var lines: [String]?
+    Thread.detachNewThread { let x = r.command("HOST - 1 good yes \(phoneFolder.path)"); DispatchQueue.main.async { lines = x } }
+    let c = reach()!; Wire.prepare(c, seconds: 2)
+    let s = try! NearbySession(visiting: c, kept: nil)
+    try! s.write(Link.bytes(UInt16(1)) + Link.bytes(UInt64(10)) + Data("Liar".utf8)); _ = try! s.read()
+    try! s.write(Data(count: 4) + Link.bytes(UInt64(11)) + Data(count: 32) + Data("big.bin".utf8))
+    while lines == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    close(c)
+    return lines!.last == "ERR"
+}())
+}
+
 try? FileManager.default.removeItem(at: folder)
 
+if runs("link") {
+r.command("FILEMSG 12 0a0b0c0d"); r.settle(); check("file messages reach the Mac", r.fileMessage?.0 == 12 && r.fileMessage?.1 == Data([10, 11, 12, 13]))
+check("file messages reach the phone", r.link.sendFileMessage(13, Data([1, 2])) && { r.settle(); return r.phoneFileMessage == "13 0102" }())
 r.macClip = nil; let before = r.recorded.count
 r.phoneCopies("secret text")
 let sealed = r.recorded[before]
@@ -292,5 +381,6 @@ check("phone saying “different” cancels pairing on the Mac", r.ended == fals
 let one = Data((0..<1000).map { UInt8($0 % 251) }); var f = Frames(); var joined: Data?
 for p in Frames.split(one, packetSize: 20) { joined = f.add(p) ?? joined }
 check("splitting and joining packets", joined == one)
+}
 r.java.terminate()
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)

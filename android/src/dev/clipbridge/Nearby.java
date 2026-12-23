@@ -104,7 +104,7 @@ final class Nearby {
                 String[] addresses = now.getHostAddresses().stream().filter(a -> a instanceof Inet4Address).map(InetAddress::getHostAddress).toArray(String[]::new);
                 String id = attribute(now, "id");
                 if (addresses.length == 0 || id == null || !id.matches("[0-9a-f]{16}")) return;
-                found.put(name, new Mac(id, clean(name), attribute(now, "p"), addresses, now.getPort()));
+                found.put(name, new Mac(id, NearbySession.clean(name), attribute(now, "p"), addresses, now.getPort()));
                 onChange.run();
             }
 
@@ -137,22 +137,26 @@ final class Nearby {
         return v == null ? null : new String(v, StandardCharsets.UTF_8);
     }
 
-    /** Anyone on the network can choose a name. */
-    static String clean(String name) {
-        name = name.replaceAll("[\\p{Cntrl}\\u202A-\\u202E\\u2066-\\u2069]", " ").trim();
-        return name.isEmpty() ? "Mac" : name.length() > 60 ? name.substring(0, 60) : name;
-    }
-
     /** What the paired Mac announces, so that it is not listed twice. */
     static String pairedTag(byte[] key) {
+        return tag("relay nearby paired", key);
+    }
+
+    /** The same for this phone. It is another one, so that nobody can tell from outside which phone and Mac belong together. */
+    static String ownTag(byte[] key) {
+        return tag("relay nearby paired phone", key);
+    }
+
+    private static String tag(String what, byte[] key) {
         try {
-            return HexFormat.of().formatHex(Arrays.copyOf(Crypto.sha256("relay nearby paired".getBytes(StandardCharsets.UTF_8), key), 8));
+            return HexFormat.of().formatHex(Arrays.copyOf(Crypto.sha256(what.getBytes(StandardCharsets.UTF_8), key), 8));
         } catch (GeneralSecurityException e) {
             return "";
         }
     }
 
-    // ---- Macs that always accept this phone: the key both kept.
+    // ---- The keys kept with other Macs: those that always accept this phone, by the id they announce, and those this phone
+    // always accepts, by the id of the key.
 
     static final class Kept {
         final String id, name;
@@ -165,12 +169,12 @@ final class Nearby {
         }
     }
 
-    private static final String KEPT = "macs";
+    static final String RECEIVERS = "macs", SENDERS = "senders";
 
-    static List<Kept> kept(SharedPreferences prefs) {
+    static List<Kept> kept(SharedPreferences prefs, String list) {
         List<Kept> all = new ArrayList<>();
         try {
-            JSONObject o = new JSONObject(prefs.getString(KEPT, "{}"));
+            JSONObject o = new JSONObject(prefs.getString(list, "{}"));
             for (String id : (Iterable<String>) o::keys) {
                 JSONObject m = o.getJSONObject(id);
                 all.add(new Kept(id, m.getString("name"), HexFormat.of().parseHex(m.getString("key"))));
@@ -181,18 +185,18 @@ final class Nearby {
         return all;
     }
 
-    static byte[] keptKey(SharedPreferences prefs, String id) {
-        for (Kept k : kept(prefs)) if (k.id.equals(id)) return k.key;
+    static byte[] keptKey(SharedPreferences prefs, String list, String id) {
+        for (Kept k : kept(prefs, list)) if (k.id.equals(id)) return k.key;
         return null;
     }
 
     /** `key` null forgets it. */
-    static void keep(SharedPreferences prefs, String id, String name, byte[] key) {
+    static synchronized void keep(SharedPreferences prefs, String list, String id, String name, byte[] key) {
         try {
             JSONObject o = new JSONObject();
-            for (Kept k : kept(prefs)) if (!k.id.equals(id)) o.put(k.id, new JSONObject().put("name", k.name).put("key", HexFormat.of().formatHex(k.key)));
+            for (Kept k : kept(prefs, list)) if (!k.id.equals(id)) o.put(k.id, new JSONObject().put("name", k.name).put("key", HexFormat.of().formatHex(k.key)));
             if (key != null) o.put(id, new JSONObject().put("name", name).put("key", HexFormat.of().formatHex(key)));
-            prefs.edit().putString(KEPT, o.toString()).apply();
+            prefs.edit().putString(list, o.toString()).apply();
         } catch (JSONException e) {
             throw new IllegalStateException(e);
         }

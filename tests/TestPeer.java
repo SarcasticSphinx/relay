@@ -39,6 +39,45 @@ public class TestPeer {
         } catch (Exception e) { out.println("ERR"); }
     }
 
+    static java.net.ServerSocket door;
+
+    /** Receives from a Mac: kept key or -, the user's answer, network, what the user does, then the folder */
+    static void host(String[] w, PrintStream out, HexFormat hex) {
+        byte[] kept = w[1].equals("-") ? null : hex.parseHex(w[1]);
+        try (java.net.Socket s = door.accept(); GuestWire g = new GuestWire(s, id -> {
+            try {
+                return kept != null && java.util.Arrays.equals(id, NearbySession.id(kept)) ? kept : null;
+            } catch (java.security.GeneralSecurityException e) { return null; }
+        })) {
+            out.println("NCODE " + g.code);
+            out.println("OFFER " + g.count + " " + g.size + " " + g.mac);
+            if (w[4].equals("think")) {
+                boolean gone = false;
+                for (int i = 0; i < 20 && !gone; i++) gone = g.gone(100);
+                out.println("GONE " + gone);
+                if (gone) return;
+            }
+            int answer = Integer.parseInt(w[2]);
+            g.answer(answer);
+            if (answer > NearbySession.ALWAYS) return;
+            java.util.List<NearbySession.Item> items = g.files();
+            if (answer == NearbySession.ALWAYS) out.println("KEEP " + hex.formatHex(g.keep));
+            if (w[4].equals("watch")) { out.println("STOPPED " + g.stopped()); return; }
+            try (Network net = new Network(g.port, w[3])) {
+                for (NearbySession.Item f : items) {
+                    if (w[4].equals("cancel") && f != items.get(0)) { g.cancel(); break; }
+                    if (w[4].equals("fail")) { g.failed(); break; }
+                    FileWire one = new FileWire(f.id(), f.key(), f.size(), net::connect, x -> {});
+                    one.still = 1000;
+                    one.patience = 5000;
+                    try (OutputStream o = new FileOutputStream(new File(w[5], f.name()))) { if (!one.get(o, o::close)) throw new IOException("not reached"); }
+                    g.saved(f.id());
+                }
+            }
+            out.println("OK");
+        } catch (Exception e) { out.println("ERR"); }
+    }
+
     /** A network that is good, or cuts or freezes every connection after about 3 MB (or, as in “cut:90”, 90 MB). */
     static final class Network implements Closeable {
         final int port;
@@ -134,6 +173,8 @@ public class TestPeer {
                     } catch (Exception e) { out.println("ERR"); }
                     break;
                 case "NEARBY": nearby(w, out, hex); break;
+                case "OPEN": door = new java.net.ServerSocket(0); out.println("PORT " + door.getLocalPort()); break;
+                case "HOST": host(w, out, hex); break;
                 case "CODE": link.sendCode(w[1]); break;
                 case "STATUS": link.setStatus(Integer.parseInt(w[1]), w[2].equals("1"), w[3].equals("1")); break;
                 case "FINDABLE": link.setMacFindable(w[1].equals("1")); break;

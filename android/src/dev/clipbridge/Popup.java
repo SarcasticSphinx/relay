@@ -34,14 +34,17 @@ import android.view.accessibility.AccessibilityManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
+import android.widget.CheckBox;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.Locale;
+import java.util.function.IntConsumer;
 
 /**
  * The card for a file on its way. It drops out of the top of the screen as a small pill around the camera and opens into a
- * wide one, at least as round as the screen's own corners. A received file adds two buttons. A touch does nothing, and
- * pulling it up puts it away at any time. Only `progress` may be called from other threads. An accessibility
+ * wide one, at least as round as the screen's own corners. A received file adds two buttons, and so does the question
+ * whether another Mac may send something. A touch does nothing, and pulling it up puts it away at any time. Only `progress` may be called from other threads. An accessibility
  * service may draw this without any further permission.
  */
 final class Popup {
@@ -49,6 +52,8 @@ final class Popup {
     private static final int SIDE = 26, BUTTON_SIDE = 18;
     /** What the buttons add to the height, in dp. */
     private static final int EXTRA = 34;
+    /** Where the question starts, in dp below the camera. */
+    private static final int QUESTION_TOP = 50;
     private static final int CARD = 0xFF17181C, EDGE = 0x24FFFFFF, TITLE = 0xFFF2F2F7, DETAIL = 0xFFB4B6C0, TRACK = 0xFF35373F;
     /** A soft spring that goes about 2% too far. */
     private static final Interpolator OPEN = t -> t >= 1 ? 1 : (float) (1 - Math.exp(-7.2 * t) * (Math.cos(5.8 * t) + 7.2 / 5.8 * Math.sin(5.8 * t)));
@@ -117,6 +122,11 @@ final class Popup {
         show().problem(message);
     }
 
+    /** Asks whether a Mac may send something. `answer` gets one of NearbySession's answers; putting the card away is a no. */
+    void ask(Object key, String mac, String what, String code, IntConsumer answer) {
+        show().ask(key, mac, what, code, answer);
+    }
+
     /** Closes at once, for example when the phone is locked. */
     void close() {
         if (card == null) return;
@@ -154,7 +164,7 @@ final class Popup {
         return v < 10 ? String.format(Locale.getDefault(), "%.1f", v) : String.valueOf(Math.round(v));
     }
 
-    private enum State {MOVING, FILLING, DONE, PROBLEM}
+    private enum State {ASKING, WAITING, MOVING, FILLING, DONE, PROBLEM}
 
     private final class Card extends FrameLayout {
         volatile Object key;
@@ -175,6 +185,13 @@ final class Popup {
         private boolean dragging;
         private VelocityTracker speed;
         private Runnable openFile, openFolder;
+        /** What the buttons or the question add to the height once `grown` is 1. */
+        private int extra;
+        private IntConsumer answer;
+        private long askedAt;
+        private final CheckBox always = new CheckBox(service);
+        private final TextView code = line("", 32, "variable-display-small", TITLE), compare = line("Accept only if the Mac shows the same code.", 14, "variable-body-medium", DETAIL);
+        private final LinearLayout question = question();
         private final TextView openButton = button("Open", Ui.BLUE, Ui.ON_BLUE, () -> openFile), folderButton = button("Show in folder", TRACK, TITLE, () -> openFolder);
         private StaticLayout message;
         private ValueAnimator opening, finishing, growing, settling;
@@ -190,6 +207,51 @@ final class Popup {
             setWillNotDraw(false);
             addView(openButton);
             addView(folderButton);
+            addView(question);
+        }
+
+        private TextView line(String s, float sp, String font, int color) {
+            TextView t = new TextView(service);
+            t.setText(s);
+            t.setTextSize(sp);
+            t.setTextColor(color);
+            t.setTypeface(Typeface.create(font, Typeface.NORMAL));
+            t.setGravity(Gravity.CENTER);
+            return t;
+        }
+
+        private LinearLayout question() {
+            LinearLayout all = new LinearLayout(service), buttons = new LinearLayout(service);
+            all.setOrientation(LinearLayout.VERTICAL);
+            code.setFontFeatureSettings("tnum");
+            all.addView(code, new LinearLayout.LayoutParams(-1, -2));
+            all.addView(compare, new LinearLayout.LayoutParams(-1, -2));
+            always.setText("Always accept from this Mac");
+            always.setTextSize(15);
+            always.setTextColor(TITLE);
+            always.setTypeface(Typeface.create("variable-body-large", Typeface.NORMAL));
+            always.setButtonTintList(new ColorStateList(new int[][] {{android.R.attr.state_checked}, {}}, new int[] {Ui.BLUE, DETAIL}));
+            always.setMinHeight(ui.dp(48));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+            p.gravity = Gravity.CENTER_HORIZONTAL;
+            p.topMargin = ui.dp(4);
+            all.addView(always, p);
+            for (boolean yes : new boolean[] {false, true}) {
+                p = new LinearLayout.LayoutParams(0, ui.dp(44), 1);
+                if (yes) p.setMarginStart(ui.dp(8));
+                TextView b = button(yes ? "Accept" : "Decline", yes ? Ui.BLUE : TRACK, yes ? Ui.ON_BLUE : TITLE);
+                b.setFilterTouchesWhenObscured(true);
+                b.setOnClickListener(v -> {
+                    // Not a tap that was meant for what the card has just covered.
+                    if (SystemClock.uptimeMillis() - askedAt > 700) reply(!yes ? NearbySession.DECLINE : always.isChecked() ? NearbySession.ALWAYS : NearbySession.ACCEPT);
+                });
+                buttons.addView(b, p);
+            }
+            p = new LinearLayout.LayoutParams(-1, -2);
+            p.topMargin = ui.dp(4);
+            all.addView(buttons, p);
+            all.setVisibility(INVISIBLE);
+            return all;
         }
 
         private Drawable icon(int id) {
@@ -201,10 +263,16 @@ final class Popup {
         WindowManager.LayoutParams place() {
             measureScreen();
             int half = Math.round((cardWidth() - 2 * ui.dp(BUTTON_SIDE) - ui.dp(8)) / 2);
+            int wide = Math.round(cardWidth()) - 2 * ui.dp(BUTTON_SIDE);
+            question.setLayoutParams(new LayoutParams(wide, -2));
+            if (state == State.ASKING) {
+                question.measure(MeasureSpec.makeMeasureSpec(wide, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+                extra = ui.dp(QUESTION_TOP) + question.getMeasuredHeight() + ui.dp(BUTTON_SIDE) - (height - top);
+            }
             openButton.setLayoutParams(new LayoutParams(half, ui.dp(44)));
             folderButton.setLayoutParams(new LayoutParams(half, ui.dp(44)));
             // Only as high as the card, because the window takes every touch.
-            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + (openFile == null ? 0 : ui.dp(EXTRA)) + ui.dp(8),
+            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + extra + ui.dp(8),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -321,6 +389,10 @@ final class Popup {
 
         private void putAway() {
             if (closing) return;
+            if (state == State.ASKING) {
+                reply(NearbySession.DECLINE);
+                return;
+            }
             leave();
             onHidden.run();
         }
@@ -357,6 +429,61 @@ final class Popup {
             setContentDescription(verb + " " + name + ", " + size(size) + (incoming ? ", from " : ", to ") + mac);
         }
 
+        void ask(Object key, String mac, String what, String code, IntConsumer answer) {
+            this.key = key;
+            this.answer = answer;
+            name = mac;
+            detail = what;
+            done = 0;
+            restart(State.ASKING);
+            always.setChecked(false);
+            this.code.setText(code.substring(0, 3) + " " + code.substring(3));
+            this.code.setContentDescription(String.join(" ", code.split("")));
+            askedAt = SystemClock.uptimeMillis();
+            fit();
+            grow(0, 1, 120, null);
+            performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            setContentDescription(mac + ". " + what);
+        }
+
+        /** After a yes the card stays, because the Mac's user compares the code as well. */
+        private void reply(int a) {
+            if (state != State.ASKING || closing) return;
+            IntConsumer to = answer;
+            answer = null;
+            if (a != NearbySession.DECLINE) {
+                state = State.WAITING;
+                detail = "Now choose Send on the Mac";
+                setContentDescription(detail);
+                grow(grown, 0, 0, () -> {
+                    extra = 0;
+                    fit();
+                });
+            }
+            to.accept(a);
+        }
+
+        private void grow(float from, float to, long wait, Runnable then) {
+            if (growing != null) {
+                growing.removeAllListeners();
+                growing.cancel();
+            }
+            growing = ValueAnimator.ofFloat(from, to);
+            growing.setStartDelay(wait);
+            growing.setDuration(to > from ? 600 : 300);
+            growing.setInterpolator(to > from ? OPEN : Ui.EASE);
+            growing.addUpdateListener(a -> {
+                grown = (float) a.getAnimatedValue();
+                invalidate();
+            });
+            if (then != null) growing.addListener(new AnimatorListenerAdapter() {
+                @Override public void onAnimationEnd(Animator x) {
+                    then.run();
+                }
+            });
+            growing.start();
+        }
+
         void finish(String detail, Runnable open, Runnable folder) {
             this.detail = detail;
             openFile = open;
@@ -374,6 +501,7 @@ final class Popup {
             moved = size;
             shown = done = 1;
             grown = open == null ? 0 : 1;
+            extra = open == null ? 0 : ui.dp(EXTRA);
             state = State.DONE;
             fit();
             performHapticFeedback(HapticFeedbackConstants.CONFIRM);
@@ -401,13 +529,20 @@ final class Popup {
         }
 
         private void restart(State s) {
+            boolean shrinking = state == State.WAITING && s == State.MOVING && grown > 0;
             lost = false;
             state = s;
             removeCallbacks(leave);
             if (finishing != null) finishing.cancel();
-            if (growing != null) growing.cancel();
             openFile = openFolder = null;
-            grown = 0;
+            if (!shrinking) {
+                if (growing != null) {
+                    growing.removeAllListeners();
+                    growing.cancel();
+                }
+                grown = 0;
+                extra = 0;
+            }
             fit();
             invalidate();
         }
@@ -435,16 +570,9 @@ final class Popup {
                 stay(2500);
                 return;
             }
+            extra = ui.dp(EXTRA);
             fit();
-            growing = ValueAnimator.ofFloat(0, 1);
-            growing.setStartDelay(120);
-            growing.setDuration(600);
-            growing.setInterpolator(OPEN);
-            growing.addUpdateListener(a -> {
-                grown = (float) a.getAnimatedValue();
-                invalidate();
-            });
-            growing.start();
+            grow(0, 1, 120, null);
             stay(10000);
         }
 
@@ -512,7 +640,7 @@ final class Popup {
         @Override protected void onDraw(Canvas c) {
             step();
             float pillW = ui.dp(96), pillH = ui.dp(34), wide = cardWidth();
-            float w = pillW + (wide - pillW) * open, h = pillH + (height + ui.dp(EXTRA) * grown - pillH) * open, y = -pillH - ui.dp(4) + (margin + pillH + ui.dp(4)) * Math.min(1, open * 1.6f);
+            float w = pillW + (wide - pillW) * open, h = pillH + (height + extra * grown - pillH) * open, y = -pillH - ui.dp(4) + (margin + pillH + ui.dp(4)) * Math.min(1, open * 1.6f);
             float drag = dragY;
             if (closing) {
                 // From where the finger left it, back into the camera.
@@ -542,8 +670,10 @@ final class Popup {
         private void children(float x, float y, float wide, float visible) {
             // Only once the card is wide enough for them.
             float a = visible * Math.max(0, Math.min(1, (open - 0.9f) / 0.1f)) * Math.max(0, Math.min(1, (grown - 0.35f) / 0.5f)), up = y + ui.dp(54) + ui.dp(10) * (1 - Math.min(1, grown));
-            put(openButton, x + ui.dp(BUTTON_SIDE), up, a);
-            put(folderButton, x + wide - ui.dp(BUTTON_SIDE) - folderButton.getWidth(), up, a);
+            boolean asks = state != State.DONE;
+            put(openButton, x + ui.dp(BUTTON_SIDE), up, asks ? 0 : a);
+            put(folderButton, x + wide - ui.dp(BUTTON_SIDE) - folderButton.getWidth(), up, asks ? 0 : a);
+            put(question, x + ui.dp(BUTTON_SIDE), y + ui.dp(QUESTION_TOP) + ui.dp(10) * (1 - Math.min(1, grown)), asks ? a : 0);
         }
 
         private void put(View v, float x, float y, float alpha) {
@@ -554,6 +684,17 @@ final class Popup {
         }
 
         private TextView button(String s, int back, int front, java.util.function.Supplier<Runnable> action) {
+            TextView b = button(s, back, front);
+            b.setOnClickListener(v -> {
+                Runnable r = action.get();
+                if (closing || r == null) return;
+                leave();
+                r.run();
+            });
+            return b;
+        }
+
+        private TextView button(String s, int back, int front) {
             TextView b = new TextView(service);
             b.setText(s);
             b.setTextColor(front);
@@ -568,12 +709,6 @@ final class Popup {
                     super.onInitializeAccessibilityNodeInfo(v, info);
                     info.setClassName(android.widget.Button.class.getName());
                 }
-            });
-            b.setOnClickListener(v -> {
-                Runnable r = action.get();
-                if (closing || r == null) return;
-                leave();
-                r.run();
             });
             return b;
         }
@@ -601,6 +736,16 @@ final class Popup {
             if (done > 0) {
                 circle(c, mid, row, ui.dp(20) * Math.max(0, done), Ui.GREEN);
                 draw(c, check, mid, row, d, Ui.ON_GREEN);
+            }
+            if (state == State.ASKING || state == State.WAITING) {
+                for (int i = 0; i < 2; i++) {
+                    text.setTypeface(i == 0 ? strong : plain);
+                    text.setTextSize(sp(i == 0 ? 16 : 14));
+                    text.setColor(i == 0 ? TITLE : DETAIL);
+                    CharSequence s = TextUtils.ellipsize(i == 0 ? name : detail, text, right - left, TextUtils.TruncateAt.END);
+                    c.drawText(s, 0, s.length(), left, row + ui.dp(i == 0 ? -3 : 16), text);
+                }
+                return;
             }
             // How far, on the right.
             text.setTypeface(strong);

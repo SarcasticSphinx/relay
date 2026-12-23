@@ -18,6 +18,8 @@ final class FileServer {
     var onEnd: (Error?) -> Void = { _ in }
     /// No connection is left, and the phone has to find this Mac again. Repeated while that lasts.
     var onLost: () -> Void = {}
+    /// Nothing listens any more. After the end, because the phone may ask for the last answer again.
+    var onClosed: () -> Void = {}
     /// How long the phone has to come back, in seconds.
     var patience = 120.0
 
@@ -27,7 +29,8 @@ final class FileServer {
         init(from: UInt64, size: UInt64) { self.from = from; self.size = size }
     }
 
-    private let id: Data, key: Data, size: UInt64, job: Job, given: (Int32, UInt16)?
+    let id: Data
+    private let key: Data, size: UInt64, job: Job, given: (Int32, UInt16)?
     private let lock = NSLock()
     private var parts: [Part] = [], strangers = 0
     private var hasStarted = false, ended = false, failed = false, alive = Date()
@@ -43,7 +46,10 @@ final class FileServer {
     func cancel() { end(Problem.cancelled) }
 
     /// The phone said over another way that it has the whole file.
-    func confirmed() { end(nil) }
+    func confirmed() {
+        lock.withLock { for p in parts { p.told = true } }
+        end(nil)
+    }
 
     private func end(_ problem: Error?) {
         let first = lock.withLock { () -> Bool in
@@ -59,6 +65,7 @@ final class FileServer {
 
     func listen(ready: @escaping (UInt16) -> Void) {
         Wire.thread { [self] in
+            defer { onClosed() }
             guard let (listener, port) = given ?? Wire.listen() else { return end(Problem.cannotListen) }
             // Keeps macOS from slowing Relay down in the background, or going to sleep, in the middle of a file.
             var activity: NSObjectProtocol?
