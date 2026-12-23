@@ -83,6 +83,9 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         screen.addAction(Intent.ACTION_SCREEN_ON);
         screen.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screenChanged, screen);
+        IntentFilter notices = new IntentFilter(Notices.CANCEL);
+        notices.addAction(Notices.MUTE);
+        registerReceiver(notice, notices, RECEIVER_NOT_EXPORTED);
         // Only the phone itself holds BROADCAST_SMS, so other apps cannot send fake messages here.
         registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
                 Manifest.permission.BROADCAST_SMS, null);
@@ -99,6 +102,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             unregisterReceiver(batteryChanged);
             unregisterReceiver(textMessage);
             unregisterReceiver(screenChanged);
+            unregisterReceiver(notice);
             ringer.stop();
             if (screenshots != null) getContentResolver().unregisterContentObserver(screenshots);
             screenshots = null;
@@ -127,6 +131,13 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         @Override public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) files.hide();
             else main.postDelayed(files::startReceiving, 350);
+        }
+    };
+
+    /** Buttons in Relay's own notifications. */
+    private final BroadcastReceiver notice = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            files.onNotice(i.getAction(), i.getStringExtra(Notices.FILE));
         }
     };
 

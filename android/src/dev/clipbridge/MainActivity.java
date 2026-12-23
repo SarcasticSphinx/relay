@@ -40,7 +40,7 @@ public class MainActivity extends Activity {
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots;
+        boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
             s.code = service.code;
             if (s.paired) s.devices.add(new Device(service.macName(), s.connected));
             s.smsCodes = service.sendsCodes();
+            s.notices = Notices.allowed(c);
             s.screenshots = service.sendsScreenshots();
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
@@ -64,7 +65,7 @@ public class MainActivity extends Activity {
 
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
-                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + code + devices;
+                    + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + code + devices;
         }
     }
 
@@ -142,7 +143,9 @@ public class MainActivity extends Activity {
         } else if (s.permitted && s.running && pairAgain) {
             open("pair", 1, () -> showPairAgain(s), pairAgainRows(s));
         } else if (s.permitted && s.running && s.paired) {
+            if (resumed && !pairing) Notices.prepare(this);
             List<Ui.Row> rows = new ArrayList<>(deviceRows(s));
+            rows.addAll(fileRows(s));
             rows.addAll(screenshotRows(s));
             rows.addAll(codeRows(s));
             open("status " + s.devices.size(), 0, () -> showStatus(s), rows);
@@ -200,6 +203,8 @@ public class MainActivity extends Activity {
         header("Relay", false);
         label("Devices", 16);
         add(ui.group(deviceRows(s), rowViews), 12);
+        label("Files", 24);
+        add(ui.group(fileRows(s), rowViews), 12);
         label("Screenshots", 24);
         add(ui.group(screenshotRows(s), rowViews), 12);
         label("Login codes", 24);
@@ -222,6 +227,15 @@ public class MainActivity extends Activity {
             show();
         }));
         return rows;
+    }
+
+    private List<Ui.Row> fileRows(State s) {
+        return List.of(new Ui.Row(R.drawable.ic_files, Ui.GREEN, Ui.ON_GREEN, "Received files", "Keep them in your notifications")
+                .toggle(s.notices).onClick(v -> {
+                    // Android asks once; after that only its own settings can change this.
+                    if (!Notices.prepare(this)) startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName()));
+                }));
     }
 
     private List<Ui.Row> screenshotRows(State s) {

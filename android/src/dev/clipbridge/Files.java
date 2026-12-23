@@ -5,6 +5,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
+import android.graphics.Bitmap;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -16,9 +17,11 @@ import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.os.PowerManager;
 import android.os.StatFs;
+import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.util.Size;
 import android.webkit.MimeTypeMap;
 import java.io.ByteArrayInputStream;
 import java.io.File;
@@ -53,7 +56,7 @@ import java.util.concurrent.Executors;
 final class Files {
     private static final String TAG = PhoneLink.TAG;
     static final int MAX_BLUETOOTH = 3 << 20;
-    private static final byte RECEIVED = 1, FAILED = 2, NO_NETWORK = 3, LOCKED = 4, FULL = 5;
+    private static final byte RECEIVED = 1, FAILED = 2, NO_NETWORK = 3, LOCKED = 4, FULL = 5, CANCELLED = 6;
     /** Left free on the phone after a file has arrived. */
     private static final long SPARE = 200 << 20;
 
@@ -69,8 +72,15 @@ final class Files {
         Uri row;
         OutputStream out;
         long got;
-        boolean busy, over, showing;
-        volatile boolean full;
+        boolean busy, showing, muted;
+        volatile boolean over, full, cancelled;
+        /** Its card was put away: how far it is shows in the notifications. */
+        volatile boolean aside;
+        volatile Socket socket;
+        volatile long moved, noticedAt;
+        /** Once received: where it is, and a small version of a picture. */
+        Uri saved;
+        Bitmap picture;
         /** Receiving: where the Mac listens, once it has said so. */
         int port;
         String[] addresses;
@@ -78,6 +88,9 @@ final class Files {
 
     private final ClipService service;
     private volatile Popup popup;
+    private final Notices notices;
+    /** Until then, the next file of a batch whose card was put away goes straight to the notifications. */
+    private long asideUntil;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService sending = Executors.newSingleThreadExecutor(), receiving = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Item> queue = new ArrayDeque<>();
@@ -88,6 +101,7 @@ final class Files {
 
     Files(ClipService service) {
         this.service = service;
+        notices = new Notices(service);
     }
 
     // ---- Phone to Mac
@@ -145,7 +159,7 @@ final class Files {
             finishSending(f, service.macName() + " isn’t nearby. Try again when it’s connected.");
             return;
         }
-        show(f, "To " + service.macName());
+        show(f);
         main.postDelayed(noAnswer, 60000); // the Mac may first ask its user about the Downloads folder
     }
 
@@ -155,6 +169,8 @@ final class Files {
             boolean connected = false;
             try (Awake awake = new Awake(); Socket s = connect(addresses, port)) {
                 connected = s != null;
+                f.socket = s;
+                if (f.over) return;
                 if (s != null) FileWire.put(s, f.id, f.key, new FileInputStream(f.source.getFileDescriptor()), f.size, n -> moved(f, n));
             } catch (IOException | GeneralSecurityException | RuntimeException e) {
                 Log.w(TAG, "sending file: " + e);
@@ -206,9 +222,10 @@ final class Files {
         long ms = System.currentTimeMillis() - f.started;
         Log.i(TAG, "file to the Mac: " + (problem == null ? "sent" : "not sent") + ", " + f.size / 1024 + " KB in " + ms + " ms"
                 + (f.parts == null ? "" : " over Bluetooth"));
-        if (problem != null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, FAILED));
-        if (problem == null) popup().finish(f, "Sent to " + service.macName());
-        else problem(problem);
+        if (problem != null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : FAILED));
+        if (problem == null) popup().finish(f, "Sent to " + service.macName(), null, null);
+        else if (!f.cancelled) problem(problem);
+        notMoving(f);
         if (outgoing == f) outgoing = null;
         next();
     }
@@ -243,7 +260,7 @@ final class Files {
     private void receive(Item f, int port, String[] addresses) {
         f.busy = true;
         f.started = System.currentTimeMillis();
-        show(f, "From " + service.macName());
+        show(f);
         receiving.execute(() -> {
             try (Awake awake = new Awake(); Socket s = connect(addresses, port)) {
                 if (s == null) {
@@ -256,6 +273,8 @@ final class Files {
                 }
                 f.full = new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes() - SPARE < f.size;
                 if (f.full) throw new IOException("not enough space");
+                f.socket = s;
+                if (f.over) return;
                 open(f);
                 FileWire.get(s, f.id, f.key, f.out, f.size, () -> publish(f), n -> moved(f, n));
                 main.post(() -> finishReceiving(f, true));
@@ -306,7 +325,15 @@ final class Files {
         ContentValues v = new ContentValues();
         v.put(MediaStore.Downloads.IS_PENDING, 0);
         if (service.getContentResolver().update(f.row, v, null, null) != 1) throw new IOException("can't save in Downloads");
+        f.saved = f.row;
         f.row = null;
+        String type = service.getContentResolver().getType(f.saved);
+        if (type == null || !type.startsWith("image/")) return;
+        try {
+            f.picture = service.getContentResolver().loadThumbnail(f.saved, new Size(720, 720), null);
+        } catch (IOException | RuntimeException e) {
+            Log.i(TAG, "no small version: " + e.getClass().getSimpleName());
+        }
     }
 
     private void finishReceiving(Item f, boolean ok) {
@@ -316,11 +343,15 @@ final class Files {
         Log.i(TAG, "file from the Mac: " + (ok ? "saved" : "failed") + ", " + f.size / 1024 + " KB in " + (System.currentTimeMillis() - f.started) + " ms"
                 + (f.got > 0 ? " over Bluetooth" : ""));
         if (ok) {
-            popup().finish(f, "Saved to Downloads");
+            int notice = Notices.newId();
+            notices.received(notice, f.saved, f.name, f.size, service.macName(), f.picture);
+            popup().finish(f, "Saved to Downloads", () -> go(OpenActivity.OPEN, f, notice), () -> go(OpenActivity.FOLDER, f, notice));
+            notMoving(f);
             return;
         }
-        if (f.showing) problem(f.full ? "There isn’t enough space on this phone for " + f.name : "Couldn’t receive " + f.name + ". Try again.");
-        service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.full ? FULL : FAILED));
+        notMoving(f);
+        if (f.showing && !f.cancelled) problem(f.full ? "There isn’t enough space on this phone for " + f.name : "Couldn’t receive " + f.name + ". Try again.");
+        service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : f.full ? FULL : FAILED));
         receiving.execute(() -> {
             try {
                 if (f.out != null) f.out.close();
@@ -368,7 +399,10 @@ final class Files {
     }
 
     void stop() {
+        for (Item f : new Item[] {incoming, outgoing}) if (f != null) f.muted = true;
         hide();
+        notices.progressOver(true);
+        notices.progressOver(false);
         sending.shutdownNow();
         receiving.shutdownNow();
     }
@@ -377,31 +411,92 @@ final class Files {
         return Crypto.concat(f.id, new byte[] {r});
     }
 
-    // ---- The card at the top of the screen. A locked phone shows nothing.
+    // ---- The card at the top of the screen, and the notifications. A locked phone shows no card.
 
     private Popup popup() {
-        if (popup == null) popup = new Popup(service);
+        if (popup == null) popup = new Popup(service, this::putAside);
         return popup;
     }
 
-    private void show(Item f, String where) {
-        if (!unlocked()) return;
+    private void show(Item f) {
         f.showing = true;
-        popup().start(f, f.name, where, f.size);
+        Item other = f == incoming ? outgoing : incoming;
+        if (!unlocked() || SystemClock.elapsedRealtime() < asideUntil || other != null && other.aside) {
+            f.aside = true;
+            notice(f);
+        } else popup().start(f, f.name, f == incoming, service.macName(), f.size);
+    }
+
+    /** The card is gone, but its files carry on. */
+    private void putAside() {
+        for (Item f : new Item[] {incoming, outgoing}) {
+            if (f == null || !f.showing || f.aside) continue;
+            f.aside = true;
+            notice(f);
+        }
+    }
+
+    private void notice(Item f) {
+        if (f.over || f.muted) return;
+        notices.progress(f == incoming, id(f), f.name, f.moved, f.size, service.macName());
+    }
+
+    private void notMoving(Item f) {
+        f.showing = false;
+        if (!f.aside) return;
+        asideUntil = SystemClock.elapsedRealtime() + 5000;
+        notices.progressOver(f.source == null);
+    }
+
+    /** From the notification of a file on its way. */
+    void onNotice(String action, String id) {
+        for (Item f : new Item[] {incoming, outgoing}) {
+            if (f == null || !id(f).equals(id)) continue;
+            if (Notices.MUTE.equals(action)) f.muted = true;
+            else cancel(f);
+        }
+    }
+
+    private void cancel(Item f) {
+        f.cancelled = true;
+        if (f == incoming) finishReceiving(f, false);
+        else finishSending(f, "Cancelled");
+        Socket s = f.socket;
+        if (s != null) new Thread(() -> {
+            try {
+                s.close();
+            } catch (IOException ignored) {
+            }
+        }).start();
+    }
+
+    private static String id(Item f) {
+        return String.valueOf(ByteBuffer.wrap(f.id).getInt());
+    }
+
+    private void go(String action, Item f, int notice) {
+        service.startActivity(OpenActivity.intent(service, action, f.saved, notice));
     }
 
     /** Called from the threads that do the work. */
     private void moved(Item f, long bytes) {
+        f.moved = bytes;
         Popup p = popup;
         if (p != null) p.progress(f, bytes);
+        long now = SystemClock.elapsedRealtime();
+        if (!f.aside || now - f.noticedAt < 500) return;
+        f.noticedAt = now;
+        main.post(() -> notice(f));
     }
 
     private void problem(String s) {
         if (unlocked()) popup().problem(s);
+        else notices.problem(s);
     }
 
     /** The screen went off. */
     void hide() {
+        putAside();
         if (popup != null) popup.close();
     }
 

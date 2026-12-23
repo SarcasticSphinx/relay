@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.clipbridge"
-    android:versionCode="10" android:versionName="2.4">
+    android:versionCode="11" android:versionName="2.5">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Received files stay in the notifications. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Asked for only when “New screenshots” is turned on. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
@@ -34,6 +36,8 @@
                 <data android:mimeType="*/*" />
             </intent-filter>
         </activity>
+        <activity android:name=".OpenActivity" android:exported="false" android:theme="@style/Invisible"
+            android:excludeFromRecents="true" android:taskAffinity="" />
         <provider android:name=".Pictures" android:authorities="dev.clipbridge.pictures" android:exported="false"
             android:grantUriPermissions="true" />
         <service android:name=".ClipService" android:exported="false" android:label="Relay"

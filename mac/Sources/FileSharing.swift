@@ -4,7 +4,7 @@ import AppKit
 /// small ones go over Bluetooth when there is none. Used on the main thread.
 final class FileSharing {
     static let maxBluetooth = 3 << 20
-    enum Result { static let received: UInt8 = 1, failed: UInt8 = 2, noNetwork: UInt8 = 3, locked: UInt8 = 4, full: UInt8 = 5 }
+    enum Result { static let received: UInt8 = 1, failed: UInt8 = 2, noNetwork: UInt8 = 3, locked: UInt8 = 4, full: UInt8 = 5, cancelled: UInt8 = 6 }
     /// Left free on the disk after a file has arrived.
     static let spare: Int64 = 200 << 20
 
@@ -74,7 +74,9 @@ final class FileSharing {
             try? file.close()
             DispatchQueue.main.async {
                 guard let self, o.parts == nil else { return }
-                self.finish(o, problem: problem == nil ? nil : "“\(o.name)” wasn’t sent. Try again.", ok: problem == nil)
+                if problem == nil { return self.finish(o, problem: nil, ok: true) }
+                // The phone's own reason, for example that it was cancelled there, may still be on its way.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false) }
             }
         }
         server.listen { [weak self] port in
@@ -241,11 +243,12 @@ final class FileSharing {
                     log.notice("the phone is locked; the file waits")
                 case Result.noNetwork where o.parts == nil: overBluetooth(o)
                 case Result.full: finish(o, problem: "\(phoneName().capitalizedFirst) doesn’t have enough space for “\(o.name)”.", ok: false)
+                case Result.cancelled: finish(o, problem: nil, ok: false)
                 case Result.failed: finish(o, problem: "\(phoneName().capitalizedFirst) couldn’t save “\(o.name)”.", ok: false)
                 default: break
                 }
             }
-            if let i = incoming, i.id == id, p[4] == Result.failed { finish(i, ok: false) }
+            if let i = incoming, i.id == id, [Result.failed, Result.cancelled].contains(p[4]) { finish(i, ok: false) }
         default: break
         }
     }

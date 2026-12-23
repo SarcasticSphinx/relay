@@ -28,7 +28,7 @@ Sealed content:
 
 - `0C | id | size (8) | key (32) | UTF-8 name` a file is offered (either way), `0D | id | port (2) | addresses` where the Mac
   listens for it, as IPv4 addresses with commas
-- `0E | id | result` 1 = saved, 2 = failed or cancelled, 3 = no direct connection, 4 = the phone is locked, 5 = not enough space
+- `0E | id | result` 1 = saved, 2 = failed or cancelled, 3 = no direct connection, 4 = the phone is locked, 5 = not enough space, 6 = cancelled on the phone
 - `0F | id | bytes` the next part of a file that goes over Bluetooth
 
 Pictures are compressed files of at most 4 MiB: WebP from the phone, HEIC from the Mac, scaled to at most 5.5 megapixels and
