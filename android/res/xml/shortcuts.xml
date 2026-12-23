@@ -1,0 +1,7 @@
+<!-- Lets Android's share sheet offer the user's Macs directly. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <share-target android:targetClass="dev.clipbridge.ShareActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="dev.clipbridge.MAC" />
+    </share-target>
+</shortcuts>

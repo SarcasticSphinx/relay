@@ -83,9 +83,13 @@ final class Crypto {
     }
 
     static byte[] aes(int mode, byte[] key, long counter, byte[] data) throws GeneralSecurityException {
-        byte[] nonce = ByteBuffer.allocate(12).putInt(0).putLong(counter).array();
         Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
-        c.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
+        start(c, mode, key, counter);
         return c.doFinal(data);
+    }
+
+    static void start(Cipher c, int mode, byte[] key, long counter) throws GeneralSecurityException {
+        byte[] nonce = ByteBuffer.allocate(12).putInt(0).putLong(counter).array();
+        c.init(mode, new SecretKeySpec(key, "AES"), new GCMParameterSpec(128, nonce));
     }
 }

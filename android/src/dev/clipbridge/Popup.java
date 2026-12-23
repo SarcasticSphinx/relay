@@ -31,16 +31,16 @@ import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
 import android.widget.TextView;
 import java.util.Locale;
 
 /**
  * The card for a file on its way. It drops out of the top of the screen as a small pill around the camera and opens into a
- * wide one, at least as round as the screen's own corners. A received file adds two buttons. It follows a finger and can be
- * swiped away up or to a side, or hidden with its button, at any time. Only `progress` may be called from other threads. An accessibility
+ * wide one, at least as round as the screen's own corners. A received file adds two buttons. A touch does nothing, and
+ * pulling it up puts it away at any time. Only `progress` may be called from other threads. An accessibility
  * service may draw this without any further permission.
  */
 final class Popup {
@@ -75,6 +75,23 @@ final class Popup {
     void progress(Object key, long bytes) {
         Card c = card;
         if (c != null && c.key == key) c.moved = bytes;
+    }
+
+    /** Says that the connection was lost, until it is back. */
+    void waiting(Object key, boolean lost) {
+        if (card != null && card.key == key) card.waiting(lost);
+    }
+
+    /** Leaves without a word, because the user cancelled the file. */
+    void dismiss(Object key) {
+        if (card != null && card.key == key) card.leave();
+    }
+
+    /** Shows a file that has arrived although its card was put away earlier. */
+    void finished(Object key, String name, boolean incoming, String mac, long size, String detail, Runnable open, Runnable folder) {
+        Card c = show();
+        c.begin(key, name, incoming, mac, size);
+        c.finish(detail, open, folder);
     }
 
     /** The file has arrived. With `open` and `folder` the card offers both and stays a while. */
@@ -130,6 +147,7 @@ final class Popup {
         volatile Object key;
         volatile long moved;
         boolean closing;
+        private boolean lost;
         private State state = State.MOVING;
         private String name = "", detail = "", verb = "";
         private long size;
@@ -138,12 +156,11 @@ final class Popup {
         private long lastFrame;
         private int margin, corner, tight, top, height;
         /** The finger's way, and how far the card has followed it. */
-        private float downX, downY, dragX, dragY;
-        private boolean dragging, sideways;
+        private float downY, dragY;
+        private boolean dragging;
         private VelocityTracker speed;
         private Runnable openFile, openFolder;
         private final TextView openButton = button("Open", Ui.BLUE, Ui.ON_BLUE, () -> openFile), folderButton = button("Show in folder", TRACK, TITLE, () -> openFolder);
-        private final ImageView hide = new ImageView(service);
         private StaticLayout message;
         private ValueAnimator opening, finishing, growing, settling;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -156,12 +173,6 @@ final class Popup {
             super(c);
             setAccessibilityLiveRegion(ACCESSIBILITY_LIVE_REGION_POLITE);
             setWillNotDraw(false);
-            hide.setScaleType(ImageView.ScaleType.CENTER);
-            hide.setImageTintList(ColorStateList.valueOf(DETAIL));
-            hide.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, round(-1)));
-            hide.setContentDescription("Hide");
-            hide.setOnClickListener(v -> putAway());
-            addView(hide);
             addView(openButton);
             addView(folderButton);
         }
@@ -177,7 +188,6 @@ final class Popup {
             int half = Math.round((cardWidth() - 2 * ui.dp(BUTTON_SIDE) - ui.dp(8)) / 2);
             openButton.setLayoutParams(new LayoutParams(half, ui.dp(44)));
             folderButton.setLayoutParams(new LayoutParams(half, ui.dp(44)));
-            hide.setLayoutParams(new LayoutParams(ui.dp(44), ui.dp(44)));
             // Only as high as the card, because the window takes every touch.
             WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + (openFile == null ? 0 : ui.dp(EXTRA)) + ui.dp(8),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -223,18 +233,18 @@ final class Popup {
             opening.start();
         }
 
-        // ---- Touch. The card follows the finger and leaves upwards or to a side; the file carries on.
+        // ---- Touch. A touch does nothing; pulling the card up sends it back to where it came from. The file carries on.
 
         /** Nothing closes under the user's finger. */
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
             int a = e.getActionMasked();
             if (a == MotionEvent.ACTION_DOWN) removeCallbacks(leave);
             boolean handled = super.dispatchTouchEvent(e);
-            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && !closing && (state == State.DONE || state == State.PROBLEM)) stay(4000);
+            if ((a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) && !closing && (state == State.DONE || state == State.PROBLEM)) stay(5000);
             return handled;
         }
 
-        /** Also when the swipe starts on a button. */
+        /** Also when the pull starts on a button. */
         @Override public boolean onInterceptTouchEvent(MotionEvent e) {
             return follow(e);
         }
@@ -248,7 +258,6 @@ final class Popup {
             if (closing) return true;
             int action = e.getActionMasked();
             if (action == MotionEvent.ACTION_DOWN) {
-                downX = e.getRawX();
                 downY = e.getRawY();
                 dragging = false;
                 if (speed != null) speed.recycle();
@@ -256,59 +265,41 @@ final class Popup {
             }
             if (speed == null) return false;
             speed.addMovement(e);
-            float x = e.getRawX() - downX, y = e.getRawY() - downY;
+            float y = e.getRawY() - downY;
             if (action == MotionEvent.ACTION_MOVE) {
-                if (!dragging && Math.hypot(x, y) > ViewConfiguration.get(service).getScaledTouchSlop()) {
+                if (!dragging && Math.abs(y) > ViewConfiguration.get(service).getScaledTouchSlop()) {
                     dragging = true;
-                    sideways = Math.abs(x) > Math.abs(y);
+                    downY += Math.signum(y) * ViewConfiguration.get(service).getScaledTouchSlop(); // no jump
+                    y = e.getRawY() - downY;
                     if (settling != null) settling.cancel();
                 }
                 if (dragging) {
-                    dragX = sideways ? x : 0;
-                    dragY = sideways ? 0 : y < 0 ? y : ui.dp(16) * (float) Math.tanh(y / ui.dp(80));
+                    dragY = y < 0 ? y : ui.dp(14) * (float) Math.tanh(y / ui.dp(90));
                     invalidate();
                 }
-            } else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                boolean was = dragging;
                 if (dragging) {
                     speed.computeCurrentVelocity(1000);
-                    float v = sideways ? speed.getXVelocity() * Math.signum(x) : -speed.getYVelocity(), way = sideways ? Math.abs(x) : -y;
-                    boolean away = action == MotionEvent.ACTION_UP && way > 0 && (v > ui.dp(400) || way > ui.dp(sideways ? 110 : 28) && v > -ui.dp(200));
-                    if (away) throwAway();
-                    else settle(0, 0, null);
+                    float up = -speed.getYVelocity();
+                    if (action == MotionEvent.ACTION_UP && y < 0 && (up > ui.dp(300) || -y > ui.dp(32) && up > -ui.dp(150))) putAway();
+                    else springBack();
                 }
                 speed.recycle();
                 speed = null;
-                boolean was = dragging;
                 dragging = false;
                 return was;
             }
             return dragging;
         }
 
-        private void throwAway() {
-            closing = true;
-            key = null;
-            settle(sideways ? Math.signum(dragX) * getWidth() : 0, sideways ? 0 : -(margin + height + ui.dp(EXTRA)), () -> {
-                if (card == Card.this) close();
-            });
-            onHidden.run();
-        }
-
-        private void settle(float x, float y, Runnable then) {
-            float fromX = dragX, fromY = dragY;
-            settling = ValueAnimator.ofFloat(0, 1);
-            settling.setDuration(then == null ? 350 : 220);
-            settling.setInterpolator(Ui.EASE);
+        private void springBack() {
+            settling = ValueAnimator.ofFloat(dragY, 0);
+            settling.setDuration(400);
+            settling.setInterpolator(Ui.SPRING);
             settling.addUpdateListener(a -> {
-                float t = (float) a.getAnimatedValue();
-                dragX = fromX + (x - fromX) * t;
-                dragY = fromY + (y - fromY) * t;
+                dragY = (float) a.getAnimatedValue();
                 invalidate();
-            });
-            if (then != null) settling.addListener(new AnimatorListenerAdapter() {
-                @Override public void onAnimationEnd(Animator x) {
-                    then.run();
-                }
             });
             settling.start();
         }
@@ -317,6 +308,18 @@ final class Popup {
             if (closing) return;
             leave();
             onHidden.run();
+        }
+
+        /** The same for people who use a screen reader. */
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_DISMISS);
+        }
+
+        @Override public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
+            if (action != AccessibilityNodeInfo.ACTION_DISMISS) return super.performAccessibilityAction(action, arguments);
+            putAway();
+            return true;
         }
 
         /** Leaves by itself after `ms`, or later if the user has asked Android for more time to read. */
@@ -354,20 +357,27 @@ final class Popup {
             restart(State.PROBLEM);
             text.setTypeface(strong);
             text.setTextSize(sp(15));
-            message = StaticLayout.Builder.obtain(s, 0, s.length(), new TextPaint(text), Math.round(cardWidth()) - ui.dp(SIDE + 40 + 14 + 32 + SIDE))
+            message = StaticLayout.Builder.obtain(s, 0, s.length(), new TextPaint(text), Math.round(cardWidth()) - ui.dp(SIDE + 40 + 14 + SIDE))
                     .setMaxLines(3).setEllipsize(TextUtils.TruncateAt.END).setBreakStrategy(Layout.BREAK_STRATEGY_BALANCED).build();
             setContentDescription(s);
             stay(6000);
         }
 
+        void waiting(boolean now) {
+            if (now == lost) return;
+            lost = now;
+            if (lost) announceForAccessibility("Waiting for Wi-Fi");
+            invalidate();
+        }
+
         private void restart(State s) {
+            lost = false;
             state = s;
             removeCallbacks(leave);
             if (finishing != null) finishing.cancel();
             if (growing != null) growing.cancel();
             openFile = openFolder = null;
             grown = 0;
-            hide.setImageResource(s == State.PROBLEM ? R.drawable.ic_close : R.drawable.ic_up);
             fit();
             invalidate();
         }
@@ -390,7 +400,6 @@ final class Popup {
                 invalidate();
             });
             finishing.start();
-            hide.setImageResource(R.drawable.ic_close);
             if (openFile == null) {
                 stay(2500);
                 return;
@@ -470,7 +479,7 @@ final class Popup {
 
         @Override protected void onDraw(Canvas c) {
             step();
-            c.translate(dragX, dragY);
+            c.translate(0, dragY);
             float pillW = ui.dp(96), pillH = ui.dp(34), wide = cardWidth();
             float w = pillW + (wide - pillW) * open, h = pillH + (height + ui.dp(EXTRA) * grown - pillH) * open, y = -pillH - ui.dp(4) + (margin + pillH + ui.dp(4)) * Math.min(1, open * 1.6f);
             float x = (getWidth() - w) / 2, round = corner + (tight - corner) * Math.min(1, grown), r = Math.min(h / 2, pillH / 2 + (round - pillH / 2) * Math.min(1, open));
@@ -483,7 +492,7 @@ final class Popup {
             c.drawRoundRect(x, y, x + w, y + h, r, r, paint);
             paint.setStyle(Paint.Style.FILL);
             float visible = Math.max(0, Math.min(1, (open - 0.55f) / 0.35f));
-            children((getWidth() - wide) / 2 + dragX, y + top + dragY, wide, visible);
+            children((getWidth() - wide) / 2, y + top + dragY, wide, visible);
             if (visible == 0) return;
             c.saveLayerAlpha(x, y, x + w, y + h, Math.round(255 * visible));
             c.translate((getWidth() - wide) / 2, y + top);
@@ -493,7 +502,6 @@ final class Popup {
 
         /** Moves the buttons with the card. */
         private void children(float x, float y, float wide, float visible) {
-            put(hide, x + wide - ui.dp(SIDE + 14 + 22), y + ui.dp(20 - 22), visible);
             float a = visible * Math.max(0, Math.min(1, (grown - 0.35f) / 0.5f)), up = y + ui.dp(54) + ui.dp(10) * (1 - Math.min(1, grown));
             put(openButton, x + ui.dp(BUTTON_SIDE), up, a);
             put(folderButton, x + wide - ui.dp(BUTTON_SIDE) - folderButton.getWidth(), up, a);
@@ -517,7 +525,7 @@ final class Popup {
             b.setPadding(ui.dp(12), 0, ui.dp(12), 0);
             b.setBackground(new RippleDrawable(ColorStateList.valueOf(front & 0xFFFFFF | 0x33000000), round(back), round(-1)));
             b.setAccessibilityDelegate(new View.AccessibilityDelegate() {
-                @Override public void onInitializeAccessibilityNodeInfo(View v, android.view.accessibility.AccessibilityNodeInfo info) {
+                @Override public void onInitializeAccessibilityNodeInfo(View v, AccessibilityNodeInfo info) {
                     super.onInitializeAccessibilityNodeInfo(v, info);
                     info.setClassName(android.widget.Button.class.getName());
                 }
@@ -539,7 +547,7 @@ final class Popup {
         }
 
         private void contents(Canvas c, float wide) {
-            float side = ui.dp(SIDE), mid = side + ui.dp(20), row = ui.dp(20), left = side + ui.dp(54), right = wide - side - ui.dp(32);
+            float side = ui.dp(SIDE), mid = side + ui.dp(20), row = ui.dp(20), left = side + ui.dp(54), right = wide - side;
             boolean bad = state == State.PROBLEM;
             float d = Math.max(0, Math.min(1, done));
             circle(c, mid, row, ui.dp(20), bad ? Ui.ORANGE : Ui.BLUE);
@@ -555,7 +563,7 @@ final class Popup {
                 circle(c, mid, row, ui.dp(20) * Math.max(0, done), Ui.GREEN);
                 draw(c, check, mid, row, d, Ui.ON_GREEN);
             }
-            // How far, next to the button that hides the card.
+            // How far, on the right.
             text.setTypeface(strong);
             text.setTextSize(sp(16));
             text.setColor(TITLE);
@@ -572,7 +580,7 @@ final class Popup {
             text.setTextSize(sp(14));
             text.setColor(DETAIL);
             text.setFontFeatureSettings("tnum");
-            String second = state == State.DONE ? size(size) + " · " + detail : verb + " · " + sizes((double) shown * size, size);
+            String second = state == State.DONE ? size(size) + " · " + detail : (lost ? "Waiting for Wi-Fi" : verb) + " · " + sizes((double) shown * size, size);
             CharSequence line = TextUtils.ellipsize(second, text, right - left - (used + gap) * (1 - d), TextUtils.TruncateAt.END);
             c.drawText(line, 0, line.length(), left, row + ui.dp(16), text);
             text.setFontFeatureSettings(null);

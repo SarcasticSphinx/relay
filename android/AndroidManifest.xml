@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.clipbridge"
-    android:versionCode="11" android:versionName="2.5">
+    android:versionCode="12" android:versionName="2.6">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Otherwise Android may cut a long transfer off from the network once the screen is off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- Received files stay in the notifications. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Asked for only when “New screenshots” is turned on. -->
@@ -26,9 +28,11 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
-        <activity android:name=".ShareActivity" android:exported="true" android:theme="@style/Invisible"
-            android:excludeFromRecents="true" android:noHistory="false" android:taskAffinity="">
+        <activity android:name=".ShareActivity" android:exported="true" android:theme="@style/Sheet"
+            android:excludeFromRecents="true" android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />

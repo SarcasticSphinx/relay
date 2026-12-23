@@ -19,12 +19,14 @@ final class FileSharing {
         var server: FileServer?, parts: Data?, moved: UInt64 = 0
         /// The phone is locked and starts by itself once it is unlocked.
         var waiting = false
+        /// The connection was lost and the phone is looking for this Mac again.
+        var lost = false
         init(url: URL, size: UInt64) { self.url = url; self.size = size; name = FileServer.safeName(url.lastPathComponent) }
     }
 
     private final class Incoming {
         let id: Data, name: String, size: UInt64, started = Date()
-        var server: FileServer?, temporary: URL?, file: FileHandle?, got: UInt64 = 0, moved: UInt64 = 0
+        var server: FileServer?, temporary: URL?, file: FileHandle?, got: UInt64 = 0, moved: UInt64 = 0, lost = false
         init(id: Data, name: String, size: UInt64) { self.id = id; self.name = name; self.size = size }
     }
 
@@ -34,16 +36,16 @@ final class FileSharing {
 
     /// For the menu, for example “Sending film.mp4: 40%”.
     var activity: [String] {
-        func line(_ verb: String, _ name: String, _ moved: UInt64, _ size: UInt64) -> String {
-            "\(verb) \(name): \(size == 0 ? 0 : moved * 100 / size)%"
+        func line(_ verb: String, _ name: String, _ moved: UInt64, _ size: UInt64, _ lost: Bool) -> String {
+            "\(verb) \(name): \(size == 0 ? 0 : moved * 100 / size)%\(lost ? ", waiting for Wi-Fi" : "")"
         }
-        return [outgoing.map { $0.waiting && $0.moved == 0 ? "Unlock \(phoneName()) to send \($0.name)" : line("Sending", $0.name, $0.moved, $0.size) }, incoming.map { line("Receiving", $0.name, $0.moved, $0.size) }].compactMap { $0 }
+        return [outgoing.map { $0.waiting && $0.moved == 0 ? "Unlock \(phoneName()) to send \($0.name)" : line("Sending", $0.name, $0.moved, $0.size, $0.lost) }, incoming.map { line("Receiving", $0.name, $0.moved, $0.size, $0.lost) }].compactMap { $0 }
     }
 
     func cancelAll() {
         queue = []
-        if let o = outgoing { finish(o, problem: nil, ok: false) }
-        if let i = incoming { finish(i, ok: false) }
+        if let o = outgoing { finish(o, problem: nil, ok: false, result: Result.cancelled) }
+        if let i = incoming { finish(i, ok: false, result: Result.cancelled) }
     }
 
     // MARK: Mac to phone
@@ -69,7 +71,7 @@ final class FileSharing {
         outgoing = o
         let server = FileServer(id: o.id, key: o.key, size: o.size, job: .send(file))
         o.server = server
-        server.onProgress = { [weak o] n in DispatchQueue.main.async { o?.moved = n } }
+        server.onProgress = { [weak o] n in DispatchQueue.main.async { o?.moved = n; o?.lost = false } }
         server.onEnd = { [weak self] problem in
             try? file.close()
             DispatchQueue.main.async {
@@ -80,6 +82,12 @@ final class FileSharing {
             }
         }
         server.listen { [weak self] port in
+            // This Mac's address may have changed, for example on another network.
+            server.onLost = { DispatchQueue.main.async {
+                guard let self, self.outgoing === o else { return }
+                o.lost = true
+                _ = self.send(Link.Inner.place, o.id + FileSharing.place(port))
+            } }
             DispatchQueue.main.async {
                 guard let self, self.outgoing === o else { return }
                 let offer = o.id + Link.bytes(o.size) + o.key + Data(o.name.utf8)
@@ -115,13 +123,13 @@ final class FileSharing {
         if !send(Link.Inner.filePart, o.id + all[from..<to]) { finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false) }
     }
 
-    private func finish(_ o: Outgoing, problem: String?, ok: Bool) {
+    private func finish(_ o: Outgoing, problem: String?, ok: Bool, result: UInt8 = Result.failed) {
         guard outgoing === o else { return }
         outgoing = nil
         log.notice("file to phone: \(ok ? "sent" : "not sent", privacy: .public), \(o.size / 1024) KB in \(Int(Date().timeIntervalSince(o.started) * 1000)) ms\(o.parts == nil ? "" : " over Bluetooth", privacy: .public)")
         if !ok {
             o.server?.cancel()
-            _ = send(Link.Inner.fileResult, o.id + [Result.failed])
+            _ = send(Link.Inner.fileResult, o.id + [result])
         }
         if let problem { onProblem(problem) }
         next()
@@ -136,18 +144,17 @@ final class FileSharing {
         incoming = i
         // macOS may ask about the Downloads folder here, and waits for the answer.
         disk.async { [weak self] in
-            let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+            let folder = FileSharing.folder
             // Left behind if Relay was closed in the middle of a file. Only one arrives at a time.
             for old in (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
             where old.range(of: "^\\.relay-[0-9a-f]{8}\\.part$", options: .regularExpression) != nil {
                 try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
             }
-            if let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage,
-               Int64(clamping: size) > free - FileSharing.spare {
+            if !FileSharing.hasRoom(for: size) {
                 DispatchQueue.main.async { if let self, self.incoming === i { self.finish(i, ok: false, result: Result.full) } }
                 return
             }
-            let temporary = folder.appendingPathComponent(".relay-\(id.map { String(format: "%02x", $0) }.joined()).part")
+            let temporary = folder.appendingPathComponent(".relay-\(id.hex).part")
             let made = FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600])
             let file = made ? try? FileHandle(forWritingTo: temporary) : nil
             DispatchQueue.main.async {
@@ -167,12 +174,14 @@ final class FileSharing {
             try FileSharing.keep(temporary, as: i.name)
         }))
         i.server = server
-        server.onProgress = { [weak i] n in DispatchQueue.main.async { i?.moved = n } }
+        server.onProgress = { [weak i] n in DispatchQueue.main.async { i?.moved = n; i?.lost = false } }
         server.onEnd = { [weak self] problem in
             DispatchQueue.main.async { if i.got == 0 { self?.finish(i, ok: problem == nil) } }
         }
         server.listen { [weak self] port in
-            DispatchQueue.main.async { if self?.incoming === i { _ = self?.send(Link.Inner.place, i.id + FileSharing.place(port)) } }
+            func tell() { if self?.incoming === i { _ = self?.send(Link.Inner.place, i.id + FileSharing.place(port)) } }
+            server.onLost = { DispatchQueue.main.async { i.lost = true; tell() } }
+            DispatchQueue.main.async { tell() }
         }
     }
 
@@ -196,16 +205,24 @@ final class FileSharing {
         guard incoming === i else { return }
         incoming = nil
         log.notice("file from phone: \(ok ? "saved" : "failed", privacy: .public), \(i.size / 1024) KB in \(Int(Date().timeIntervalSince(i.started) * 1000)) ms\(i.got > 0 ? " over Bluetooth" : "", privacy: .public)")
-        if !ok { _ = send(Link.Inner.fileResult, i.id + [result]) }
-        i.server?.cancel()
+        // Also after a direct transfer, in case the connection broke just before the phone heard it.
+        if i.got == 0 || !ok { _ = send(Link.Inner.fileResult, i.id + [ok ? Result.received : result]) }
+        if !ok { i.server?.cancel() }
         if !ok {
             try? i.file?.close()
             if let t = i.temporary { try? FileManager.default.removeItem(at: t) }
         }
     }
 
+    static var folder: URL { FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0] }
+
+    static func hasRoom(for size: UInt64) -> Bool {
+        let free = try? folder.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage
+        return free.map { Int64(clamping: size) <= $0 - spare } ?? true
+    }
+
     /// Gives a finished file its name, or “name 2” if that is taken, and marks it as coming from elsewhere, as AirDrop does.
-    static func keep(_ temporary: URL, as name: String) throws {
+    @discardableResult static func keep(_ temporary: URL, as name: String) throws -> URL {
         let folder = temporary.deletingLastPathComponent(), whole = name as NSString
         var from = temporary
         var marks = URLResourceValues()
@@ -215,11 +232,11 @@ final class FileSharing {
             let ending = whole.pathExtension.isEmpty ? "" : "." + whole.pathExtension
             let to = folder.appendingPathComponent(n == 1 ? name : "\(whole.deletingPathExtension) \(n)\(ending)")
             if FileManager.default.fileExists(atPath: to.path) { continue }
-            try FileManager.default.moveItem(at: temporary, to: to)
+            do { try FileManager.default.moveItem(at: temporary, to: to) } catch CocoaError.fileWriteFileExists { continue }
             try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: to.path)
             // The Downloads stack in the Dock bounces, as for any other download.
             DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: to.path)
-            return
+            return to
         }
         throw FileServer.Problem.badData
     }
@@ -237,7 +254,7 @@ final class FileSharing {
         case Link.Inner.fileResult where p.count == 5:
             if let o = outgoing, o.id == id {
                 switch p[4] {
-                case Result.received where o.parts != nil: finish(o, problem: nil, ok: true)
+                case Result.received: if o.parts != nil { finish(o, problem: nil, ok: true) } else { o.server?.confirmed() }
                 case Result.locked:
                     o.waiting = true
                     log.notice("the phone is locked; the file waits")

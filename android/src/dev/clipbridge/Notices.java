@@ -4,25 +4,29 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.util.Log;
 import java.util.List;
 
 /**
- * What Relay leaves in the phone's notifications: each received file, and a transfer whose card was swiped away. All are
- * silent and can be swiped away, because the card at the top of the screen has already said the same.
+ * What Relay shows in the phone's notifications: a transfer while it runs, and each received file until the user removes
+ * it. All are silent, because the card at the top of the screen has already said the same.
  */
 final class Notices {
-    static final String CANCEL = "dev.clipbridge.CANCEL", MUTE = "dev.clipbridge.MUTE", FILE = "file";
+    static final String CANCEL = "dev.clipbridge.CANCEL", FILE = "file";
     private static final String RECEIVED = "received", MOVING = "moving";
     private static final int INCOMING = 1, OUTGOING = 2, PROBLEM = 3, BLUE = 0xFF1F5EFF;
 
-    private final Context context;
+    private final Service context;
+    /** The transfer that Android now counts as this service's visible work, so it isn't cut off once the screen is off. */
+    private int foreground;
 
     /** Runs while the service is still being made, so it must not ask Android for anything yet. */
-    Notices(Context c) {
+    Notices(Service c) {
         context = c;
     }
 
@@ -63,16 +67,33 @@ final class Notices {
         post(id, b);
     }
 
-    void progress(boolean incoming, String file, String name, long moved, long size, String mac) {
-        post(incoming ? INCOMING : OUTGOING, builder(MOVING).setContentTitle(name)
-                .setContentText(Popup.sizes(moved, size) + (incoming ? " · From " : " · To ") + mac)
+    /** Stays until the file is there: `speed` in bytes per second, or 0 while that is not known yet. */
+    void progress(boolean incoming, String file, String name, long moved, long size, double speed, boolean lost) {
+        int id = incoming ? INCOMING : OUTGOING;
+        Notification.Builder b = builder(MOVING).setContentTitle(name)
+                .setContentText(Popup.sizes(moved, size) + (lost ? " · Waiting for Wi-Fi" : speed > 0 ? " · " + Popup.size(speed) + "/s" : ""))
+                .setSubText(incoming ? "Receiving" : "Sending").setOngoing(true)
                 .setProgress(1000, size == 0 ? 0 : (int) (1000 * moved / size), false).setShowWhen(false)
-                .setCategory(Notification.CATEGORY_PROGRESS)
-                .setDeleteIntent(broadcast(MUTE, file)).addAction(action("Cancel", broadcast(CANCEL, file))));
+                .setCategory(Notification.CATEGORY_PROGRESS).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                .addAction(action("Cancel", broadcast(CANCEL, file)));
+        if (foreground == 0 || foreground == id) try {
+            prepare(context);
+            context.startForeground(id, b.build());
+            foreground = id;
+            return;
+        } catch (RuntimeException e) {
+            Log.w(PhoneLink.TAG, "not in the foreground: " + e.getClass().getSimpleName());
+        }
+        post(id, b);
     }
 
     void progressOver(boolean incoming) {
-        manager().cancel(incoming ? INCOMING : OUTGOING);
+        int id = incoming ? INCOMING : OUTGOING;
+        if (foreground == id) {
+            context.stopForeground(Service.STOP_FOREGROUND_REMOVE);
+            foreground = 0;
+        }
+        manager().cancel(id);
     }
 
     void problem(String message) {

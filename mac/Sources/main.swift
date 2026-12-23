@@ -79,6 +79,7 @@ enum KeyFile {
 final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, LinkHost {
     private let files = FileSharing()
     private let dropTarget = DropTarget()
+    private let nearby = NearbyPhones()
     private let bluetooth = Bluetooth()
     private let clipboard = Clipboard()
     private let beacon = Beacon()
@@ -96,6 +97,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             KeyFile.save(pairingKey)
             clipboard.enabled = pairingKey != nil
             UserDefaults.standard.removeObject(forKey: "phoneName")
+            nearby.announce(as: deviceName, pairedWith: pairingKey)
         }
     }
 
@@ -132,6 +134,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil,
                                                           queue: .main) { [weak self] _ in self?.bluetooth.scan() }
         stateChanged()
+        nearby.announce(as: deviceName, pairedWith: pairingKey)
         keepLoginItem()
         if pairingKey == nil { showPairing() }
     }
@@ -339,6 +342,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         for line in files.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
         if !files.activity.isEmpty { add(menu, "Cancel", #selector(cancelFiles)) }
+        for line in nearby.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
+        if !nearby.activity.isEmpty { add(menu, "Stop receiving", #selector(cancelNearby)) }
         if link.secure { add(menu, "Send files…", #selector(chooseFiles)) }
         if !ShareMenu.isOn { add(menu, "Add to Share menu", #selector(addToShareMenu)) }
         if pairingKey != nil, !clipboard.alwaysAllowed {
@@ -347,6 +352,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         menu.addItem(.separator())
         add(menu, pairingKey == nil ? "Pair with phone…" : "Pair with a different phone…", #selector(showPairing))
         add(menu, "How to connect…", #selector(showGuide))
+        menu.addItem(.separator())
+        let receive = add(menu, "Receive from other phones", #selector(toggleNearby))
+        receive.state = nearby.isOn ? .on : .off
+        receive.toolTip = "Phones with Relay on your Wi-Fi can ask to send you files."
+        if nearby.remembersPhones { add(menu, "Forget always accepted phones", #selector(forgetNearby)) }
         let login = add(menu, "Open at login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
@@ -364,6 +374,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc private func addToShareMenu() { ShareMenu.turnOn { [weak self] in self?.model.inShareMenu = ShareMenu.isOn } }
 
     @objc private func cancelFiles() { files.cancelAll() }
+    @objc private func cancelNearby() { nearby.cancelAll() }
+    @objc private func toggleNearby() { nearby.isOn.toggle() }
+    @objc private func forgetNearby() { nearby.forgetPhones() }
 
     @objc private func chooseFiles() {
         let panel = NSOpenPanel()

@@ -25,6 +25,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -83,9 +84,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         screen.addAction(Intent.ACTION_SCREEN_ON);
         screen.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screenChanged, screen);
-        IntentFilter notices = new IntentFilter(Notices.CANCEL);
-        notices.addAction(Notices.MUTE);
-        registerReceiver(notice, notices, RECEIVER_NOT_EXPORTED);
+        registerReceiver(notice, new IntentFilter(Notices.CANCEL), RECEIVER_NOT_EXPORTED);
         // Only the phone itself holds BROADCAST_SMS, so other apps cannot send fake messages here.
         registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
                 Manifest.permission.BROADCAST_SMS, null);
@@ -93,6 +92,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         bluetooth.start();
         watchScreenshots();
         stateChanged();
+        worker.execute(() -> Targets.update(this));
     }
 
     @Override public void onDestroy() {
@@ -134,10 +134,10 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         }
     };
 
-    /** Buttons in Relay's own notifications. */
+    /** The Cancel button in Relay's own notifications. */
     private final BroadcastReceiver notice = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            files.onNotice(i.getAction(), i.getStringExtra(Notices.FILE));
+            files.cancel(i.getStringExtra(Notices.FILE));
         }
     };
 
@@ -192,6 +192,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     @Override public void macName(String name) {
         if (name.equals(macName())) return;
         prefs.edit().putString("macName", name).apply();
+        Targets.update(this);
         stateChanged();
     }
 
@@ -448,14 +449,20 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         files.onMessage(type, body);
     }
 
-    /** Files for the Mac's Downloads; `done` runs on the main thread once they are open. */
-    void sendFiles(List<Uri> uris, Consumer<Boolean> done) {
+    /** Opens files that another app shares; `done` runs on the main thread with those that could be opened. */
+    void openFiles(List<Uri> uris, Consumer<List<Files.Item>> done) {
         worker.execute(() -> {
-            boolean ok = true;
-            for (Uri u : uris) ok &= files.add(u);
-            boolean all = ok;
+            List<Files.Item> all = new ArrayList<>();
+            for (Uri u : uris) {
+                Files.Item f = files.open(u);
+                if (f != null) all.add(f);
+            }
             main.post(() -> done.accept(all));
         });
+    }
+
+    SharedPreferences prefs() {
+        return prefs;
     }
 
     @Override public void onMessage(byte[] message) {
@@ -492,6 +499,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     @Override public void saveKey(byte[] key) {
         prefs.edit().putString("key", Base64.encodeToString(key, Base64.NO_WRAP)).remove("macName").commit();
+        Targets.update(this);
     }
 
     void confirmCode(boolean matches) {

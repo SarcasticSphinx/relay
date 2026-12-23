@@ -9,6 +9,88 @@ public class TestPeer {
     static byte[] key;
     static boolean allow = true;
 
+    /** port, kept key or -, network, whether the user says the code matches, then the paths */
+    static void nearby(String[] w, PrintStream out, HexFormat hex) {
+        try (Network net = new Network(Integer.parseInt(w[1]), "good"); NearbyWire n = new NearbyWire(net.connect(), w[2].equals("-") ? null : hex.parseHex(w[2]))) {
+            out.println("NCODE " + n.code);
+            java.util.List<NearbyWire.Item> items = new java.util.ArrayList<>();
+            long all = 0;
+            for (int i = 5; i < w.length; i++) {
+                File f = new File(w[i]);
+                items.add(new NearbyWire.Item(Crypto.random(4), Crypto.random(32), f.getName(), f.length()));
+                all += f.length();
+            }
+            int answer = n.offer(items.size(), w[4].equals("lie") ? 10 : all, "Sam's Pixel");
+            out.println("ANSWER " + answer);
+            if (answer == NearbyWire.ALWAYS) out.println("KEEP " + hex.formatHex(n.keep));
+            if (answer > NearbyWire.ALWAYS || w[4].equals("no")) return;
+            try (Network files = new Network(n.announce(items), w[3])) {
+                if (w[4].equals("watch")) { boolean s = n.stopped(); out.println("STOPPED " + s); return; }
+                if (w[4].equals("cancel")) { n.cancel(); Thread.sleep(300); }
+                for (int i = 0; i < items.size(); i++) {
+                    NearbyWire.Item f = items.get(i);
+                    FileWire one = new FileWire(f.id(), f.key(), f.size(), files::connect, x -> {});
+                    one.still = 1000;
+                    one.patience = 5000;
+                    try (FileInputStream in = new FileInputStream(w[5 + i])) { if (!one.put(in.getChannel())) throw new IOException("not reached"); }
+                }
+            }
+            out.println("OK");
+        } catch (Exception e) { out.println("ERR"); }
+    }
+
+    /** A network that is good, or cuts or freezes every connection after about 3 MB (or, as in “cut:90”, 90 MB). */
+    static final class Network implements Closeable {
+        final int port;
+        final String kind;
+        int connections;
+        final java.util.List<Closeable> open = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+        final long most;
+
+        Network(int port, String kind) {
+            String[] k = kind.split(":");
+            this.port = port;
+            this.kind = k[0];
+            most = k.length > 1 ? Long.parseLong(k[1]) * 1_000_000 : 3_000_000;
+        }
+
+        synchronized java.net.Socket connect() throws IOException {
+            connections++;
+            if (kind.equals("nowhere")) return null;
+            if (kind.equals("good")) return new java.net.Socket("127.0.0.1", port);
+            java.net.ServerSocket door = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
+            java.net.Socket phone = new java.net.Socket(door.getInetAddress(), door.getLocalPort()), side = door.accept();
+            door.close();
+            java.net.Socket mac = new java.net.Socket("127.0.0.1", port);
+            open.add(side); open.add(mac);
+            java.util.concurrent.atomic.AtomicLong left = new java.util.concurrent.atomic.AtomicLong(most + connections * 77_777L);
+            pass(side, mac, left);
+            pass(mac, side, left);
+            return phone;
+        }
+
+        void pass(java.net.Socket from, java.net.Socket to, java.util.concurrent.atomic.AtomicLong left) {
+            Thread t = new Thread(() -> {
+                byte[] b = new byte[50_000];
+                try {
+                    for (int n; (n = from.getInputStream().read(b)) > 0; ) {
+                        if (left.addAndGet(-n) < 0) {
+                            if (kind.equals("freeze")) return; // open, but nothing arrives any more
+                            break;
+                        }
+                        to.getOutputStream().write(b, 0, n);
+                    }
+                } catch (IOException ignored) {}
+                try { from.close(); to.close(); } catch (IOException ignored) {}
+            });
+            t.setDaemon(true);
+            t.start();
+        }
+
+        public void close() throws IOException { for (Closeable c : open.toArray(new Closeable[0])) c.close(); }
+    }
+
     public static void main(String[] a) throws Exception {
         PrintStream out = new PrintStream(new BufferedOutputStream(new FileOutputStream(FileDescriptor.out), 1 << 16), false, "US-ASCII");
         HexFormat hex = HexFormat.of();
@@ -39,15 +121,19 @@ public class TestPeer {
                 case "MORE": link.sendMore(); break;
                 case "FILEMSG": out.println("SENT " + link.sendFileMessage(Byte.parseByte(w[1]), hex.parseHex(w[2]))); break;
                 case "NAME_OF": out.println("SAFE " + hex.formatHex(FileWire.safeName(new String(hex.parseHex(w[1]), StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8))); break;
-                case "PUT": case "GET": // port, id, key, size, path
-                    try (java.net.Socket s = new java.net.Socket("127.0.0.1", Integer.parseInt(w[1]))) {
-                        s.setSoTimeout(4000);
-                        long size = Long.parseLong(w[4]);
-                        if (w[0].equals("PUT")) try (InputStream f = new FileInputStream(w[5])) { FileWire.put(s, hex.parseHex(w[2]), hex.parseHex(w[3]), f, size, n -> {}); }
-                        else try (OutputStream f = new FileOutputStream(w[5])) { FileWire.get(s, hex.parseHex(w[2]), hex.parseHex(w[3]), f, size, f::close, n -> {}); }
-                        out.println("OK");
+                case "PUT": case "GET": // port, id, key, size, path, how the network behaves
+                    try (Network net = new Network(Integer.parseInt(w[1]), w.length > 6 ? w[6] : "good")) {
+                        FileWire f = new FileWire(hex.parseHex(w[2]), hex.parseHex(w[3]), Long.parseLong(w[4]), net::connect, n -> {});
+                        f.still = 1000;
+                        f.patience = 5000;
+                        boolean reached;
+                        if (w[0].equals("PUT")) try (FileInputStream i = new FileInputStream(w[5])) { reached = f.put(i.getChannel()); }
+                        else try (OutputStream o = new FileOutputStream(w[5])) { reached = f.get(o, o::close); }
+                        out.println(reached ? "OK" : "NONE");
+                        out.println("CONNECTIONS " + net.connections);
                     } catch (Exception e) { out.println("ERR"); }
                     break;
+                case "NEARBY": nearby(w, out, hex); break;
                 case "CODE": link.sendCode(w[1]); break;
                 case "STATUS": link.setStatus(Integer.parseInt(w[1]), w[2].equals("1"), w[3].equals("1")); break;
                 case "FINDABLE": link.setMacFindable(w[1].equals("1")); break;

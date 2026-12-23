@@ -5,11 +5,12 @@ an account or a server.
 
 - **Clipboard:** text and screenshots, in both directions, over Bluetooth.
 - **Files:** choose Share > Relay on either device, or drop a file on Relay’s menu bar icon. It arrives in Downloads with nothing to
-  accept, over your own Wi-Fi. Files up to 3 MB also work without Wi-Fi.
+  accept, over your own Wi-Fi, and carries on by itself if the connection drops. Files up to 3 MB also work without Wi-Fi.
+- **Other Macs:** the phone also lists other Macs with Relay on the same Wi-Fi. Their users compare a code and accept, once or always.
 - **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
 - **Phone:** see its battery level on the Mac, and make it ring.
 
-Everything is encrypted with a key that only your two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
+Everything is encrypted with keys that only the two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
 
 ## What you need
 

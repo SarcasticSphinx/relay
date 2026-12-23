@@ -42,15 +42,51 @@ a login code if it is less than 5 minutes old. Only the code itself is sent, nev
 ## Files
 Files are saved in Downloads without asking, because only the paired device can offer one. Every file has a random id and key,
 which travel in the sealed offer above. The Mac always listens, on a port of its own for each file, and the phone connects,
-whichever way the file goes.
+whichever way the file goes. A connection that is lost, or on which nothing moves for 10 seconds, is made again and carries on
+where it stopped. That goes on until nothing has moved for 2 minutes.
 
-From the file's key come three values with HKDF (salt = id): `token`, `data` and `done`.
-1. The phone sends `token` (32 bytes). The Mac drops every connection that does not start with it.
-2. The sender sends blocks of `length (4) | ciphertext`, AES-256-GCM with `data` and a counter. Inside is `1 or 0 | bytes`, at most
-   128 KiB, where 1 marks the last block. A wrong total size counts as a failure.
-3. The receiver saves the file and sends `done` (32 bytes). Only then does the sender report success.
+A file of 24 MiB or more goes from the phone to the Mac in 3 parts at once, each over its own connection; any other is one part. All
+parts but the last are equally long and whole blocks of 128 KiB.
 
-The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers, a file of up to 3 MiB goes over Bluetooth in
-`0F` parts, and a larger one is not sent. A file from the Mac waits while the phone is locked. Names are cleaned of path
-characters, a taken name gets a number, and 200 MiB of storage always stays free. An interrupted file is deleted and is
-not sent again by itself.
+Every connection starts the same way. `HMAC x` uses the key HKDF(file key, salt = id, info = `relay file x`).
+1. Phone → Mac `nonce (8) | part (1) | parts (1) | offset (8) | HMAC hello`. The Mac drops every connection that does not start with
+   this. The offset is how much of the part a receiving phone has.
+2. Mac → phone `offset (8) | HMAC reply`, over the nonce and the offset where both go on.
+3. The sender sends blocks of `length (4) | ciphertext`, AES-256-GCM with a counter. Inside is `1 or 0 | bytes`, at most 128 KiB, where 1
+   marks the last block of the part. A wrong size counts as a failure.
+4. The receiver answers with `done` (32 bytes) once it has the part, and for the last part only after saving the file. Only then
+   does the sender report success.
+
+The keys for steps 3 and 4 are HKDF(file key, salt = id | nonce | part) with `relay file data` and `relay file done`, so every connection
+has its own.
+
+While the connection is lost the Mac sends `0D` again every few seconds, because its address may have changed. The receiver of a
+file also sends `0E | id | 1` over Bluetooth, in case the last answer was lost.
+
+The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers at first, a file of up to 3 MiB goes over
+Bluetooth in `0F` parts, and a larger one is not sent. A file from the Mac waits while the phone is locked. Names are cleaned of path
+characters, a taken name gets a number, and 200 MiB of storage always stays free. An unfinished file is deleted.
+
+## Files for a Mac that is not paired
+A Mac announces `_relay-share._tcp` on its local network, unless its user turns that off. The text record has `id`, a random number that
+lets a phone recognize the Mac again, and `p`, the start of SHA256(`relay nearby paired` | pairing key), by which its own phone leaves it
+out of the list of other Macs.
+
+The phone connects to the announced port. Messages are `length (2) | bytes`, at most 2048.
+1. Phone → Mac `RLY1 | key id (8) | SHA256(phonePub | phoneNonce)`; the key id is zero for a Mac that is new to the phone
+2. Mac → phone `known (1) | macPub | macNonce (16)`
+3. Phone → Mac `phonePub | phoneNonce (16)`
+
+Key = HKDF(ECDH P-256 secret, followed by the kept key if the Mac knows it; salt = phoneNonce | macNonce; `relay nearby v1`). From here on
+everything is AES-256-GCM with one key per direction (`phone to mac`, `mac to phone`) and counters.
+
+4. Phone → Mac `count (2) | total size (8) | phone's name`
+5. Unless the phone is known, both show a 6-digit code made from both public keys and both nonces. The Mac's user accepts or
+   declines, and the phone's user confirms the code. As in pairing, the commitment in step 1 stops a device in the middle.
+6. Mac → phone 1 = accepted, 2 = accepted, now and always, 3 = declined, 4 = not enough space, 5 = busy
+7. Phone → Mac `id (4) | size (8) | key (32) | name` for every file, and the Mac answers with the port where it takes them, one after the
+   other, exactly as above. The Mac takes no more than the size it was told in step 4.
+
+After 2, both keep HKDF(key, salt as above, `relay nearby keep`). The key id is the start of SHA256(`relay nearby id` | that key). The connection
+stays open while files move, and `0` from either side means that its user stopped them. The Mac hears at most 4 phones at a time,
+shows one question at a time for up to a minute, and after a no ignores that address for half a minute.

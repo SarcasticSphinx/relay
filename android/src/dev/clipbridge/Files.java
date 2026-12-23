@@ -20,6 +20,9 @@ import android.os.StatFs;
 import android.os.SystemClock;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
 import android.util.Log;
 import android.util.Size;
 import android.webkit.MimeTypeMap;
@@ -30,6 +33,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -49,7 +53,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Sends files to the paired Mac and saves the Mac's in Downloads, without asking. Files go straight over the shared
+ * Sends files to the paired Mac, or one nearby that has accepted them, and saves the Mac's in Downloads, without asking. Files go straight over the shared
  * network; small ones go over Bluetooth when there is none. The Mac's wait until this phone is unlocked. Everything
  * here runs on the main thread except the work.
  */
@@ -61,7 +65,7 @@ final class Files {
     private static final long SPARE = 200 << 20;
 
     /** One file on its way, in either direction. */
-    private static final class Item {
+    static final class Item {
         byte[] id, key;
         String name;
         long size, started = System.currentTimeMillis();
@@ -72,18 +76,52 @@ final class Files {
         Uri row;
         OutputStream out;
         long got;
-        boolean busy, showing, muted;
+        boolean busy, showing;
         volatile boolean over, full, cancelled;
-        /** Its card was put away: how far it is shows in the notifications. */
-        volatile boolean aside;
-        volatile Socket socket;
-        volatile long moved, noticedAt;
+        /** Its card was put away. */
+        boolean aside;
+        /** Moves it directly; null over Bluetooth. */
+        volatile FileWire wire;
+        volatile long moved;
+        /** For the speed: how much had moved when, as of the last notification. */
+        long markBytes, markAt;
+        double speed;
         /** Once received: where it is, and a small version of a picture. */
         Uri saved;
         Bitmap picture;
         /** Receiving: where the Mac listens, once it has said so. */
         int port;
-        String[] addresses;
+        volatile String[] addresses;
+        /** What the card shows: false while the connection is lost. */
+        boolean lost;
+        /** Null for the paired Mac. */
+        Batch batch;
+    }
+
+    /** Files for a Mac this phone is not paired with, which has accepted them. */
+    static final class Batch {
+        final String mac;
+        private final String[] addresses;
+        private final int port;
+        private final NearbyWire wire;
+        private int left;
+
+        Batch(String mac, String[] addresses, int port, NearbyWire wire) {
+            this.mac = mac;
+            this.addresses = addresses;
+            this.port = port;
+            this.wire = wire;
+        }
+
+        /** With `early`, the Mac hears that nothing more comes. */
+        void end(boolean early) {
+            new Thread(() -> {
+                try (wire) {
+                    if (early) wire.cancel();
+                } catch (IOException | GeneralSecurityException ignored) {
+                }
+            }).start();
+        }
     }
 
     private final ClipService service;
@@ -91,6 +129,8 @@ final class Files {
     private final Notices notices;
     /** Until then, the next file of a batch whose card was put away goes straight to the notifications. */
     private long asideUntil;
+    /** Tells about the last file of a batch whose card was put away. */
+    private Runnable lastly;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService sending = Executors.newSingleThreadExecutor(), receiving = Executors.newSingleThreadExecutor();
     private final ArrayDeque<Item> queue = new ArrayDeque<>();
@@ -106,8 +146,8 @@ final class Files {
 
     // ---- Phone to Mac
 
-    /** Opens the file now, while the sharing app still allows it. Call from a background thread. */
-    boolean add(Uri uri) {
+    /** Opens a file now, while the sharing app still allows it; null if it doesn't. Call from a background thread. */
+    Item open(Uri uri) {
         ContentResolver from = service.getContentResolver();
         Item f = new Item();
         String name = null;
@@ -118,12 +158,13 @@ final class Files {
         }
         try {
             f.source = from.openFileDescriptor(uri, "r");
-            if (f.source == null) return false;
+            if (f.source == null) return null;
             f.size = f.source.getStatSize();
-            if (f.size < 0) copyFirst(f); // some apps hand over a stream of unknown length
+            if (f.size < 0 || !seekable(f.source)) copyFirst(f); // some apps hand over a stream
         } catch (IOException | RuntimeException e) {
             Log.w(TAG, "file: " + e.getClass().getSimpleName());
-            return false;
+            close(f);
+            return null;
         }
         f.name = FileWire.safeName(name == null ? uri.getLastPathSegment() : name);
         if (f.name.indexOf('.') < 0) {
@@ -132,11 +173,45 @@ final class Files {
         }
         f.id = Crypto.random(4);
         f.key = Crypto.random(32);
-        main.post(() -> {
+        return f;
+    }
+
+    /** `batch` is null for the paired Mac. */
+    void send(List<Item> files, Batch batch) {
+        if (batch != null) {
+            batch.left = files.size();
+            new Thread(() -> {
+                if (batch.wire.stopped()) main.post(() -> {
+                    if (outgoing != null && outgoing.batch == batch) finishSending(outgoing, batch.mac + " stopped the transfer");
+                });
+            }).start();
+        }
+        for (Item f : files) {
+            f.batch = batch;
             queue.add(f);
-            next();
-        });
-        return true;
+        }
+        next();
+    }
+
+    /** True while files for a Mac are on their way. */
+    boolean isSending() {
+        return outgoing != null;
+    }
+
+    static void close(Item f) {
+        try {
+            if (f.source != null) f.source.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static boolean seekable(ParcelFileDescriptor f) {
+        try {
+            Os.lseek(f.getFileDescriptor(), 0, OsConstants.SEEK_SET);
+            return true;
+        } catch (ErrnoException e) {
+            return false;
+        }
     }
 
     private void copyFirst(Item f) throws IOException {
@@ -154,6 +229,11 @@ final class Files {
         if (outgoing != null || queue.isEmpty()) return;
         Item f = outgoing = queue.remove();
         f.started = System.currentTimeMillis();
+        if (f.batch != null) {
+            show(f);
+            send(f, f.batch.port, f.batch.addresses);
+            return;
+        }
         byte[] name = f.name.getBytes(StandardCharsets.UTF_8);
         if (!service.link.sendFileMessage(Link.IN_FILE, ByteBuffer.allocate(44 + name.length).put(f.id).putLong(f.size).put(f.key).put(name).array())) {
             finishSending(f, service.macName() + " isn’t nearby. Try again when it’s connected.");
@@ -165,20 +245,27 @@ final class Files {
 
     private void send(Item f, int port, String[] addresses) {
         f.busy = true;
+        f.port = port;
+        f.addresses = addresses;
+        f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
         sending.execute(() -> {
-            boolean connected = false;
-            try (Awake awake = new Awake(); Socket s = connect(addresses, port)) {
-                connected = s != null;
-                f.socket = s;
+            boolean connected;
+            try (Awake awake = new Awake(); FileInputStream in = new FileInputStream(f.source.getFileDescriptor())) {
                 if (f.over) return;
-                if (s != null) FileWire.put(s, f.id, f.key, new FileInputStream(f.source.getFileDescriptor()), f.size, n -> moved(f, n));
+                connected = f.wire.put(in.getChannel());
             } catch (IOException | GeneralSecurityException | RuntimeException e) {
                 Log.w(TAG, "sending file: " + e);
-                main.post(() -> finishSending(f, "Couldn’t send " + f.name + ". Try again."));
+                String retry = f.wire.met() || f.over ? "Try again." : "Update Relay on both devices.";
+                main.post(() -> finishSending(f, "Couldn’t send " + f.name + ". " + retry));
                 return;
             }
+            f.wire = null;
             if (connected) {
                 main.post(() -> finishSending(f, null));
+                return;
+            }
+            if (f.batch != null) {
+                main.post(() -> finishSending(f, "Couldn’t reach " + f.batch.mac + ". Try again."));
                 return;
             }
             if (f.size > MAX_BLUETOOTH) {
@@ -186,13 +273,14 @@ final class Files {
                 return;
             }
             try {
+                Os.lseek(f.source.getFileDescriptor(), 0, OsConstants.SEEK_SET);
                 byte[] all = new FileInputStream(f.source.getFileDescriptor()).readAllBytes();
                 main.post(() -> {
                     f.size = all.length;
                     f.parts = ByteBuffer.wrap(all);
                     sendMore();
                 });
-            } catch (IOException e) {
+            } catch (IOException | ErrnoException e) {
                 main.post(() -> finishSending(f, "Couldn’t send " + f.name + ". Try again."));
             }
         });
@@ -215,18 +303,25 @@ final class Files {
         if (f.over) return;
         f.over = true;
         main.removeCallbacks(noAnswer);
-        try {
-            f.source.close();
-        } catch (IOException ignored) {
-        }
+        stop(f);
+        // Not before the work on it has ended, or its number could already belong to another file.
+        sending.execute(() -> close(f));
         long ms = System.currentTimeMillis() - f.started;
         Log.i(TAG, "file to the Mac: " + (problem == null ? "sent" : "not sent") + ", " + f.size / 1024 + " KB in " + ms + " ms"
                 + (f.parts == null ? "" : " over Bluetooth"));
-        if (problem != null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : FAILED));
-        if (problem == null) popup().finish(f, "Sent to " + service.macName(), null, null);
+        if (problem != null && f.batch == null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : FAILED));
+        if (problem == null) popup().finish(f, "Sent to " + mac(f), null, null);
         else if (!f.cancelled) problem(problem);
         notMoving(f);
         if (outgoing == f) outgoing = null;
+        if (f.batch != null) {
+            if (problem != null) queue.removeIf(other -> {
+                if (other.batch != f.batch) return false;
+                close(other);
+                return true;
+            });
+            if (problem != null || --f.batch.left == 0) f.batch.end(problem != null);
+        }
         next();
     }
 
@@ -249,7 +344,7 @@ final class Files {
     /** Starts the Mac's file, or leaves it for when the phone is unlocked. */
     void startReceiving() {
         Item f = incoming;
-        if (f != null && !f.busy && f.port > 0 && unlocked()) receive(f, f.port, f.addresses);
+        if (f != null && !f.busy && f.port > 0 && unlocked()) receive(f);
     }
 
     private boolean unlocked() {
@@ -257,27 +352,30 @@ final class Files {
                 && !service.getSystemService(KeyguardManager.class).isKeyguardLocked();
     }
 
-    private void receive(Item f, int port, String[] addresses) {
+    private void receive(Item f) {
         f.busy = true;
         f.started = System.currentTimeMillis();
+        f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
         show(f);
         receiving.execute(() -> {
-            try (Awake awake = new Awake(); Socket s = connect(addresses, port)) {
-                if (s == null) {
+            try (Awake awake = new Awake()) {
+                f.full = new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes() - SPARE < f.size;
+                if (f.full) throw new IOException("not enough space");
+                if (f.over) return;
+                open(f);
+                if (f.wire.get(f.out, () -> publish(f))) {
                     main.post(() -> {
-                        f.busy = false;
-                        f.port = 0;
-                        service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, NO_NETWORK));
+                        service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, RECEIVED));
+                        finishReceiving(f, true);
                     });
                     return;
                 }
-                f.full = new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes() - SPARE < f.size;
-                if (f.full) throw new IOException("not enough space");
-                f.socket = s;
-                if (f.over) return;
-                open(f);
-                FileWire.get(s, f.id, f.key, f.out, f.size, () -> publish(f), n -> moved(f, n));
-                main.post(() -> finishReceiving(f, true));
+                main.post(() -> {
+                    f.busy = false;
+                    f.port = 0;
+                    f.wire = null;
+                    service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, NO_NETWORK));
+                });
             } catch (IOException | GeneralSecurityException | RuntimeException e) {
                 Log.w(TAG, "receiving file: " + e);
                 main.post(() -> finishReceiving(f, false));
@@ -339,13 +437,22 @@ final class Files {
     private void finishReceiving(Item f, boolean ok) {
         if (f.over) return;
         f.over = true;
+        stop(f);
         if (incoming == f) incoming = null;
         Log.i(TAG, "file from the Mac: " + (ok ? "saved" : "failed") + ", " + f.size / 1024 + " KB in " + (System.currentTimeMillis() - f.started) + " ms"
                 + (f.got > 0 ? " over Bluetooth" : ""));
         if (ok) {
             int notice = Notices.newId();
             notices.received(notice, f.saved, f.name, f.size, service.macName(), f.picture);
-            popup().finish(f, "Saved to Downloads", () -> go(OpenActivity.OPEN, f, notice), () -> go(OpenActivity.FOLDER, f, notice));
+            Runnable open = () -> go(OpenActivity.OPEN, f, notice), folder = () -> go(OpenActivity.FOLDER, f, notice);
+            popup().finish(f, "Saved to Downloads", open, folder);
+            if (f.aside) {
+                // The card was put away, so it comes back once, when nothing more follows.
+                lastly = () -> {
+                    if (unlocked()) popup().finished(f, f.name, true, service.macName(), f.size, "Saved to Downloads", open, folder);
+                };
+                main.postDelayed(lastly, 1500);
+            }
             notMoving(f);
             return;
         }
@@ -376,6 +483,10 @@ final class Files {
         if (type == Link.IN_WHERE) {
             int port = b.getShort() & 0xffff;
             String[] addresses = new String(body, 6, body.length - 6, StandardCharsets.UTF_8).split(",");
+            if (addresses[0].isEmpty()) return;
+            // Sent again when the connection was lost, because the Mac's address may be another one now.
+            if (out != null && out.busy) out.addresses = addresses;
+            if (in != null && in.busy) in.addresses = addresses;
             if (out != null && !out.busy) send(out, port, addresses);
             else if (in != null && !in.busy) {
                 in.port = port;
@@ -386,9 +497,12 @@ final class Files {
             if (in != null) part(in, Arrays.copyOfRange(body, 4, body.length));
         } else if (type == Link.IN_FILE_RESULT) {
             byte r = b.get();
-            if (out != null && (r == FAILED || r == FULL || out.parts != null))
-                finishSending(out, r == RECEIVED ? null : r == FULL ? "There isn’t enough space on your Mac for " + out.name : "Your Mac couldn’t save " + out.name);
-            if (in != null && r == FAILED && !in.busy) finishReceiving(in, false);
+            if (r == CANCELLED) {
+                for (Item f : new Item[] {out, in}) if (f != null) cancel(f);
+                return;
+            }
+            if (out != null) finishSending(out, r == RECEIVED ? null : r == FULL ? "There isn’t enough space on your Mac for " + out.name : "Your Mac couldn’t save " + out.name);
+            if (in != null && r == FAILED) finishReceiving(in, false);
         }
     }
 
@@ -399,7 +513,14 @@ final class Files {
     }
 
     void stop() {
-        for (Item f : new Item[] {incoming, outgoing}) if (f != null) f.muted = true;
+        for (Item f : new Item[] {incoming, outgoing}) {
+            if (f == null) continue;
+            f.showing = false;
+            f.over = true;
+            stop(f);
+            if (f.batch != null) f.batch.end(true);
+        }
+        queue.clear();
         hide();
         notices.progressOver(true);
         notices.progressOver(false);
@@ -421,39 +542,53 @@ final class Files {
     private void show(Item f) {
         f.showing = true;
         Item other = f == incoming ? outgoing : incoming;
-        if (!unlocked() || SystemClock.elapsedRealtime() < asideUntil || other != null && other.aside) {
-            f.aside = true;
-            notice(f);
-        } else popup().start(f, f.name, f == incoming, service.macName(), f.size);
+        if (lastly != null) main.removeCallbacks(lastly);
+        lastly = null;
+        f.markAt = SystemClock.elapsedRealtime();
+        main.postDelayed(() -> notice(f), 700); // a small file is there sooner than that
+        if (!unlocked() || SystemClock.elapsedRealtime() < asideUntil || other != null && other.aside) f.aside = true;
+        else popup().start(f, f.name, f == incoming, mac(f), f.size);
+    }
+
+    private String mac(Item f) {
+        return f.batch == null ? service.macName() : f.batch.mac;
     }
 
     /** The card is gone, but its files carry on. */
     private void putAside() {
         for (Item f : new Item[] {incoming, outgoing}) {
-            if (f == null || !f.showing || f.aside) continue;
-            f.aside = true;
-            notice(f);
+            if (f != null && f.showing) f.aside = true;
         }
     }
 
+    /** Every second, for as long as the file is on its way. */
     private void notice(Item f) {
-        if (f.over || f.muted) return;
-        notices.progress(f == incoming, id(f), f.name, f.moved, f.size, service.macName());
+        if (f.over || !f.showing) return;
+        long now = SystemClock.elapsedRealtime(), bytes = f.moved;
+        if (now - f.markAt >= 500) {
+            double latest = (bytes - f.markBytes) * 1000.0 / (now - f.markAt);
+            f.speed = f.speed == 0 ? latest : f.speed * 0.6 + latest * 0.4;
+            f.markBytes = bytes;
+            f.markAt = now;
+        }
+        FileWire w = f.wire;
+        boolean lost = w != null && w.waiting();
+        if (lost) f.speed = 0;
+        if (popup != null) popup.waiting(f, lost);
+        notices.progress(f == incoming, id(f), f.name, bytes, f.size, f.speed, lost);
+        main.postDelayed(() -> notice(f), 1000);
     }
 
     private void notMoving(Item f) {
         f.showing = false;
-        if (!f.aside) return;
-        asideUntil = SystemClock.elapsedRealtime() + 5000;
+        if (f.aside) asideUntil = SystemClock.elapsedRealtime() + 5000;
         notices.progressOver(f.source == null);
     }
 
     /** From the notification of a file on its way. */
-    void onNotice(String action, String id) {
+    void cancel(String id) {
         for (Item f : new Item[] {incoming, outgoing}) {
-            if (f == null || !id(f).equals(id)) continue;
-            if (Notices.MUTE.equals(action)) f.muted = true;
-            else cancel(f);
+            if (f != null && id(f).equals(id)) cancel(f);
         }
     }
 
@@ -461,13 +596,13 @@ final class Files {
         f.cancelled = true;
         if (f == incoming) finishReceiving(f, false);
         else finishSending(f, "Cancelled");
-        Socket s = f.socket;
-        if (s != null) new Thread(() -> {
-            try {
-                s.close();
-            } catch (IOException ignored) {
-            }
-        }).start();
+        if (popup != null) popup.dismiss(f);
+    }
+
+    /** Closing connections is not allowed on the main thread. */
+    private static void stop(Item f) {
+        FileWire w = f.wire;
+        if (w != null) new Thread(w::cancel).start();
     }
 
     private static String id(Item f) {
@@ -483,10 +618,6 @@ final class Files {
         f.moved = bytes;
         Popup p = popup;
         if (p != null) p.progress(f, bytes);
-        long now = SystemClock.elapsedRealtime();
-        if (!f.aside || now - f.noticedAt < 500) return;
-        f.noticedAt = now;
-        main.post(() -> notice(f));
     }
 
     private void problem(String s) {
@@ -503,7 +634,7 @@ final class Files {
     // ---- Reaching the Mac
 
     /** Null when no address of the Mac answers, for example on different networks. */
-    private Socket connect(String[] addresses, int port) {
+    Socket connect(String[] addresses, int port) throws ConnectException {
         List<Network> networks = new ArrayList<>();
         ConnectivityManager cm = service.getSystemService(ConnectivityManager.class);
         for (Network n : cm.getAllNetworks()) {
@@ -511,28 +642,30 @@ final class Files {
             if (c != null && !c.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     && (c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))) networks.add(n);
         }
+        ConnectException refused = null;
         for (String a : addresses) {
             if (!a.matches("[0-9.]{7,15}")) continue;
-            for (Network n : networks) {
-                Socket s = attempt(a, port, n);
-                if (s != null) return s;
-            }
-            // The Mac may be using this phone's own hotspot, which is not one of the networks above.
-            if (nextTo(a)) {
-                Socket s = attempt(a, port, null);
-                if (s != null) return s;
+            List<Network> ways = new ArrayList<>(networks);
+            if (nextTo(a)) ways.add(null); // the Mac may be using this phone's own hotspot, which is not one of the networks above
+            for (Network n : ways) {
+                try {
+                    Socket s = attempt(a, port, n);
+                    if (s != null) return s;
+                } catch (ConnectException e) {
+                    refused = e;
+                }
             }
         }
+        if (refused != null) throw refused;
         return null;
     }
 
-    private static Socket attempt(String address, int port, Network network) {
+    /** Null when nothing answers; an exception when the Mac is there but no longer listens. */
+    private static Socket attempt(String address, int port, Network network) throws ConnectException {
         Socket s = null;
         try {
             s = network == null ? new Socket() : network.getSocketFactory().createSocket();
             s.connect(new InetSocketAddress(InetAddress.getByName(address), port), 2500);
-            s.setSoTimeout(30000);
-            s.setTcpNoDelay(true);
             return s;
         } catch (IOException e) {
             Log.i(TAG, "no direct connection: " + e.getClass().getSimpleName());
@@ -540,6 +673,7 @@ final class Files {
                 if (s != null) s.close();
             } catch (IOException ignored) {
             }
+            if (e instanceof ConnectException c && String.valueOf(e.getMessage()).contains("ECONNREFUSED")) throw c;
             return null;
         }
     }
@@ -565,7 +699,7 @@ final class Files {
         private final WifiManager.WifiLock wifi = service.getSystemService(WifiManager.class).createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "relay:file");
 
         Awake() {
-            cpu.acquire(30 * 60 * 1000);
+            cpu.acquire(6 * 60 * 60 * 1000); // released much earlier, at the end of each file
             wifi.acquire();
         }
 

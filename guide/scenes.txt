@@ -155,3 +155,23 @@ use relay 97 96.5 0.8
 left 121 104.5 11 onprimary Relay
 dot 105 131 8 soft
 rect 121 128 48 6 3 soft
+scene nearby
+use phone 34 38 1
+rect 39 47 42 10 4 bar
+rect 39 76 42 16 5 bar
+use relay 42 78.5 0.55
+rect 56 82.5 20 3 1.5 soft
+rect 39 95 42 16 5 primary
+dot 47.5 103 4.5 onprimary
+rect 56 101.5 20 3 1.5 onprimary
+rect 39 114 42 14 5 bar
+rect 56 119.5 15 3 1.5 soft
+line 3 primary 98 82.5 130 82.5
+line 3 primary 124 76.5 130 82.5 124 88.5
+use laptop 138 42 1
+rect 164 57 98 60 7 bar
+text 213 72 13 ink 482 913
+rect 170 90 38 17 6 soft
+text 189 99 8 screen Decline
+rect 213 90 43 17 6 primary
+text 234.5 99 8 onprimary Accept

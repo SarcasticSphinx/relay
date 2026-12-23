@@ -1,8 +1,11 @@
 import CryptoKit
 import Foundation
 
-/// One file over a direct connection from the phone (see PROTOCOL.md). The Mac listens and the phone connects, whichever
-/// way the file goes. The key came over the encrypted Bluetooth link, so nobody else on the network can take part.
+/// One file over direct connections from the phone (see PROTOCOL.md). The Mac listens and the phone connects, whichever way
+/// the file goes. The key came over an encrypted link, so nobody else on the network can take part.
+///
+/// A lost connection does not end the transfer: the phone connects again and both carry on where they were. A large file from
+/// the phone comes in several parts at once, each over its own connection, because that is faster over Wi-Fi.
 ///
 /// Plain sockets, because the Network framework reached only a third of their speed over Wi-Fi.
 final class FileServer {
@@ -10,101 +13,156 @@ final class FileServer {
     enum Job { case send(FileHandle), receive(FileHandle, save: () throws -> Void) }
     enum Problem: Error { case badData, lost, cancelled, cannotListen }
 
-    /// Both are called on a background thread, and `onEnd` exactly once.
+    /// These are called on background threads, and `onEnd` exactly once.
     var onProgress: (UInt64) -> Void = { _ in }
     var onEnd: (Error?) -> Void = { _ in }
+    /// No connection is left, and the phone has to find this Mac again. Repeated while that lasts.
+    var onLost: () -> Void = {}
+    /// How long the phone has to come back, in seconds.
+    var patience = 120.0
 
-    private let id: Data, key: Data, size: UInt64, job: Job
+    private final class Part {
+        let from: UInt64, size: UInt64, turn = DispatchSemaphore(value: 1)
+        var moved: UInt64 = 0, connection: Int32 = -1, complete = false, told = false
+        init(from: UInt64, size: UInt64) { self.from = from; self.size = size }
+    }
+
+    private let id: Data, key: Data, size: UInt64, job: Job, given: (Int32, UInt16)?
     private let lock = NSLock()
-    private var connection: Int32 = -1, hasStarted = false, cancelled = false, strangers = 0
+    private var parts: [Part] = [], strangers = 0
+    private var hasStarted = false, ended = false, failed = false, alive = Date()
 
-    init(id: Data, key: Data, size: UInt64, job: Job) {
-        self.id = id; self.key = key; self.size = size; self.job = job
+    /// `listener` is one that is used for several files in a row; it stays open.
+    init(id: Data, key: Data, size: UInt64, job: Job, listener: (Int32, UInt16)? = nil) {
+        self.id = id; self.key = key; self.size = size; self.job = job; given = listener
     }
 
     /// True once the phone has connected and proved that it has the key.
     var started: Bool { lock.withLock { hasStarted } }
 
-    private func derive(_ what: String) -> Data { Link.hkdf(key, salt: id, info: "relay file " + what) }
+    func cancel() { end(Problem.cancelled) }
 
-    func cancel() {
-        lock.withLock {
-            cancelled = true
-            if connection >= 0 { shutdown(connection, SHUT_RDWR) }
+    /// The phone said over another way that it has the whole file.
+    func confirmed() { end(nil) }
+
+    private func end(_ problem: Error?) {
+        let first = lock.withLock { () -> Bool in
+            if ended { return false }
+            ended = true
+            failed = problem != nil
+            alive = Date()
+            if failed { for p in parts where p.connection >= 0 { shutdown(p.connection, SHUT_RDWR) } }
+            return true
         }
+        if first { onEnd(problem) }
     }
 
     func listen(ready: @escaping (UInt16) -> Void) {
-        thread { [self] in
-            let listener = socket(AF_INET, SOCK_STREAM, 0)
-            var address = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
-            address.sin_family = sa_family_t(AF_INET)
-            let ok = withUnsafeMutablePointer(to: &address) {
-                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                    bind(listener, $0, length) == 0 && Darwin.listen(listener, 8) == 0 && getsockname(listener, $0, &length) == 0
+        Wire.thread { [self] in
+            guard let (listener, port) = given ?? Wire.listen() else { return end(Problem.cannotListen) }
+            // Keeps macOS from slowing Relay down in the background, or going to sleep, in the middle of a file.
+            var activity: NSObjectProtocol?
+            var lastTold = Date()
+            ready(port)
+            while true {
+                let (over, away, quiet) = lock.withLock { () -> (Bool, Bool, Double) in
+                    let quiet = Date().timeIntervalSince(alive)
+                    // After the end, a phone that missed the last answer may ask for it again.
+                    let answered = failed || parts.allSatisfy(\.told) || quiet > 5
+                    return (ended && answered, (hasStarted || given != nil) && !ended && parts.allSatisfy { $0.connection < 0 }, quiet)
                 }
-            }
-            guard listener >= 0, ok else {
-                if listener >= 0 { close(listener) }
-                return onEnd(Problem.cannotListen)
-            }
-            ready(UInt16(bigEndian: address.sin_port))
-            while !lock.withLock({ hasStarted || cancelled }) {
+                if over { break }
+                if started, activity == nil {
+                    activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Sending or receiving a file")
+                }
+                if away {
+                    if quiet > patience { end(Problem.lost); break }
+                    if quiet > 1, Date().timeIntervalSince(lastTold) > 3 { lastTold = Date(); onLost() }
+                }
                 var p = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
-                guard poll(&p, 1, 200) > 0 else { continue }
+                guard poll(&p, 1, 100) > 0 else { continue }
+                // With a shared listener, a connection after the end is for the next file.
+                if given != nil, lock.withLock({ ended && (failed || parts.allSatisfy(\.told)) }) { break }
                 let c = accept(listener, nil, nil)
                 guard c >= 0 else { continue }
-                if lock.withLock({ strangers >= 8 }) { close(c); continue }
-                lock.withLock { strangers += 1 }
-                thread { [self] in greet(c) }
+                guard lock.withLock({ if strangers >= 12 { return false }; strangers += 1; return true }) else { close(c); continue }
+                Wire.thread { [self] in
+                    greet(c)
+                    close(c)
+                }
             }
-            close(listener)
-            if !started { onEnd(Problem.cancelled) }
+            if given == nil { close(listener) }
+            if let activity { ProcessInfo.processInfo.endActivity(activity) }
         }
     }
 
-    private func thread(_ work: @escaping () -> Void) {
-        let t = Thread(block: work)
-        t.qualityOfService = .userInitiated
-        t.start()
-    }
+    private func derive(_ what: String, _ more: Data = Data()) -> Data { Link.hkdf(key, salt: id + more, info: "relay file " + what) }
 
-    /// Anyone on the network can connect, so nothing happens until the first bytes prove it is the phone.
+    /// Anyone on the network can connect, so nothing happens until the first bytes prove it is the phone:
+    /// `nonce 8 | part 1 | parts 1 | offset 8 | proof 32`. The answer is `offset 8 | proof 32`.
     private func greet(_ c: Int32) {
-        set(c, SOL_SOCKET, SO_NOSIGPIPE, Int32(1))
-        set(c, IPPROTO_TCP, TCP_NODELAY, Int32(1))
-        limit(c, seconds: 5)
-        let secret = SymmetricKey(data: key)
-        let known = (try? read(c, 32)).map {
-            HMAC<SHA256>.isValidAuthenticationCode(HMAC<SHA256>.authenticationCode(for: derive("token"), using: secret), authenticating: $0, using: secret)
-        } ?? false
-        let first = lock.withLock { () -> Bool in
-            strangers -= 1
-            guard known, !hasStarted, !cancelled else { return false }
-            hasStarted = true
-            connection = c
-            return true
+        Wire.prepare(c, seconds: 5)
+        let hello = try? Wire.read(c, 50)
+        lock.withLock { strangers -= 1 }
+        guard let hello, HMAC<SHA256>.isValidAuthenticationCode(hello.suffix(32), authenticating: hello.prefix(18), using: SymmetricKey(data: derive("hello")))
+        else { return }
+        let nonce = Data(hello.prefix(8)), index = Int(hello[8]), count = Int(hello[9]), offset = Link.uint64(hello[10..<18])
+        let part = lock.withLock { () -> Part? in
+            if parts.isEmpty, (1...8).contains(count) { parts = FileServer.split(size, count).map { Part(from: $0, size: $1) } }
+            guard !failed, parts.count == count, index < count else { return nil }
+            // The phone gave up on the earlier connection of this part, even if this Mac has not noticed.
+            if parts[index].connection >= 0 { shutdown(parts[index].connection, SHUT_RDWR) }
+            return parts[index]
         }
-        guard first else { close(c); return }
-        limit(c, seconds: 30) // gives up when nothing moves for that long
-        // Keeps macOS from slowing Relay down in the background, or going to sleep, in the middle of a file.
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Sending or receiving a file")
-        var problem: Error?
+        guard let part else { return }
+        part.turn.wait()
+        defer { part.turn.signal() }
+        guard lock.withLock({
+            if failed { return false }
+            part.connection = c
+            hasStarted = true
+            alive = Date()
+            return true
+        }) else { return }
+        defer { lock.withLock { part.connection = -1 } }
+        Wire.limit(c, seconds: 10) // when nothing moves for that long, the phone connects again
+        let own = nonce + Data([UInt8(index)])
         do {
+            if case .send = job, count != 1 || offset > size { throw Problem.badData }
+            if case .receive = job {} else { part.moved = offset }
+            let at = Link.bytes(part.moved)
+            try Wire.write(c, at + Data(HMAC<SHA256>.authenticationCode(for: nonce + at, using: SymmetricKey(data: derive("reply")))))
             switch job {
-            case .send(let file): try send(file, c)
-            case .receive(let file, let save): try receive(file, c, save)
+            case .send(let file): try send(file, part, c, own)
+            case .receive(let file, let save): try receive(file, part, c, own, save)
             }
-        } catch { problem = error }
-        ProcessInfo.processInfo.endActivity(activity)
-        lock.withLock { connection = -1 }
-        close(c)
-        onEnd(problem)
+        } catch Problem.lost {
+            lock.withLock { alive = Date() }
+        } catch { end(error) }
     }
 
-    private func send(_ file: FileHandle, _ c: Int32) throws {
-        let key = SymmetricKey(data: derive("data"))
-        var sent: UInt64 = 0, counter: UInt64 = 0
+    /// Where each part starts and how long it is. All but the last are whole blocks.
+    static func split(_ size: UInt64, _ count: Int) -> [(UInt64, UInt64)] {
+        let block = UInt64(chunk), each = (size / UInt64(count) + block - 1) / block * block
+        return (0..<UInt64(count)).map { n in
+            let from = min(size, n * each)
+            return (from, n == UInt64(count) - 1 ? size - from : min(size, from + each) - from)
+        }
+    }
+
+    private func moved(_ part: Part, _ bytes: UInt64) {
+        let all = lock.withLock { () -> UInt64 in
+            part.moved = bytes
+            alive = Date()
+            return parts.reduce(0) { $0 + $1.moved }
+        }
+        onProgress(all)
+    }
+
+    private func send(_ file: FileHandle, _ part: Part, _ c: Int32, _ own: Data) throws {
+        let key = SymmetricKey(data: derive("data", own))
+        var sent = part.moved, counter: UInt64 = 0
+        try file.seek(toOffset: sent)
         repeat {
             try autoreleasepool {
                 let want = Int(min(UInt64(FileServer.chunk), size - sent))
@@ -113,66 +171,47 @@ final class FileServer {
                 sent += UInt64(want)
                 let box = try AES.GCM.seal(Data([sent == size ? 1 : 0]) + data, using: key, nonce: Link.nonce(counter))
                 counter += 1
-                try write(c, Link.bytes(UInt32(box.ciphertext.count + 16)) + box.ciphertext + box.tag)
-                onProgress(sent)
+                try Wire.write(c, Link.bytes(UInt32(box.ciphertext.count + 16)) + box.ciphertext + box.tag)
+                moved(part, sent)
             }
         } while sent < size
-        guard try read(c, 32) == derive("done") else { throw Problem.lost }
+        Wire.limit(c, seconds: 30) // the phone is saving
+        guard try Wire.read(c, 32) == derive("done", own) else { throw Problem.badData }
+        lock.withLock { part.told = true }
+        end(nil)
     }
 
-    private func receive(_ file: FileHandle, _ c: Int32, _ save: () throws -> Void) throws {
-        let key = SymmetricKey(data: derive("data"))
-        var got: UInt64 = 0, counter: UInt64 = 0, last = false
+    private func receive(_ file: FileHandle, _ part: Part, _ c: Int32, _ own: Data, _ save: () throws -> Void) throws {
+        let key = SymmetricKey(data: derive("data", own))
+        var got = part.moved, counter: UInt64 = 0, last = false
         while !last {
             try autoreleasepool {
-                let n = Int(Link.uint64(try read(c, 4)))
+                let n = Int(Link.uint64(try Wire.read(c, 4)))
                 guard n >= 17, n <= FileServer.chunk + 17 else { throw Problem.badData }
-                let sealed = try read(c, n)
+                let sealed = try Wire.read(c, n)
                 let box = try AES.GCM.SealedBox(nonce: Link.nonce(counter), ciphertext: sealed.dropLast(16), tag: sealed.suffix(16))
                 let plain = try AES.GCM.open(box, using: key)
                 counter += 1
-                got += UInt64(plain.count - 1)
                 last = plain.first == 1
-                guard got <= size, !last || got == size else { throw Problem.badData }
-                try file.write(contentsOf: plain.dropFirst())
-                onProgress(got)
+                let end = got + UInt64(plain.count - 1)
+                guard end <= part.size, !last || end == part.size else { throw Problem.badData }
+                if plain.count > 1 { try Wire.store(plain.dropFirst(), in: file.fileDescriptor, at: part.from + got) }
+                got = end
+                moved(part, got)
             }
         }
-        try save()
-        try write(c, derive("done"))
-    }
-
-    // MARK: Sockets
-
-    private func set<T: BitwiseCopyable>(_ c: Int32, _ level: Int32, _ option: Int32, _ value: T) {
-        var v = value
-        setsockopt(c, level, option, &v, socklen_t(MemoryLayout<T>.size))
-    }
-
-    private func limit(_ c: Int32, seconds: Int) {
-        set(c, SOL_SOCKET, SO_RCVTIMEO, timeval(tv_sec: seconds, tv_usec: 0))
-        set(c, SOL_SOCKET, SO_SNDTIMEO, timeval(tv_sec: seconds, tv_usec: 0))
-    }
-
-    private func read(_ c: Int32, _ count: Int) throws -> Data {
-        var data = Data(count: count), at = 0
-        while at < count {
-            let n = data.withUnsafeMutableBytes { recv(c, $0.baseAddress! + at, count - at, 0) }
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { throw Problem.lost }
-            at += n
+        // Whoever completes the last part saves the file, before telling the phone.
+        let whole = lock.withLock { () -> Bool in
+            let already = part.complete
+            part.complete = true
+            return !already && parts.allSatisfy(\.complete)
         }
-        return data
-    }
-
-    private func write(_ c: Int32, _ data: Data) throws {
-        var at = 0
-        while at < data.count {
-            let n = data.withUnsafeBytes { Darwin.send(c, $0.baseAddress! + at, data.count - at, 0) }
-            if n < 0, errno == EINTR { continue }
-            guard n > 0 else { throw Problem.lost }
-            at += n
+        if whole {
+            try save()
+            end(nil)
         }
+        try Wire.write(c, derive("done", own))
+        lock.withLock { part.told = true }
     }
 
     /// A file name that can't point anywhere else or hide itself.
@@ -183,5 +222,78 @@ final class FileServer {
         guard name.count > 120 else { return name.isEmpty ? "File" : name }
         let end = (name as NSString).pathExtension
         return end.isEmpty || end.count > 11 ? String(name.prefix(120)) : String(name.prefix(119 - end.count)) + "." + end
+    }
+}
+
+/// Plain sockets.
+enum Wire {
+    static func thread(_ work: @escaping () -> Void) {
+        let t = Thread(block: work)
+        t.qualityOfService = .userInitiated
+        t.start()
+    }
+
+    /// A listening socket on a free port.
+    static func listen() -> (Int32, UInt16)? {
+        let listener = socket(AF_INET, SOCK_STREAM, 0)
+        guard listener >= 0 else { return nil }
+        var address = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        address.sin_family = sa_family_t(AF_INET)
+        let ok = withUnsafeMutablePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(listener, $0, length) == 0 && Darwin.listen(listener, 8) == 0 && getsockname(listener, $0, &length) == 0
+            }
+        }
+        guard ok else { close(listener); return nil }
+        return (listener, UInt16(bigEndian: address.sin_port))
+    }
+
+    static func prepare(_ c: Int32, seconds: Int) {
+        set(c, SOL_SOCKET, SO_NOSIGPIPE, Int32(1))
+        set(c, IPPROTO_TCP, TCP_NODELAY, Int32(1))
+        limit(c, seconds: seconds)
+    }
+
+    static func set<T: BitwiseCopyable>(_ c: Int32, _ level: Int32, _ option: Int32, _ value: T) {
+        var v = value
+        setsockopt(c, level, option, &v, socklen_t(MemoryLayout<T>.size))
+    }
+
+    static func limit(_ c: Int32, seconds: Int) {
+        set(c, SOL_SOCKET, SO_RCVTIMEO, timeval(tv_sec: seconds, tv_usec: 0))
+        set(c, SOL_SOCKET, SO_SNDTIMEO, timeval(tv_sec: seconds, tv_usec: 0))
+    }
+
+    static func read(_ c: Int32, _ count: Int) throws -> Data {
+        var data = Data(count: count), at = 0
+        while at < count {
+            let n = data.withUnsafeMutableBytes { recv(c, $0.baseAddress! + at, count - at, 0) }
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { throw FileServer.Problem.lost }
+            at += n
+        }
+        return data
+    }
+
+    static func write(_ c: Int32, _ data: Data) throws {
+        var at = 0
+        while at < data.count {
+            let n = data.withUnsafeBytes { Darwin.send(c, $0.baseAddress! + at, data.count - at, 0) }
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { throw FileServer.Problem.lost }
+            at += n
+        }
+    }
+
+    /// Writes at a place in a file, so that several parts can arrive at once.
+    static func store(_ data: Data, in file: Int32, at offset: UInt64) throws {
+        let bytes = Data(data)
+        var at = 0
+        while at < bytes.count {
+            let n = bytes.withUnsafeBytes { pwrite(file, $0.baseAddress! + at, bytes.count - at, off_t(offset) + off_t(at)) }
+            if n < 0, errno == EINTR { continue }
+            guard n > 0 else { throw CocoaError(.fileWriteUnknown) }
+            at += n
+        }
     }
 }
