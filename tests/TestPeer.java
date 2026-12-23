@@ -31,6 +31,7 @@ public class TestPeer {
                     NearbyWire.Item f = items.get(i);
                     FileWire one = new FileWire(f.id(), f.key(), f.size(), files::connect, x -> {});
                     one.still = 1000;
+                    one.eager = 4000;
                     one.patience = 5000;
                     try (FileInputStream in = new FileInputStream(w[5 + i])) { if (!one.put(in.getChannel())) throw new IOException("not reached"); }
                 }
@@ -69,6 +70,7 @@ public class TestPeer {
                     if (w[4].equals("fail")) { g.failed(); break; }
                     FileWire one = new FileWire(f.id(), f.key(), f.size(), net::connect, x -> {});
                     one.still = 1000;
+                    one.eager = 4000;
                     one.patience = 5000;
                     try (OutputStream o = new FileOutputStream(new File(w[5], f.name()))) { if (!one.get(o, o::close)) throw new IOException("not reached"); }
                     g.saved(f.id());
@@ -78,11 +80,12 @@ public class TestPeer {
         } catch (Exception e) { out.println("ERR"); }
     }
 
-    /** A network that is good, or cuts or freezes every connection after about 3 MB (or, as in “cut:90”, 90 MB). */
+    /** A network that is good, or takes a while to work (“late”), or cuts or freezes every connection after about 3 MB (or, as in “cut:90”, 90 MB). */
     static final class Network implements Closeable {
         final int port;
         final String kind;
         int connections;
+        final java.util.List<Thread> passing = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
         final java.util.List<Closeable> open = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
         final long most;
@@ -97,7 +100,10 @@ public class TestPeer {
         synchronized java.net.Socket connect() throws IOException {
             connections++;
             if (kind.equals("nowhere")) return null;
-            if (kind.equals("good")) return new java.net.Socket("127.0.0.1", port);
+            // Nothing answers, then the Mac refuses, then it works, for every file.
+            if (kind.equals("late") && connections % 3 == 1) return null;
+            if (kind.equals("late") && connections % 3 == 2) throw new java.net.ConnectException("refused");
+            if (kind.equals("good") || kind.equals("late")) return new java.net.Socket("127.0.0.1", port);
             java.net.ServerSocket door = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress());
             java.net.Socket phone = new java.net.Socket(door.getInetAddress(), door.getLocalPort()), side = door.accept();
             door.close();
@@ -124,10 +130,15 @@ public class TestPeer {
                 try { from.close(); to.close(); } catch (IOException ignored) {}
             });
             t.setDaemon(true);
+            passing.add(t);
             t.start();
         }
 
-        public void close() throws IOException { for (Closeable c : open.toArray(new Closeable[0])) c.close(); }
+        /** As in a real network, what was sent before the end still arrives. */
+        public void close() throws IOException {
+            try { for (Thread t : passing.toArray(new Thread[0])) t.join(1000); } catch (InterruptedException ignored) {}
+            for (Closeable c : open.toArray(new Closeable[0])) c.close();
+        }
     }
 
     public static void main(String[] a) throws Exception {

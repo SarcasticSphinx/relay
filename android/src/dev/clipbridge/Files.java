@@ -290,6 +290,7 @@ final class Files {
         f.port = port;
         f.addresses = addresses;
         f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
+        if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no Bluetooth to fall back on
         sending.execute(() -> {
             boolean connected;
             try (Awake awake = new Awake(); FileInputStream in = new FileInputStream(f.source.getFileDescriptor())) {
@@ -404,6 +405,7 @@ final class Files {
         f.busy = true;
         f.started = System.currentTimeMillis();
         f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
+        if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no Bluetooth to fall back on
         show(f);
         receiving.execute(() -> {
             try (Awake awake = new Awake()) {

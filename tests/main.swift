@@ -255,6 +255,7 @@ check("both screens show the same code", asked.first.map { "NCODE " + $0.code } 
 check("the Mac's user sees who and how much", asked.first?.phone == "Sam's Pixel" && asked.first?.count == 2 && asked.first?.size == 30_000_006)
 check("accepting once keeps no key", kept.isEmpty && !v.contains { $0.hasPrefix("KEEP") })
 v = visit(network: "cut"); check("a nearby phone's files survive lost connections", v.last == "OK" && arrived())
+v = visit(network: "late"); check("a nearby phone's files arrive although every start fails at first", v.last == "OK" && arrived())
 answerWith = .always; v = visit()
 let keepKey = String(v.first { $0.hasPrefix("KEEP") }?.dropFirst(5) ?? "-")
 check("an always accepted phone keeps a key", v.last == "OK" && arrived() && kept.count == 1 && kept.values.first.map(hex) == keepKey)
@@ -274,7 +275,7 @@ respond = false; v = visit(); check("no answer counts as no", v.contains("ANSWER
 answerWith = .decline; v = visit(); check("a declined phone is told", v.contains("ANSWER 3") && inbox.isEmpty)
 v = visit(); check("and can't ask again right away", v.contains("ANSWER 5") && asked.isEmpty)
 nearby.stop(); RunLoop.main.run(until: Date().addingTimeInterval(0.6)); check("a stopped Mac takes nothing", visit().last == "ERR")
-check("no unfinished files are left", (try! FileManager.default.contentsOfDirectory(atPath: folder.path)).filter { $0.hasPrefix("in-") }.count == 10)
+check("no unfinished files are left", (try! FileManager.default.contentsOfDirectory(atPath: folder.path)).filter { $0.hasPrefix("in-") }.count == 12)
 }
 
 if runs("to phones") {
@@ -314,7 +315,7 @@ check("both screens show the same code there, too", codeHere.map { "NCODE " + $0
 check("the phone's user sees who and how much", said[1] == "OFFER 2 30000006 Sam’s Mac".replacingOccurrences(of: "’", with: "?") || said[1].hasPrefix("OFFER 2 30000006 Sam"))
 check("the Mac shows how much has arrived, up to everything", progress.last == 30_000_006 && zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
 check("a phone that accepts once is not remembered", keptHere == .some(nil))
-for network in ["cut", "freeze"] { check("another phone's files survive a network that is \(network)", deliver(network: network) && whole()) }
+for network in ["cut", "freeze", "late"] { check("another phone's files survive a network that is \(network)", deliver(network: network) && whole()) }
 let empty = folder.appendingPathComponent("empty.txt"); try Data().write(to: empty)
 check("empty files and many files arrive", deliver([empty, two, one1]) && onPhone("empty.txt") == Data() && whole())
 check("a phone can always accept", deliver(answer: 2) && whole())

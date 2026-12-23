@@ -74,6 +74,8 @@ final class FileWire {
     private final LongConsumer progress;
     /** How long to keep trying without anything moving, in ms. */
     long patience = 120_000;
+    /** How long to try to reach the Mac at all, in ms. At least once. */
+    long eager = 0;
     /** How long a connection may stand still, in ms. */
     int still = 10_000;
     private volatile Lane[] lanes = {};
@@ -202,11 +204,13 @@ final class FileWire {
         watch.start();
         List<Thread> others = new ArrayList<>();
         try {
-            Socket first;
-            try {
-                first = connector.connect();
-            } catch (ConnectException e) {
-                first = null;
+            Socket first = null;
+            for (long since = now(); ; sleep(500)) {
+                try {
+                    first = connector.connect();
+                } catch (ConnectException ignored) {
+                }
+                if (first != null || over || now() - since >= eager) break;
             }
             if (first == null) return false;
             reached = true;
