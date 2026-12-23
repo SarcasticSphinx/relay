@@ -9,6 +9,11 @@ final class PairingModel: ObservableObject {
     var answer: (Bool) -> Void = { _ in }
     var close: () -> Void = {}
     var showGuide: () -> Void = {}
+    /// What is left to do once the phone is paired.
+    @Published var inShareMenu = true
+    @Published var clipboardAllowed = true
+    var addToShareMenu: () -> Void = {}
+    var allowClipboard: () -> Void = {}
 }
 
 struct PairingView: View {
@@ -37,13 +42,19 @@ struct PairingView: View {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 44)).foregroundStyle(.green)
                 Text("Connected").font(.title2.bold())
                 Text("Copy on one device and paste on the other. You don’t need to open Relay again.")
+                if !model.clipboardAllowed {
+                    Button("Always allow the clipboard…") { model.allowClipboard() }
+                }
+                if !model.inShareMenu {
+                    Button("Add Relay to the Share menu") { model.addToShareMenu() }
+                }
                 Button("Done") { model.close() }.keyboardShortcut(.defaultAction)
             }
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .padding(28)
-        .frame(width: 400, height: 250)
+        .frame(width: 400, height: 300)
     }
 }
 
@@ -101,10 +112,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         files.send = { [weak self] type, body in self?.link.sendFileMessage(type, body) ?? false }
         files.phoneName = { [weak self] in self?.savedPhoneName ?? "your phone" }
         files.onProblem = { [weak self] in self?.tell($0) }
-        dropTarget.onDrop = { [weak self] in self?.files.share($0) }
+        dropTarget.onDrop = { [weak self] in self?.send($0) }
         dropTarget.attach(to: statusItem)
         NSApp.servicesProvider = self
         NSUpdateDynamicServices()
+        ShareMenu.refresh()
         bluetooth.onPowerChanged = { [weak self] in self?.stateChanged() }
         clipboard.onCopy = { [weak self] text in
             log.notice("copied on Mac: \(text.count) characters")
@@ -124,6 +136,18 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if pairingKey == nil { showPairing() }
     }
 
+    /// Gives the phone up to 10 seconds to connect, for example when sharing has just started Relay.
+    private func send(_ urls: [URL], attempts: Int = 40) {
+        guard pairingKey != nil, !link.secure, attempts > 0 else { return files.share(urls) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self.send(urls, attempts: attempts - 1) }
+    }
+
+    /// Files from the Share menu.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        log.notice("files from the Share menu: \(urls.count)")
+        send(urls)
+    }
+
     /// Opening the app again from Applications or Spotlight: pair if needed, otherwise show the menu.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if pairingKey == nil || pairing { showPairing() } else { statusItem.button?.performClick(nil) }
@@ -140,13 +164,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     // MARK: Pairing window
 
+    /// What the “Connected” screen still offers. Also checked when the user comes back from System Settings.
+    private func updateRemaining() {
+        model.clipboardAllowed = clipboard.alwaysAllowed
+        ShareMenu.refresh { [weak self] in self?.model.inShareMenu = ShareMenu.isOn }
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) { if pairing { updateRemaining() } }
+
     @objc private func showPairing() {
         if window == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Pair with phone"
             w.contentView = NSHostingView(rootView: PairingView(model: model))
             w.isReleasedWhenClosed = false
-            w.setContentSize(NSSize(width: 400, height: 250))
+            w.setContentSize(NSSize(width: 400, height: 300))
             w.center()
             w.delegate = self
             window = w
@@ -156,6 +188,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         default: model.phase = .waiting
         }
         model.showGuide = { [weak self] in self?.showGuide() }
+        model.addToShareMenu = { [weak self] in self?.addToShareMenu() }
+        model.allowClipboard = { [weak self] in self?.openClipboardSettings() }
+        updateRemaining()
         model.close = { [weak self] in self?.window?.close() }
         model.answer = { [weak self] matches in
             self?.model.phase = matches ? .confirming : .waiting
@@ -293,7 +328,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     private var menuOpen = false
     func menuWillOpen(_ menu: NSMenu) { menuOpen = true }
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false }
+    func menuDidClose(_ menu: NSMenu) { menuOpen = false; ShareMenu.refresh() }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
@@ -305,6 +340,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         for line in files.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
         if !files.activity.isEmpty { add(menu, "Cancel", #selector(cancelFiles)) }
         if link.secure { add(menu, "Send files…", #selector(chooseFiles)) }
+        if !ShareMenu.isOn { add(menu, "Add to Share menu", #selector(addToShareMenu)) }
         if pairingKey != nil, !clipboard.alwaysAllowed {
             add(menu, "Allow clipboard access…", #selector(openClipboardSettings))
         }
@@ -325,6 +361,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return item
     }
 
+    @objc private func addToShareMenu() { ShareMenu.turnOn { [weak self] in self?.model.inShareMenu = ShareMenu.isOn } }
+
     @objc private func cancelFiles() { files.cancelAll() }
 
     @objc private func chooseFiles() {
@@ -333,14 +371,14 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         panel.prompt = "Send"
         panel.message = "Choose files to send to \(savedPhoneName)"
         NSApp.activate()
-        if panel.runModal() == .OK { files.share(panel.urls) }
+        if panel.runModal() == .OK { send(panel.urls) }
     }
 
     /// “Send with Relay” when right-clicking files in Finder.
     @objc func sendFiles(_ pasteboard: NSPasteboard, userData: String, error: AutoreleasingUnsafeMutablePointer<NSString>) {
         let urls = DropTarget.files(on: pasteboard)
         log.notice("files from Finder: \(urls.count)")
-        files.share(urls)
+        send(urls)
     }
 
     private func tell(_ problem: String) {

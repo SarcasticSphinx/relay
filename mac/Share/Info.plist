@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.clipbridge.mac.share</string>
+<key>CFBundleName</key><string>Relay</string>
+<key>CFBundleDisplayName</key><string>Relay</string>
+<key>CFBundleExecutable</key><string>Share</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundlePackageType</key><string>XPC!</string>
+<key>CFBundleShortVersionString</key><string>2.4</string>
+<key>CFBundleVersion</key><string>10</string>
+<key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>NSExtension</key><dict>
+<key>NSExtensionPointIdentifier</key><string>com.apple.share-services</string>
+<key>NSExtensionPrincipalClass</key><string>ShareController</string>
+<key>NSExtensionAttributes</key><dict><key>NSExtensionActivationRule</key><dict>
+<key>NSExtensionActivationSupportsFileWithMaxCount</key><integer>100</integer>
+<key>NSExtensionActivationSupportsImageWithMaxCount</key><integer>100</integer>
+<key>NSExtensionActivationSupportsMovieWithMaxCount</key><integer>100</integer>
+</dict></dict>
+</dict></dict></plist>

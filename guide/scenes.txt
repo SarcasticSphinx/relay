@@ -142,3 +142,16 @@ line 3 primary 216 82 222 88 216 94
 rect 243 43 42 22 11 primary
 dot 252 54 5 onprimary
 rect 260 52.5 18 3 1.5 onprimary
+scene sharemenu
+rect 84 20 152 140 14 bar
+rect 96 31 18 22 3 screen
+left 121 38 9.5 ink Holiday.pdf
+rect 121 46 44 4 2 soft
+line 1 soft 96 62 224 62
+dot 105 78 8 soft
+left 121 78 11 ink AirDrop
+rect 91 92 138 25 8 primary
+use relay 97 96.5 0.8
+left 121 104.5 11 onprimary Relay
+dot 105 131 8 soft
+rect 121 128 48 6 3 soft

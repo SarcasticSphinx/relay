@@ -6,7 +6,7 @@ phone|restricted|If the setting is restricted|Go to Settings > Apps > Relay, tap
 phone|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on this phone and the pairing window open on the Mac.
 phone|code|Compare the codes|The same six digits appear on both. If they match, choose It matches on each one.
 phone|copy|Copy and paste|Copy text on one and paste it on the other. You can close Relay. They reconnect by themselves when both are on and nearby.
-phone|files|Send files|Choose Share, then Relay. Files go to the Mac’s Downloads. From the Mac, drop a file on Relay’s icon in the menu bar. It waits until this phone is unlocked.
+phone|files|Send files|Choose Share, then Relay. Files go to the Mac’s Downloads. From the Mac, choose Share, then Relay, or drop a file on Relay’s icon. It waits until this phone is unlocked.
 mac|cable|Install Relay on your phone|Relay Guide.pdf, which came with this app, shows how to install Relay for Android.apk.
 mac|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Choose Relay and turn it on.
 mac|restricted|If the setting is restricted|On the phone, go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
@@ -14,4 +14,5 @@ mac|open|Open the pairing window|Click Relay’s icon in the menu bar and choose
 mac|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on the phone and the pairing window open here.
 mac|code|Compare the codes|The same six digits appear on both. If they match, choose It matches on each one.
 mac|copy|Copy and paste|Copy text on one and paste it on the other. They reconnect by themselves when both are on and nearby.
-mac|files|Send files|Drop a file on Relay’s icon in the menu bar, or right-click it and choose Send with Relay. It goes to the phone’s Downloads once the phone is unlocked.
+mac|sharemenu|Add Relay to the Share menu|Click Relay’s icon in the menu bar and choose Add to Share menu. Relay then appears in the list with AirDrop.
+mac|files|Send files|Right-click a file, choose Share, then Relay, or drop it on Relay’s icon. It goes to the phone’s Downloads once the phone is unlocked. If macOS asks about Downloads or incoming connections, click Allow.

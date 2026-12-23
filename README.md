@@ -4,7 +4,7 @@ Copy on your Mac and paste on your Android phone, or the other way around. Relay
 an account or a server.
 
 - **Clipboard:** text and screenshots, in both directions, over Bluetooth.
-- **Files:** drop a file on Relay’s menu bar icon, or choose Share > Relay on the phone. It arrives in Downloads with nothing to
+- **Files:** choose Share > Relay on either device, or drop a file on Relay’s menu bar icon. It arrives in Downloads with nothing to
   accept, over your own Wi-Fi. Files up to 3 MB also work without Wi-Fi.
 - **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
 - **Phone:** see its battery level on the Mac, and make it ring.
