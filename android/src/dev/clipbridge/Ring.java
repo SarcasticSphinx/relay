@@ -3,6 +3,7 @@ package dev.clipbridge;
 import android.accessibilityservice.AccessibilityService;
 import android.animation.ValueAnimator;
 import android.app.Notification;
+import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.res.Configuration;
@@ -243,6 +244,12 @@ final class Ring {
         @Override public float progress() {
             return -1;
         }
+
+        @Override public String linkSays() {
+            return null;
+        }
+
+        @Override public void follow() {}
 
         @Override public float[] notes(float dt) {
             return null;
@@ -821,6 +828,23 @@ final class Ring {
 
         @Override public int icon() {
             return R.drawable.ic_ring_note;
+        }
+
+        @Override public String linkSays() {
+            return "Open " + title() + " in Spotify";
+        }
+
+        /** Opens the page of the song that plays, like Spotify's notification. The link of its session leads to its home page. */
+        @Override public void follow() {
+            PendingIntent playing = CodeListener.instance == null ? null : CodeListener.instance.link(SPOTIFY);
+            if (playing == null) playing = player.getSessionActivity();
+            if (playing == null) return;
+            try {
+                playing.send(service, 0, null, null, null, null, ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+            } catch (PendingIntent.CanceledException e) {
+                Log.i(PhoneLink.TAG, "Spotify took its link back");
+            }
         }
 
         @Override public float progress() {

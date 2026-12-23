@@ -29,6 +29,7 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.RoundedCorner;
 import android.view.VelocityTracker;
+import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityManager;
@@ -73,6 +74,11 @@ final class Large extends FrameLayout {
 
         void press(int i);
 
+        /** What a tap on the picture and the words opens, for TalkBack; null for nothing. */
+        String linkSays();
+
+        void follow();
+
         long next();
     }
 
@@ -88,6 +94,8 @@ final class Large extends FrameLayout {
     private final Ui ui;
     private final Runnable gone;
     private final ImageButton[] buttons = new ImageButton[3];
+    /** Over the picture and the words, which are only drawn. */
+    private final View link;
     private final int[] icons = new int[3], colors = new int[3];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG), art = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG), small = new Paint(art);
     private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -96,7 +104,7 @@ final class Large extends FrameLayout {
     private final boolean bar;
     /** The picture on the card, and how much of it can be seen: it comes in softly when it arrives after its song. */
     private Bitmap picture;
-    private float seen;
+    private float seen, valueWide;
     private LinearGradient shade;
     private int margin, top, height, corner, camera;
     private float open, turned;
@@ -131,6 +139,18 @@ final class Large extends FrameLayout {
             });
             addView(b, new LayoutParams(ui.dp(BUTTON), ui.dp(BUTTON)));
         }
+        link = new View(service);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setCornerRadius(ui.dp(14));
+        shape.setColor(-1);
+        link.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, shape));
+        link.setVisibility(GONE);
+        link.setOnClickListener(v -> {
+            if (closing) return;
+            content.follow();
+            leave();
+        });
+        addView(link, new LayoutParams(0, 0));
         refresh();
         setContentDescription(content.title() + ". " + content.second());
     }
@@ -222,6 +242,9 @@ final class Large extends FrameLayout {
             b.setBackground(new RippleDrawable(ColorStateList.valueOf(front & 0xFFFFFF | 0x33000000), round(color), round(-1)));
             b.setContentDescription(content.buttonSays(i));
         }
+        String says = content.linkSays();
+        link.setVisibility(says == null ? GONE : VISIBLE);
+        if (!TextUtils.equals(says, link.getContentDescription())) link.setContentDescription(says);
     }
 
     private static GradientDrawable round(int color) {
@@ -373,6 +396,7 @@ final class Large extends FrameLayout {
         }
         c.restore();
         placeButtons(wide, y + height - ui.dp(BUTTON + 18) + drag, visible);
+        placeLink(wide, y + top + drag);
         if (!moving.isRunning() && !closing) {
             if (content.next() == 1 || picture != null && seen < 1) postInvalidateOnAnimation();
             else postInvalidateDelayed(content.next());
@@ -431,6 +455,15 @@ final class Large extends FrameLayout {
         }
     }
 
+    /** From the picture to the end of the words, but not over the time on the right. */
+    private void placeLink(float wide, float y) {
+        float x = (getWidth() - wide) / 2 + ui.dp(SIDE - 6), w = wide - 2 * ui.dp(SIDE) - valueWide;
+        // Not a layout, which would be asked for again in every frame.
+        link.setLeftTopRightBottom(0, 0, Math.max(0, Math.round(w)), ui.dp(58));
+        link.setTranslationX(Math.round(x));
+        link.setTranslationY(Math.round(y - ui.dp(9)));
+    }
+
     private float sp(float v) {
         return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, getResources().getDisplayMetrics());
     }
@@ -463,7 +496,7 @@ final class Large extends FrameLayout {
         text.setTextSize(sp(content.valueSize()));
         text.setColor(TITLE);
         String value = content.value();
-        float used = text.measureText(value);
+        float used = valueWide = text.measureText(value);
         c.drawText(value, right - used, row - (text.ascent() + text.descent()) / 2, text);
         text.setFontFeatureSettings(null);
         for (int i = 0; i < 2; i++) {

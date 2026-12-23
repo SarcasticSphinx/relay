@@ -60,6 +60,19 @@ public class CodeListener extends NotificationListenerService {
         return null;
     }
 
+    /** What a tap on the notification of a player opens, or null. */
+    android.app.PendingIntent link(String app) {
+        try {
+            for (StatusBarNotification n : getActiveNotifications()) {
+                boolean player = n.getNotification().extras.containsKey(Notification.EXTRA_MEDIA_SESSION);
+                if (player && app.equals(n.getPackageName()) && n.getNotification().contentIntent != null) return n.getNotification().contentIntent;
+            }
+        } catch (RuntimeException e) {
+            android.util.Log.i(PhoneLink.TAG, "no link from the notification: " + e);
+        }
+        return null;
+    }
+
     @Override public void onNotificationRemoved(StatusBarNotification gone) {
         if (gone != null && Ring.CLOCK.equals(gone.getPackageName()) && ClipService.instance != null) ClipService.instance.ring.timerGone(gone.getKey());
     }
