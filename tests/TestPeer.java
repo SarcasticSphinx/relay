@@ -122,6 +122,7 @@ public class TestPeer {
         final java.util.List<Closeable> open = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
 
         final long most;
+        volatile boolean greeted;
 
         /** Over this channel instead, if there is one. */
         final Mux air;
@@ -162,13 +163,16 @@ public class TestPeer {
                 byte[] b = new byte[50_000];
                 try {
                     for (int n; (n = from.getInputStream().read(b)) > 0; ) {
+                        if (kind.equals("old") && !greeted && (b[9] & 0x80) != 0) break; // an older Relay on the Mac hangs up
+                        greeted = true;
+                        if (kind.equals("slow")) Thread.sleep(n / 1500);
                         if (left.addAndGet(-n) < 0) {
                             if (kind.equals("freeze")) return; // open, but nothing arrives any more
                             break;
                         }
                         to.getOutputStream().write(b, 0, n);
                     }
-                } catch (IOException ignored) {}
+                } catch (IOException | InterruptedException ignored) {}
                 try { from.close(); to.close(); } catch (IOException ignored) {}
             });
             t.setDaemon(true);
@@ -218,8 +222,15 @@ public class TestPeer {
                     break;
                 case "NAME_OF": out.println("SAFE " + hex.formatHex(FileWire.safeName(new String(hex.parseHex(w[1]), StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8))); break;
                 case "PUT": case "GET": // port, id, key, size, path, how the network behaves
+                    long[] ahead = {0, 0, 0};
+                    boolean put = w[0].equals("PUT");
                     try (Network net = new Network(Integer.parseInt(w[1]), w.length > 6 ? w[6] : "good")) {
-                        FileWire f = new FileWire(hex.parseHex(w[2]), hex.parseHex(w[3]), Long.parseLong(w[4]), net::connect, n -> {});
+                        FileWire f = new FileWire(hex.parseHex(w[2]), hex.parseHex(w[3]), Long.parseLong(w[4]), net::connect, n -> {
+                            // What the phone shows as sent has to be on the Mac.
+                            if (put) ahead[0] = Math.max(ahead[0], n - new java.io.File(w[7]).length());
+                            if (n > ahead[1]) ahead[2]++;
+                            ahead[1] = n;
+                        });
                         f.still = 1000;
                         f.patience = 5000;
                         boolean reached;
@@ -227,6 +238,7 @@ public class TestPeer {
                         else try (OutputStream o = new FileOutputStream(w[5])) { reached = f.get(o, o::close); }
                         out.println(reached ? "OK" : "NONE");
                         out.println("CONNECTIONS " + net.connections);
+                        out.println("SHOWN " + ahead[0] + " " + ahead[1] + " " + ahead[2]);
                     } catch (Exception e) { out.println("ERR"); }
                     break;
                 case "NEARBY": nearby(w, out, hex); break;

@@ -5,10 +5,10 @@ an account or a server.
 
 - **Clipboard:** text and screenshots, in both directions, over Bluetooth.
 - **Files:** choose Share > Relay on either device, or drop a file on Relay’s menu bar icon, and pick where it goes. Your own devices
-  have nothing to accept. Files travel over your own Wi-Fi, arrive in Downloads, and carry on by themselves if the connection drops.
-  Files up to 3 MB also work without Wi-Fi.
-- **Other phones and Macs:** both lists also show other people’s devices with Relay on the same Wi-Fi. Both compare a code, and the
-  receiver accepts, once or always.
+  have nothing to accept. Relay takes the fastest way there is: your Wi-Fi, a direct connection between the two when they share none, or
+  Bluetooth. Files arrive in Downloads, and carry on by themselves if the connection drops.
+- **Other phones and Macs:** both lists also show other people’s devices with Relay nearby. Both compare a code, and the receiver
+  accepts, once or always.
 - **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
 - **Phone:** see its battery level on the Mac, and make it ring.
 

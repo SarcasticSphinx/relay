@@ -10,6 +10,8 @@ final class Sender {
     var ownPhone: () -> (name: String, key: Data, connected: Bool)? = { nil }
     var sendToOwnPhone: (Delivery) -> Void = { _ in }
     var macName: () -> String = { "Mac" }
+    /// Its Bluetooth connection.
+    var ownDevice: () -> UUID? = { nil }
     /// A problem after the window was closed.
     var tell: (String) -> Void = { _ in }
 
@@ -25,6 +27,7 @@ final class Sender {
     init() {
         browser.onChange = { [weak self] in self?.refresh() }
         air.onChange = { [weak self] in self?.refresh() }
+        air.own = { [weak self] in self?.ownDevice() }
     }
 
     /// Those on this network, and those that are only close by.
@@ -357,19 +360,20 @@ private struct DeviceButton: View {
     let device: SendModel.Device, delivery: Delivery?, choose: () -> Void
 
     var body: some View {
-        if let delivery { Watched(device: device, delivery: delivery, choose: choose) } else { Face(device: device, delivery: nil, choose: choose) }
+        if let delivery { Watched(device: device, delivery: delivery, choose: choose) } else { Face(device: device, state: nil, part: 0, choose: choose) }
     }
 
     private struct Watched: View {
         let device: SendModel.Device
         @ObservedObject var delivery: Delivery
         let choose: () -> Void
-        var body: some View { Face(device: device, delivery: delivery, choose: choose) }
+        /// The values themselves, because SwiftUI only draws a face again when one of them is another.
+        var body: some View { Face(device: device, state: delivery.state, part: delivery.part, choose: choose) }
     }
 
     private struct Face: View {
-        let device: SendModel.Device, delivery: Delivery?, choose: () -> Void
-        private var busy: Bool { delivery.map { !$0.isOver } ?? false }
+        let device: SendModel.Device, state: Delivery.State?, part: Double, choose: () -> Void
+        private var busy: Bool { state.map { !$0.isOver } ?? false }
 
         var body: some View {
             Button { if !busy { choose() } } label: {
@@ -399,15 +403,15 @@ private struct DeviceButton: View {
         @ViewBuilder private var ring: some View {
             if busy {
                 Circle().stroke(.quaternary, lineWidth: 4).frame(width: 76, height: 76)
-                if delivery?.state == .moving {
-                    Circle().trim(from: 0, to: delivery?.part ?? 0).stroke(.blue, style: .init(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(-90)).frame(width: 76, height: 76).animation(.linear(duration: 0.15), value: delivery?.part)
+                if state == .moving {
+                    Circle().trim(from: 0, to: part).stroke(.blue, style: .init(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90)).frame(width: 76, height: 76).animation(.linear(duration: 0.15), value: part)
                 } else { Turning() }
             }
         }
 
         @ViewBuilder private var badge: some View {
-            switch delivery?.state {
+            switch state {
             case .sent: Image(systemName: "checkmark.circle.fill").font(.system(size: 22)).foregroundStyle(.white, .green)
             case .failed: Image(systemName: "exclamationmark.circle.fill").font(.system(size: 22)).foregroundStyle(.white, .orange)
             default: EmptyView()
@@ -415,11 +419,11 @@ private struct DeviceButton: View {
         }
 
         private var detail: String {
-            switch delivery?.state {
+            switch state {
             case .connecting: return "Connecting…"
             case .comparing: return "Compare codes"
             case .waiting: return "Waiting…"
-            case .moving: return "\(Int((delivery?.part ?? 0) * 100))%"
+            case .moving: return "\(Int(part * 100))%"
             case .sent: return "Sent"
             case .failed: return "Not sent"
             case .cancelled, nil: return device.detail

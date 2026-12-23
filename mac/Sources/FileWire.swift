@@ -9,7 +9,11 @@ import Foundation
 ///
 /// Plain sockets, because the Network framework reached only a third of their speed over Wi-Fi.
 final class FileServer {
-    static let chunk = 128 * 1024
+    /// The largest block, and the one to start with: over a slow connection, small ones show better how far it is.
+    static let chunk = 128 * 1024, first = 16 * 1024
+    /// In the number of parts: whoever receives says how far it is.
+    private static let tells: UInt8 = 0x80
+    private static let soFar: UInt8 = 1, done: UInt8 = 2
     enum Job { case send(FileHandle), receive(FileHandle, save: () throws -> Void) }
     enum Problem: Error { case badData, lost, cancelled, cannotListen }
 
@@ -25,7 +29,8 @@ final class FileServer {
 
     private final class Part {
         let from: UInt64, size: UInt64, turn = DispatchSemaphore(value: 1)
-        var moved: UInt64 = 0, connection: Int32 = -1, complete = false, told = false
+        /// `there` is how much of what moved has certainly arrived.
+        var moved: UInt64 = 0, there: UInt64 = 0, connection: Int32 = -1, complete = false, told = false
         init(from: UInt64, size: UInt64) { self.from = from; self.size = size }
     }
 
@@ -113,7 +118,7 @@ final class FileServer {
         lock.withLock { strangers -= 1 }
         guard let hello, HMAC<SHA256>.isValidAuthenticationCode(hello.suffix(32), authenticating: hello.prefix(18), using: SymmetricKey(data: derive("hello")))
         else { return }
-        let nonce = Data(hello.prefix(8)), index = Int(hello[8]), count = Int(hello[9]), offset = Link.uint64(hello[10..<18])
+        let nonce = Data(hello.prefix(8)), index = Int(hello[8]), count = Int(hello[9] & ~FileServer.tells), tells = hello[9] & FileServer.tells != 0, offset = Link.uint64(hello[10..<18])
         let part = lock.withLock { () -> Part? in
             if parts.isEmpty, (1...8).contains(count) { parts = FileServer.split(size, count).map { Part(from: $0, size: $1) } }
             guard !failed, parts.count == count, index < count else { return nil }
@@ -136,12 +141,12 @@ final class FileServer {
         let own = nonce + Data([UInt8(index)])
         do {
             if case .send = job, count != 1 || offset > size { throw Problem.badData }
-            if case .receive = job {} else { part.moved = offset }
+            if case .receive = job {} else { part.moved = offset; part.there = offset }
             let at = Link.bytes(part.moved)
             try Wire.write(c, at + Data(HMAC<SHA256>.authenticationCode(for: nonce + at, using: SymmetricKey(data: derive("reply")))))
             switch job {
-            case .send(let file): try send(file, part, c, own)
-            case .receive(let file, let save): try receive(file, part, c, own, save)
+            case .send(let file): try send(file, part, c, own, tells)
+            case .receive(let file, let save): try receive(file, part, c, own, tells, save)
             }
         } catch Problem.lost {
             lock.withLock { alive = Date() }
@@ -157,40 +162,53 @@ final class FileServer {
         }
     }
 
-    private func moved(_ part: Part, _ bytes: UInt64) {
+    private func moved(_ part: Part, _ bytes: UInt64, there: UInt64) {
         let all = lock.withLock { () -> UInt64 in
             part.moved = bytes
+            part.there = min(bytes, max(part.there, there))
             alive = Date()
-            return parts.reduce(0) { $0 + $1.moved }
+            return parts.reduce(0) { $0 + $1.there }
         }
         onProgress(all)
     }
 
-    private func send(_ file: FileHandle, _ part: Part, _ c: Int32, _ own: Data) throws {
+    private func send(_ file: FileHandle, _ part: Part, _ c: Int32, _ own: Data, _ tells: Bool) throws {
         let key = SymmetricKey(data: derive("data", own))
-        var sent = part.moved, counter: UInt64 = 0
+        var sent = part.moved, there = sent, counter: UInt64 = 0, block = FileServer.first
         try file.seek(toOffset: sent)
         repeat {
             try autoreleasepool {
-                let want = Int(min(UInt64(FileServer.chunk), size - sent))
+                let want = Int(min(UInt64(block), size - sent))
                 let data = want == 0 ? Data() : try file.read(upToCount: want) ?? Data()
                 guard data.count == want else { throw Problem.badData }
                 sent += UInt64(want)
                 let box = try AES.GCM.seal(Data([sent == size ? 1 : 0]) + data, using: key, nonce: Link.nonce(counter))
                 counter += 1
+                let since = Date()
                 try Wire.write(c, Link.bytes(UInt32(box.ciphertext.count + 16)) + box.ciphertext + box.tag)
-                moved(part, sent)
+                let took = Date().timeIntervalSince(since)
+                if took < 0.03 { block = min(FileServer.chunk, block * 2) } else if took > 0.25 { block = max(FileServer.first, block / 2) }
+                if !tells { there = sent }
+                while tells, let answer = Wire.waiting(c, 9) {
+                    guard answer[0] == FileServer.soFar else { throw Problem.badData }
+                    there = Link.uint64(answer.dropFirst())
+                }
+                moved(part, sent, there: there)
             }
         } while sent < size
         Wire.limit(c, seconds: 30) // the phone is saving
+        while tells, case let what = try Wire.read(c, 1)[0], what != FileServer.done {
+            guard what == FileServer.soFar else { throw Problem.badData }
+            moved(part, sent, there: Link.uint64(try Wire.read(c, 8)))
+        }
         guard try Wire.read(c, 32) == derive("done", own) else { throw Problem.badData }
         lock.withLock { part.told = true }
         end(nil)
     }
 
-    private func receive(_ file: FileHandle, _ part: Part, _ c: Int32, _ own: Data, _ save: () throws -> Void) throws {
+    private func receive(_ file: FileHandle, _ part: Part, _ c: Int32, _ own: Data, _ tells: Bool, _ save: () throws -> Void) throws {
         let key = SymmetricKey(data: derive("data", own))
-        var got = part.moved, counter: UInt64 = 0, last = false
+        var got = part.moved, counter: UInt64 = 0, last = false, told = Date.distantPast
         while !last {
             try autoreleasepool {
                 let n = Int(Link.uint64(try Wire.read(c, 4)))
@@ -204,7 +222,11 @@ final class FileServer {
                 guard end <= part.size, !last || end == part.size else { throw Problem.badData }
                 if plain.count > 1 { try Wire.store(plain.dropFirst(), in: file.fileDescriptor, at: part.from + got) }
                 got = end
-                moved(part, got)
+                moved(part, got, there: got)
+                if tells, !last, Date().timeIntervalSince(told) > 0.05 {
+                    told = Date()
+                    try Wire.write(c, Data([FileServer.soFar]) + Link.bytes(got))
+                }
             }
         }
         // Whoever completes the last part saves the file, before telling the phone.
@@ -217,7 +239,7 @@ final class FileServer {
             try save()
             end(nil)
         }
-        try Wire.write(c, derive("done", own))
+        try Wire.write(c, (tells ? Data([FileServer.done]) : Data()) + derive("done", own))
         lock.withLock { part.told = true }
     }
 
@@ -280,6 +302,13 @@ enum Wire {
             at += n
         }
         return data
+    }
+
+    /// This many bytes if they have already arrived.
+    static func waiting(_ c: Int32, _ count: Int) -> Data? {
+        var data = Data(count: count)
+        func take(_ flags: Int32) -> Bool { data.withUnsafeMutableBytes { recv(c, $0.baseAddress!, count, flags | MSG_DONTWAIT) } == count }
+        return take(MSG_PEEK) && take(0) ? data : nil
     }
 
     static func write(_ c: Int32, _ data: Data) throws {

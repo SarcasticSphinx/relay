@@ -139,6 +139,7 @@ final class Air {
                 } catch (IOException e) {
                     return;
                 }
+                Log.i(TAG, "a Mac calls over Bluetooth");
                 try {
                     visitor.accept(open(context, s), s.getRemoteDevice().getAddress());
                 } catch (IOException e) {

@@ -1,7 +1,8 @@
 # Relay protocol v1
 
 The phone advertises a Bluetooth LE service. The Mac scans for it, connects, writes to `RX` and is notified on `TX`.
-No internet, server or account is involved. Only files use the shared network, directly between the two.
+No internet, server or account is involved. Files go directly between the two over the fastest way there is: a network they share, one the
+phone makes for them, or Bluetooth.
 
 - Service `7B1E0001-5C0A-4B7E-9D43-C11BB21D6E01`, RX `...0002-...`, TX `...0003-...`
 - Packet: 1 flags byte (1 = first, 2 = last) + data. Packets join into one message of at most 1 MiB.
@@ -31,6 +32,9 @@ Sealed content:
 - `0E | id | result` 1 = saved, 2 = failed or cancelled, 3 = no direct connection, 4 = the phone is locked, 5 = not enough space, 6 = cancelled by
   the user, 7 = the phone is receiving something else and starts this one afterwards
 - `0F | id | bytes` the next part of a file that goes over Bluetooth
+- `10 | id | 1` make a network for this file (Mac → phone), `10 | 0 0 0 0 0` it is no longer needed
+- `11 | id | result` the phone's answer: 0 = made, followed by `name | newline | password`, 1 = not permitted, 2 = Wi-Fi is off, 3 = failed,
+  4 = the phone's hotspot is on
 
 Pictures are compressed files of at most 4 MiB: WebP from the phone, HEIC from the Mac, scaled to at most 5.5 megapixels and
 without the original's metadata. Parts let other messages pass in between. A newer copy on either device stops an unfinished
@@ -51,12 +55,14 @@ parts but the last are equally long and whole blocks of 128 KiB.
 
 Every connection starts the same way. `HMAC x` uses the key HKDF(file key, salt = id, info = `relay file x`).
 1. Phone → Mac `nonce (8) | part (1) | parts (1) | offset (8) | HMAC hello`. The Mac drops every connection that does not start with
-   this. The offset is how much of the part a receiving phone has.
+   this. The offset is how much of the part a receiving phone has. With 128 added to `parts`, the receiver says how far it is, see 4. A Mac
+   with an older Relay hangs up then, and the phone tries again without it.
 2. Mac → phone `offset (8) | HMAC reply`, over the nonce and the offset where both go on.
 3. The sender sends blocks of `length (4) | ciphertext`, AES-256-GCM with a counter. Inside is `1 or 0 | bytes`, at most 128 KiB, where 1
-   marks the last block of the part. A wrong size counts as a failure.
+   marks the last block of the part. Blocks start at 16 KiB and grow while the connection is fast. A wrong size counts as a failure.
 4. The receiver answers with `done` (32 bytes) once it has the part, and for the last part only after saving the file. Only then
-   does the sender report success.
+   does the sender report success. If the phone asked for it in step 1, `2` comes before `done`, and until then the receiver sends
+   `1 | bytes of this part it has (8)`, at most every 50 ms. The sender shows that, and nothing else depends on it.
 
 The keys for steps 3 and 4 are HKDF(file key, salt = id | nonce | part) with `relay file data` and `relay file done`, so every connection
 has its own.
@@ -64,12 +70,21 @@ has its own.
 While the connection is lost the Mac sends `0D` again every few seconds, because its address may have changed. The receiver of a
 file also sends `0E | id | 1` over Bluetooth, in case the last answer was lost.
 
-The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers at first, a file of up to 3 MiB goes over
-Bluetooth in `0F` parts, and a larger one is not sent. A file from the Mac waits while the phone is locked. Names are cleaned of path
+The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers, it says so (`0E | id | 3`). A file of up to 300 KiB
+then goes over Bluetooth in `0F` parts. For a larger one the Mac asks for a network, see below, and says `0D` again once it is in it.
+Without one, the file goes over Bluetooth whatever its size. When a connection that was there does not come back within some 9
+seconds, the Mac asks for a network, too, and the file carries on there. A file from the Mac waits while the phone is locked. Names are cleaned of path
 characters, a taken name gets a number, and 200 MiB of storage always stays free. An unfinished file is deleted.
 
+## A network of the phone's own
+The phone makes a Wi-Fi Direct group and owns it, at 5 GHz if it can. To the Mac it is an ordinary WPA2 network, `DIRECT-xx-Relay`, with a
+random password that only ever travels encrypted. Android always uses 192.168.49.x for it. The phone keeps its own Wi-Fi connection, but the
+Mac leaves its usual network for as long as it takes. 6 seconds after the last file the Mac leaves and forgets the network, returns to its
+usual one, and tells the phone to end it. The phone also ends it by itself after 30 seconds without files. Android lets an app make a
+network only with permission for the precise location and with location turned on. A hotspot is never touched.
+
 ## Files between devices that are not paired
-A phone can send to any Mac with Relay on the same network, and a Mac to any phone. Whoever sends makes the connection, and the
+A phone can send to any Mac with Relay close by, and a Mac to any phone. Whoever sends makes the connection, and the
 receiver's user accepts first.
 
 ### To a Mac
@@ -118,3 +133,18 @@ after the other. On the first connection the phone says `1 | id` when a file is 
 connection, and `2` when it could not save one. `0` from either side means that its user stopped them.
 
 The phone's limits are the same as the Mac's. A file from the paired Mac comes before a question about another one.
+
+### Without a shared network
+For 10 minutes after its user has opened Relay, a device can also be found over Bluetooth: a Mac advertises `7B1E0006-...`, a phone
+`7B1E0005-...`, only while it is unlocked. Both follow the same setting as above. The service has one value to read, `7B1E0007-...`:
+`version 1 | channel (2) | id (8) | paired (8) | name`. The channel is an L2CAP one without Bluetooth's own encryption, because everything that
+matters on it is encrypted already. `id` and `paired` are those announced on a network, and `paired` is zero for a device that has no partner.
+
+The sender opens the channel. On it, several connections share the way: `number (1) | length (2) | bytes`, at most 4096, where length 0 ends
+a connection. Number 0 is the talk above, `RLY1` or `RLP1`, and ends all others with it. The last two steps change:
+
+7. After the names of the files, the phone makes a network with a new password and says `result | name | newline | password`, with the results of
+   `11` above. The Mac joins it and answers `port (2) | addresses`, its IPv4 address there, or none if there is no network or it could not join.
+
+With an address, the files go over that network. Without one, or once the address has not worked for 10 seconds, the phone opens a further
+connection on the channel for each one it needs, with the next number each time. The Mac leads it to the port it named, and to no other.

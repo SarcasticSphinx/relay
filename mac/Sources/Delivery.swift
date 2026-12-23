@@ -9,6 +9,13 @@ final class Delivery: ObservableObject {
         /// Something has to happen on the phone first, for example “Unlock Pixel 8a to start.”
         case waiting(String)
         case moving, sent, cancelled, failed(String)
+
+        var isOver: Bool {
+            switch self {
+            case .sent, .cancelled, .failed: return true
+            default: return false
+            }
+        }
     }
 
     let files: [URL], size: UInt64, phone: String
@@ -39,12 +46,7 @@ final class Delivery: ObservableObject {
 
     var part: Double { size == 0 ? state == .sent ? 1 : 0 : Double(moved) / Double(size) }
 
-    var isOver: Bool {
-        switch state {
-        case .sent, .cancelled, .failed: return true
-        default: return false
-        }
-    }
+    var isOver: Bool { state.isOver }
 
     /// For the menu, for example “Sending film.mp4 to Pixel 8a: 40%”.
     var line: String {

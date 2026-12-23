@@ -25,7 +25,11 @@ import javax.crypto.spec.SecretKeySpec;
  * classes, so it can be tested on the Mac.
  */
 final class FileWire {
-    static final int CHUNK = 128 * 1024;
+    /** The largest block, and the one to start with: over a slow connection, small ones show better how far it is. */
+    static final int CHUNK = 128 * 1024, FIRST = 16 * 1024;
+    /** In the number of parts: whoever receives says how far it is. */
+    private static final int TELLS = 0x80;
+    private static final byte SO_FAR = 1, DONE = 2;
     private static final int PARTS = 3;
     private static final long LARGE = 24 << 20;
 
@@ -55,6 +59,11 @@ final class FileWire {
         final int index, count;
         final long from, size;
         volatile long moved;
+        /** How much of that has certainly arrived. */
+        volatile long there;
+        /** An older Relay on the Mac doesn't know TELLS and hangs up, so the next try does without. */
+        boolean tells = true, met;
+        long told;
         volatile Socket socket;
         volatile boolean done;
         /** While writing: since when. A write that can't go on never ends by itself. */
@@ -129,21 +138,29 @@ final class FileWire {
             byte[] own = greet(lane, 0), data = derive("data", own);
             lane.moved = answer(lane, own);
             if (lane.moved > lane.size) throw new Fatal("bad offset", null);
+            lane.there = lane.moved;
+            DataInputStream in = new DataInputStream(lane.socket.getInputStream());
+            int block = FIRST;
             ByteBuffer plain = ByteBuffer.allocate(1 + CHUNK);
             byte[] packet = new byte[4 + 1 + CHUNK + 16];
             OutputStream out = lane.socket.getOutputStream();
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
             long counter = 0;
             do {
-                int want = (int) Math.min(CHUNK, lane.size - lane.moved);
+                int want = (int) Math.min(block, lane.size - lane.moved);
                 plain.clear().limit(1 + want);
                 plain.put(0, (byte) (lane.moved + want == lane.size ? 1 : 0)).position(1);
                 read(file, plain, lane.from + lane.moved);
                 Crypto.start(cipher, Cipher.ENCRYPT_MODE, data, counter++);
                 int n = cipher.doFinal(plain.array(), 0, 1 + want, packet, 4);
                 ByteBuffer.wrap(packet).putInt(n);
+                long since = now();
                 write(lane, out, packet, 4 + n);
+                if (now() - since < 30) block = Math.min(CHUNK, block * 2);
+                else if (now() - since > 250) block = Math.max(FIRST, block / 2);
                 lane.moved += want;
+                if (!lane.tells) lane.there = lane.moved;
+                else while (in.available() >= 9) if (in.readByte() == SO_FAR) there(lane, in.readLong()); else throw new Fatal("bad answer", null);
                 tell();
             } while (lane.moved < lane.size);
             lane.socket.setSoTimeout(Math.max(30_000, still)); // the Mac is saving
@@ -170,13 +187,18 @@ final class FileWire {
                 last = plain[0] == 1;
                 if (lane.moved + bytes > size || last && lane.moved + bytes != size) throw new Fatal("wrong size", null);
                 local(() -> file.write(plain, 1, bytes));
-                lane.moved += bytes;
+                lane.there = lane.moved += bytes;
                 tell();
+                if (lane.tells && !last && now() - lane.told > 50) {
+                    lane.told = now();
+                    write(lane, lane.socket.getOutputStream(), ByteBuffer.allocate(9).put(SO_FAR).putLong(lane.moved).array(), 9);
+                }
             }
             if (!saved[0]) local(save);
             saved[0] = true;
             try {
-                write(lane, lane.socket.getOutputStream(), derive("done", own), 32);
+                byte[] done = Crypto.concat(lane.tells ? new byte[] {DONE} : new byte[0], derive("done", own));
+                write(lane, lane.socket.getOutputStream(), done, done.length);
             } catch (IOException ignored) {
                 // The file is safe; the caller also tells the Mac another way.
             }
@@ -282,6 +304,7 @@ final class FileWire {
                 lost = e;
             } catch (IOException e) {
                 lost = e;
+                if (!lane.met) lane.tells = !lane.tells;
             } finally {
                 lane.writing = 0;
                 close(lane.socket);
@@ -320,15 +343,20 @@ final class FileWire {
 
     private void tell() {
         long all = 0;
-        for (Lane l : lanes) all += l.moved;
+        for (Lane l : lanes) all += l.there;
         progress.accept(all);
+    }
+
+    /** The Mac says how much of this part it has. */
+    private static void there(Lane lane, long bytes) {
+        lane.there = Math.min(lane.moved, Math.max(lane.there, bytes));
     }
 
     // ---- What goes over them
 
     /** Proves that this phone has the key, and says where to go on. Returns what makes this connection's keys its own. */
     private byte[] greet(Lane lane, long offset) throws IOException, GeneralSecurityException {
-        byte[] nonce = Crypto.random(8), hello = ByteBuffer.allocate(18).put(nonce).put((byte) lane.index).put((byte) lane.count).putLong(offset).array();
+        byte[] nonce = Crypto.random(8), hello = ByteBuffer.allocate(18).put(nonce).put((byte) lane.index).put((byte) (lane.count | (lane.tells ? TELLS : 0))).putLong(offset).array();
         write(lane, lane.socket.getOutputStream(), Crypto.concat(hello, hmac("hello", hello)), 50);
         return Crypto.concat(nonce, new byte[] {(byte) lane.index});
     }
@@ -338,14 +366,22 @@ final class FileWire {
         new DataInputStream(lane.socket.getInputStream()).readFully(a);
         byte[] offset = Arrays.copyOf(a, 8);
         if (!MessageDigest.isEqual(Arrays.copyOfRange(a, 8, 40), hmac("reply", Crypto.concat(Arrays.copyOf(own, 8), offset)))) throw new Fatal("not the Mac", null);
-        met = true;
+        met = lane.met = true;
         return ByteBuffer.wrap(offset).getLong();
     }
 
     private void finish(Lane lane, byte[] own) throws IOException, GeneralSecurityException {
         byte[] done = new byte[32];
-        new DataInputStream(lane.socket.getInputStream()).readFully(done);
+        DataInputStream in = new DataInputStream(lane.socket.getInputStream());
+        for (byte what; lane.tells && (what = in.readByte()) != DONE; ) {
+            if (what != SO_FAR) throw new Fatal("bad answer", null);
+            there(lane, in.readLong());
+            tell();
+        }
+        in.readFully(done);
         if (!MessageDigest.isEqual(done, derive("done", own))) throw new Fatal("the Mac did not save it", null);
+        lane.there = lane.moved;
+        tell();
     }
 
     private static void write(Lane lane, OutputStream out, byte[] b, int n) throws IOException {

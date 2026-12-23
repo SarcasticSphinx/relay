@@ -177,6 +177,8 @@ let folder = FileManager.default.temporaryDirectory.appendingPathComponent("rela
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 let fid = Link.random(4), fkey = Link.random(32), a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
 var connections = 0
+/// What the sender showed as sent: how much of it wasn't there yet at most, what it showed last, and in how many steps.
+var shown = (ahead: 0, last: 0, steps: 0)
 /// Moves a file and returns what each side reported. `change` alters the port, id, key or size the phone uses.
 func transfer(_ content: Data, toMac: Bool, size: Int? = nil, phoneKey: Data? = nil, network: String = "good", before: (UInt16) -> Void = { _ in }) -> (phone: String, mac: Bool, same: Bool) {
     try! content.write(to: a); FileManager.default.createFile(atPath: b.path, contents: nil)
@@ -186,12 +188,19 @@ func transfer(_ content: Data, toMac: Bool, size: Int? = nil, phoneKey: Data? = 
     let ready = DispatchSemaphore(value: 0), over = DispatchSemaphore(value: 0)
     s.onEnd = { macOK = $0 == nil; over.signal() }
     s.patience = 2
+    var mine = (ahead: 0, last: 0, steps: 0)
+    s.onProgress = { n in
+        let there = (try? FileManager.default.attributesOfItem(atPath: b.path)[.size] as? Int) ?? 0
+        mine = (max(mine.ahead, Int(n) - there), Int(n), mine.steps + (Int(n) > mine.last ? 1 : 0))
+    }
     s.listen { port = $0; ready.signal() }
     ready.wait(); before(port)
-    let said = r.command("\(toMac ? "PUT" : "GET") \(port) \(hex(fid)) \(hex(phoneKey ?? fkey)) \(content.count) \((toMac ? a : b).path) \(network)")
-    connections = said.last.map { Int($0.dropFirst(12)) ?? 0 } ?? 0
+    let said = r.command("\(toMac ? "PUT" : "GET") \(port) \(hex(fid)) \(hex(phoneKey ?? fkey)) \(content.count) \((toMac ? a : b).path) \(network) \(b.path)")
+    connections = said.first { $0.hasPrefix("CONNECTIONS") }.map { Int($0.dropFirst(12)) ?? 0 } ?? 0
+    let numbers = said.last.map { $0.split(separator: " ").dropFirst().compactMap { Int($0) } } ?? []
     let phone = said.first ?? "?"
     if over.wait(timeout: .now() + (phoneKey == nil ? 5 : 0.3)) == .timedOut { s.cancel(); over.wait() }
+    shown = !toMac ? mine : numbers.count == 3 ? (numbers[0], numbers[1], numbers[2]) : (-1, -1, 0)
     return (phone, macOK == true && (saved || !toMac), (try? Data(contentsOf: b)) == content)
 }
 let film = Data((0..<3_000_001).map { UInt8(truncatingIfNeeded: $0 &* 7 &+ $0 >> 9) })
@@ -217,6 +226,11 @@ if runs("files") {
 for (what, data) in [("a file", film), ("an empty file", Data()), ("exactly one chunk", film.prefix(FileServer.chunk))] {
     let up = transfer(Data(data), toMac: true), down = transfer(Data(data), toMac: false)
     check("\(what) reaches the Mac whole", up == ("OK", true, true)); check("\(what) reaches the phone whole", down == ("OK", true, true))
+}
+for toMac in [true, false] {
+    let slow = transfer(film, toMac: toMac, network: "slow"), where_ = toMac ? "Mac" : "phone"
+    check("what is shown as sent is already on the \(where_), \(shown)", slow == ("OK", true, true) && shown.ahead == 0 && shown.steps >= 10 && shown.last >= film.count * 9 / 10)
+    check("a file reaches the \(where_) if the other side has an older Relay", transfer(film, toMac: toMac, network: "old") == ("OK", true, true) && connections == 2)
 }
 large("good")
 check("a Mac that can't be reached is reported at once", transfer(film, toMac: true, phoneKey: fkey, network: "nowhere").phone == "NONE")

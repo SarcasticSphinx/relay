@@ -19,7 +19,8 @@ final class FileSharing {
         let delivery: Delivery, before: UInt64
         var server: FileServer?
         /// Over Bluetooth.
-        var slow: FileHandle?
+        var slow: FileHandle?, at: UInt64 = 0
+        /// What has arrived there, as far as this Mac knows.
         var moved: UInt64 = 0 { didSet { delivery.progress(before + moved) } }
         /// How often the phone was asked for a network of its own, and has been looking for this Mac in vain.
         var rescues = 0, searches = 0
@@ -119,7 +120,7 @@ final class FileSharing {
     private func expectStart(_ o: Outgoing) {
         o.waiting = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self, self.outgoing === o, o.moved == 0, o.slow == nil, !o.waiting else { return }
+            guard let self, self.outgoing === o, o.server?.started != true, o.slow == nil, !o.waiting else { return }
             self.finish(o, problem: "\(self.phoneName().capitalizedFirst) didn’t answer. Try again.", ok: false)
         }
     }
@@ -151,12 +152,14 @@ final class FileSharing {
 
     /// Over Bluetooth: the next part. Called whenever there is room.
     func sendMore() {
-        guard let o = outgoing, let file = o.slow, o.moved < o.size else { return }
-        let want = Int(min(UInt64(Link.partBytes), o.size - o.moved))
+        guard let o = outgoing, let file = o.slow else { return }
+        if o.at > o.moved { o.moved = o.at } // there is room because it has left
+        guard o.at < o.size else { return }
+        let want = Int(min(UInt64(Link.partBytes), o.size - o.at))
         guard let part = try? file.read(upToCount: want), part.count == want, send(Link.Inner.filePart, o.id + part) else {
             return finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false)
         }
-        o.moved += UInt64(want)
+        o.at += UInt64(want)
     }
 
     // MARK: A network of the phone's own

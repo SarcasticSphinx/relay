@@ -356,6 +356,7 @@ final class Files {
     void sendMore() {
         Item f = outgoing;
         if (f == null || !f.slow || f.over) return;
+        if (f.at > f.moved) moved(f, f.at); // there is room because it has left
         int n = (int) Math.min(Link.PART_BYTES, f.size - f.at);
         if (n == 0 && f.size > 0 || f.at < 0) return;
         byte[] part = Arrays.copyOf(f.id, 4 + n);
@@ -369,7 +370,6 @@ final class Files {
             return;
         }
         f.at += n;
-        moved(f, f.at);
         if (n == 0) f.at = -1; // an empty file is one empty part
         if (!service.link.sendFileMessage(Link.IN_FILE_PART, part)) finishSending(f, "Couldn’t send " + f.name + ". Try again.");
     }

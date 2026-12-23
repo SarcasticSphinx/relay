@@ -177,13 +177,15 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     var onChange: () -> Void = {}
     private(set) var phones: [String: Phone] = [:]
     private var central: CBCentralManager?, looking = false
-    /// Kept while they are asked about themselves, or called.
-    private var asked: [UUID: CBPeripheral] = [:], tries: [UUID: Int] = [:]
+    /// The connections stay open while phones are looked for, so that a call goes through at once.
+    private var near: [UUID: CBPeripheral] = [:], tries: [UUID: Int] = [:]
+    /// The paired phone, which has its own connection.
+    var own: () -> UUID? = { nil }
     private var calls: [UUID: Call] = [:]
 
     private final class Call {
         let channel: UInt16, done = DispatchSemaphore(value: 0)
-        var way: Mux?
+        var way: Mux?, tries = 0
         init(_ channel: UInt16) { self.channel = channel }
     }
 
@@ -195,8 +197,9 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func stop() {
         looking = false
         if central?.state == .poweredOn { central?.stopScan() }
-        for d in asked.values where calls[d.identifier] == nil { central?.cancelPeripheralConnection(d) }
-        asked = [:]
+        let all = near.values.filter { calls[$0.identifier] == nil }
+        near = [:]
+        for d in all { central?.cancelPeripheralConnection(d) }
         tries = [:]
         phones = [:]
     }
@@ -207,16 +210,19 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func centralManagerDidUpdateState(_ c: CBCentralManager) {
-        if c.state == .poweredOn { scan() } else { asked = [:] }
+        if c.state == .poweredOn { return scan() }
+        near = [:]
+        phones = [:]
+        onChange()
     }
 
     func centralManager(_ c: CBCentralManager, didDiscover d: CBPeripheral, advertisementData: [String: Any], rssi: NSNumber) {
-        guard asked[d.identifier] == nil, !phones.values.contains(where: { $0.device.identifier == d.identifier }) else { return }
+        guard near[d.identifier] == nil, d.identifier != own() else { return }
         ask(d)
     }
 
     private func ask(_ d: CBPeripheral) {
-        asked[d.identifier] = d
+        near[d.identifier] = d
         d.delegate = self
         central?.connect(d)
     }
@@ -229,11 +235,17 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func centralManager(_ c: CBCentralManager, didDisconnectPeripheral d: CBPeripheral, error: Error?) { gone(d) }
 
     private func gone(_ d: CBPeripheral) {
-        if let call = calls[d.identifier], call.way == nil { call.done.signal() }
-        guard asked.removeValue(forKey: d.identifier) != nil, looking else { return }
-        let n = tries[d.identifier, default: 0] + 1
-        tries[d.identifier] = n
-        if n < 3 { ask(d) }
+        if let call = calls[d.identifier], call.way == nil {
+            call.tries += 1
+            if call.tries < 3 { central?.connect(d) } else { call.done.signal() }
+            return
+        }
+        guard near.removeValue(forKey: d.identifier) != nil, looking else { return }
+        let known = phones.count
+        phones = phones.filter { $0.value.device.identifier != d.identifier }
+        if phones.count != known { onChange() }
+        tries[d.identifier, default: 0] += 1
+        if tries[d.identifier]! < 5 { ask(d) } // connects whenever the phone is there again
     }
 
     func peripheral(_ d: CBPeripheral, didDiscoverServices error: Error?) {
@@ -247,15 +259,12 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func peripheral(_ d: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
-        guard asked[d.identifier] != nil else { return }
-        if let value = c.value, let about = About(value) {
-            asked[d.identifier] = nil
-            // A phone that was opened again has another channel.
-            for (id, p) in phones where p.device.identifier == d.identifier { phones[id] = nil }
-            phones[about.id] = Phone(about, d)
-            onChange()
-        }
-        if calls[d.identifier] == nil { central?.cancelPeripheralConnection(d) }
+        guard near[d.identifier] != nil else { return }
+        guard let value = c.value, let about = About(value) else { central?.cancelPeripheralConnection(d); return }
+        // A phone that was opened again has another channel.
+        phones = phones.filter { $0.value.device.identifier != d.identifier }
+        phones[about.id] = Phone(about, d)
+        onChange()
     }
 
     /// Calls a phone that was found. Waits, so not on the main thread. Nil when it does not answer.
@@ -275,12 +284,8 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     private func hangUp(_ d: CBPeripheral) {
-        if let call = calls.removeValue(forKey: d.identifier), call.way == nil {
-            // It may have another channel by now.
-            phones = phones.filter { $0.value.device.identifier != d.identifier }
-            if central?.state == .poweredOn { central?.stopScan() }
-            scan()
-        }
+        calls[d.identifier] = nil
+        // While phones are looked for, it is asked again, because it may have another channel by now.
         central?.cancelPeripheralConnection(d)
     }
 
@@ -288,6 +293,7 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         guard let call = calls[d.identifier], call.way == nil else { return }
         if let channel {
             call.way = Mux(BluetoothChannel(channel) { DispatchQueue.main.async { if self.calls[d.identifier] === call { self.hangUp(d) } } })
+            log.notice("a phone answers over Bluetooth")
         } else { log.error("calling a phone over Bluetooth: \(error?.localizedDescription ?? "", privacy: .public)") }
         call.done.signal()
     }
