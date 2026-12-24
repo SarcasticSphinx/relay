@@ -34,6 +34,7 @@ func TestShell(t *testing.T) {
 	} {
 		check(t, "firewall: "+c.what, allowed(c.rules, me, c.network) == c.want)
 	}
+	check(t, "firewall: a no is found in every network, and only a no", forbidden([]string{allow, block}, me) && !forbidden([]string{allow, other}, me) && !forbidden(nil, me))
 	check(t, "the kind of network is known", len(networkKinds()) > 0 || len(localAddresses()) == 0)
 	check(t, "the own path is long", !strings.Contains(ownPath(), "~"))
 

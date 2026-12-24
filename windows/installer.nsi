@@ -63,6 +63,18 @@ Function ${UN}CloseRelay
     Sleep 250
     IntOp $1 $1 + 1
   ${EndWhile}
+  ; One without a window waits for something that security software holds back. It keeps its file, under another name, until it ends.
+  FindWindow $0 "RelayMain"
+  ${If} $0 = 0
+    Delete "$INSTDIR\Relay.old"
+    ClearErrors
+    Rename "$INSTDIR\Relay.exe" "$INSTDIR\Relay.old"
+    ${IfNot} ${Errors}
+      Delete /REBOOTOK "$INSTDIR\Relay.old"
+      SetRebootFlag false
+      Return
+    ${EndIf}
+  ${EndIf}
   MessageBox MB_OK|MB_ICONEXCLAMATION "Relay is still open. Quit it from its icon in the taskbar, then try again." /SD IDOK
   Abort
 FunctionEnd
@@ -96,11 +108,8 @@ Section
   WriteRegStr HKLM "${VERB}" "MultiSelectModel" "Player"
   WriteRegStr HKLM "${VERB}\command" "" '"$INSTDIR\Relay.exe" --send "%1"'
 
-  ; Security software may hold this back. Relay itself then says that the firewall is in the way, and offers to change it.
-  ; An earlier "no" to Windows's question about Relay is a rule, too, and would win.
-  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\Relay.exe"'
-  Pop $0
-  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall add rule name=Relay dir=in action=allow program="$INSTDIR\Relay.exe" protocol=TCP profile=any enable=yes'
+  ; Keeps a rule that is there already. Security software may hold a new one back; Windows then asks when Relay starts.
+  nsExec::Exec /TIMEOUT=15000 '"$INSTDIR\Relay.exe" --allow-firewall'
   Pop $0
 
   WriteRegStr HKLM "${KEY}" "DisplayName" "Relay"

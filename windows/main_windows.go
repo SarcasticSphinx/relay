@@ -268,6 +268,7 @@ func (u *ui) start(files []string, quiet bool) {
 	a.start()
 	u.watchNetwork()
 	u.checkFirewall()
+	go watchFirewall(func() { onMain(u.checkFirewall) })
 	if len(files) > 0 {
 		u.collect(files)
 	} else if !quiet && s.pairingKey() != nil {
@@ -336,6 +337,14 @@ func (u *ui) end() {
 		u.network.leaveNow()
 	}
 	note("Relay ends")
+}
+
+// startAgain ends this Relay for another one, which shows its window.
+func (u *ui) startAgain() {
+	note("starts again")
+	if err := exec.Command(ownPath(), "--again").Start(); err == nil {
+		u.quit()
+	}
 }
 
 func (u *ui) quit() {
@@ -482,7 +491,7 @@ func (u *ui) homeMessage(m pageMessage) {
 	case "guide":
 		u.showGuide()
 	case "firewall":
-		askForFirewall(func() { after(time.Second, u.checkFirewall); after(4*time.Second, u.checkFirewall) })
+		u.allowFirewall()
 	case "choose":
 		u.chooseFiles()
 	case "drop":
