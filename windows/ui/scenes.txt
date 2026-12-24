@@ -218,5 +218,5 @@ rect 246 133 22 3 1.5 soft
 rect 150 32 112 74 9 bar
 left 161 47 9 ink No phone yet
 rect 160 58 92 18 9 primary
-text 206 67 8.5 onprimary Pair with phone
+text 206 67 8.5 onprimary Pair
 rect 161 86 64 4 2 soft

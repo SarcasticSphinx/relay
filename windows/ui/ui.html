@@ -365,7 +365,7 @@ views.pair = {
         el("div.buttons", null, el("button.button.main", { onclick: act("close"), "data-first": true }, "Done"))],
     };
     root.replaceChildren(...parts[s.phase]().filter(Boolean));
-    root.querySelector("[data-first]")?.focus({ focusVisible: false });
+    root.querySelector("[data-first]")?.focus({ focusVisible: false, preventScroll: true });
   },
 };
 
@@ -470,7 +470,7 @@ views.send = {
       else if (d.state === "comparing") {
         foot.replaceChildren(el("h2", null, `Does ${d.name} show this code?`), codeBox(d.code), el("div.soft", null, "Only send if it’s the same. The phone has to accept, too."),
           el("div.buttons", null, cancel(), el("button.button.main", { onclick: () => say({ do: "confirm", id: s.shown }), "data-first": true }, "Send")));
-        foot.querySelector("[data-first]").focus({ focusVisible: false });
+        foot.querySelector("[data-first]").focus({ focusVisible: false, preventScroll: true });
       } else foot.replaceChildren(...[el("div.row", null, el("div.words.numbers"), !d.over && cancel()), el("div.soft.small.tip")].map(e => e));
     }
     const words = foot.querySelector(".words"), tip = foot.querySelector(".tip");
@@ -622,7 +622,7 @@ views.card = {
   // move changes one of the numbers that place() draws with.
   move(what, to, ms, ease, wait = 0, then) {
     const c = this.c;
-    c.moves[what] = { from: c[what], to, ms: still.matches ? 1 : ms, ease, at: performance.now() + (still.matches ? 0 : wait), then };
+    c.moves[what] = { from: c[what], to, ms: still.matches ? 1 : ms, ease, at: performance.now() + wait, then };
     this.run();
   },
   run() {

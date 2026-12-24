@@ -23,7 +23,7 @@ mac|nearby|Receive from other phones|Open Relay. Phones nearby can then find thi
 windows|cable|Install Relay on your phone|Relay Guide.pdf shows how to get Relay for Android.apk onto the phone and install it.
 windows|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Choose Relay and turn it on.
 windows|restricted|If the setting is restricted|On the phone, go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
-windows|taskbar|Open the pairing window|Click Relay’s icon at the right end of the taskbar. If you don’t see it, click the ^ arrow there first. Then choose Pair with phone.
+windows|taskbar|Open the pairing window|Click Relay’s icon at the right end of the taskbar. If you don’t see it, click the ^ arrow there first. Then click Pair, or Pair another.
 windows|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on the phone and the pairing window open here.
 windows|code|Compare the codes|The same six digits appear on both. If they match, confirm on each one.
 windows|copy|Copy and paste|Copy text on one and paste it on the other. They reconnect by themselves when both are on and nearby.
