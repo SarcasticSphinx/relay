@@ -406,7 +406,7 @@ func (u *ui) menu() []menuItem {
 		pair = "Pair with phone…"
 	}
 	login := opensAtLogin()
-	return append(items, menuItem{title: "Send files…", do: u.chooseFiles}, line, menuItem{title: pair, do: a.openPairing}, menuItem{title: "How to connect…", do: u.showGuide}, line,
+	return append(items, menuItem{title: "Send files…", do: u.chooseFiles}, menuItem{title: "Open Downloads", do: func() { openLink(downloads()) }}, line, menuItem{title: pair, do: a.openPairing}, menuItem{title: "How to connect…", do: u.showGuide}, line,
 		menuItem{title: "Receive from other phones", do: func() { a.setReceiving(!v.Nearby) }, on: v.Nearby},
 		menuItem{title: "Open when you sign in to Windows", do: func() { setOpensAtLogin(!login); u.refresh() }, on: login}, line, menuItem{title: "Quit Relay", do: u.quit})
 }
@@ -488,6 +488,8 @@ func (u *ui) homeMessage(m pageMessage) {
 		a.openPairing()
 	case "bluetooth":
 		openLink("ms-settings:bluetooth")
+	case "downloads":
+		openLink(downloads())
 	case "guide":
 		u.showGuide()
 	case "firewall":

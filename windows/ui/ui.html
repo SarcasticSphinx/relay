@@ -99,7 +99,10 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .dropping .tall { background: var(--primary); color: var(--on-primary); border-radius: 14px; }
 .dropping .tall .soft { color: inherit; }
 .low { flex-direction: row; align-items: center; justify-content: flex-start; min-height: 64px; padding: 12px 16px; }
-.low svg { flex: none; color: var(--primary); }
+.low > svg { flex: none; color: var(--primary); }
+.quick { min-height: 72px; }
+.quick:disabled > * { opacity: .38; }
+.quick.on { background: var(--primary); color: var(--on-primary); }
 
 /* Rows that belong together: large corners outside, small ones between them */
 .group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
@@ -279,6 +282,7 @@ const ICONS = {
   ring: ["M9.6,3.6h4.8a1.8,1.8 0,0 1,1.8 1.8v13.2a1.8,1.8 0,0 1,-1.8 1.8H9.6a1.8,1.8 0,0 1,-1.8 -1.8V5.4a1.8,1.8 0,0 1,1.8 -1.8zM4.4,9.2v5.6M19.6,9.2v5.6"],
   files: ["M12,4v10.6M7.4,10.2l4.6,4.6l4.6,-4.6M5,19.4h14"],
   sending: ["M12,15V4.4M7.4,8.8l4.6,-4.6l4.6,4.6M5,19.4h14"],
+  folder: ["M5.4,5.4h4.2l2.2,2.4h6.8a2,2 0,0 1,2 2v7.4a2,2 0,0 1,-2 2H5.4a2,2 0,0 1,-2 -2V7.4a2,2 0,0 1,2 -2z"],
   nearby: ["M8.7,15.3a4.7,4.7 0,1 1,6.6 0M5.9,18.1a8.6,8.6 0,1 1,12.2 0", "M10.3,12a1.7,1.7 0,1 1,3.4 0a1.7,1.7 0,1 1,-3.4 0z"],
   start: ["M6.6,5h10.8a1.8,1.8 0,0 1,1.8 1.8V15.2H4.8V6.8a1.8,1.8 0,0 1,1.8 -1.8zM2.8,18.9h18.4"],
   shield: ["M12,3.6l6.8,2.6v5.2c0,4.2 -2.8,7.3 -6.8,9c-4,-1.7 -6.8,-4.8 -6.8,-9V6.2zM9.2,12l2,2l3.6,-3.8"],
@@ -324,8 +328,11 @@ views.home = {
     p.name = el("b.cut");
     p.status = el("div.soft");
     p.hit = el("button.hit", { onclick: () => p.act && say({ do: p.act }) });
-    p.ring = el("button.round.press", { onclick: act("ring") }, icon("ring"));
-    p.who = el("section.tile.wide", null, p.hit, circle("phone", "cyan", ".big"), el("div.grow", { "aria-live": "polite" }, p.name, p.status), p.ring);
+    const quick = (name, hue, words, what) => el("button.tile.low.quick.press", { onclick: act(what) }, circle(name, hue), words);
+    p.ringWords = t0("Ring phone");
+    p.ring = quick("ring", "orange", p.ringWords, "ring");
+    p.quick = el("section.pair", null, p.ring, quick("folder", "blue", t0("Downloads"), "downloads"));
+    p.who = el("section.tile.wide", null, p.hit, circle("phone", "cyan", ".big"), el("div.grow", { "aria-live": "polite" }, p.name, p.status));
 
     p.blocked = line("shield", "orange", "Allow Relay in Windows Firewall", "Phones may not reach this PC until then", { onclick: act("firewall") });
     const going = (name, hue, stop, says) => {
@@ -346,7 +353,7 @@ views.home = {
 
     p.pairWords = el("b");
     const low = (name, words, what) => el("button.tile.low.press", { onclick: act(what) }, icon(name), words);
-    return el("div", null, p.who, p.now, el("section.pair", null, files, el("div.column", null, p.pictures, p.nearby)), p.more,
+    return el("div", null, p.who, p.quick, p.now, el("section.pair", null, files, el("div.column", null, p.pictures, p.nearby)), p.more,
       el("section.pair", null, low("add", p.pairWords, "pair"), low("help", t0("Help"), "guide")));
   },
   update(s) {
@@ -361,10 +368,11 @@ views.home = {
     p.hit.hidden = !p.act;
     p.hit.setAttribute("aria-label", s.trouble ? "Open Bluetooth settings" : "Pair a phone");
     p.who.classList.toggle("press", !!p.act);
-    p.ring.hidden = !reach;
-    p.ring.title = s.ringing ? "Stop ringing" : "Ring";
-    p.ring.setAttribute("aria-label", p.ring.title);
-    p.ring.firstChild.classList.toggle("ringing", s.ringing);
+    p.ring.disabled = !reach; // it stays where it is, so that one finds it
+    p.ring.title = reach ? "" : "Only while your phone is connected";
+    set(p.ringWords, s.ringing ? "Stop ringing" : "Ring phone");
+    p.ring.classList.toggle("on", s.ringing);
+    p.ring.querySelector("svg").classList.toggle("ringing", s.ringing);
     p.blocked.hidden = !s.blocked;
     for (const n of ["sending", "receiving"]) {
       const all = s[n] || [];
