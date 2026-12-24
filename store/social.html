@@ -1,0 +1,33 @@
+<!doctype html>
+<!-- The picture for links to Relay, in the website's look: only together do both screens show all of the logo. pictures.py makes docs/images/social.png from it. -->
+<meta charset="utf-8">
+<style>
+  @font-face { font-family: Relay; src: url(../website/app/fonts/google-sans-flex.woff2); font-weight: 100 1000; }
+  * { margin: 0; }
+  body { width: 1280px; height: 640px; overflow: hidden; position: relative; background: #f2f5fb; color: #0d1017; font-family: Relay; -webkit-font-smoothing: antialiased; }
+  svg { position: absolute; inset: 0; }
+  .name { position: absolute; left: 150px; top: 97px; font-size: 38px; line-height: 56px; font-weight: 620; letter-spacing: -0.03em; }
+  h1 { position: absolute; left: 73px; top: 179px; font-size: 98px; line-height: 1.04; font-weight: 640; letter-spacing: -0.045em; }
+  p { position: absolute; left: 78px; top: 506px; font-size: 25px; line-height: 32px; font-weight: 450; color: #545c6e; }
+</style>
+<svg width="1280" height="640" viewBox="0 0 1280 640">
+  <defs>
+    <g id="trail"><path fill="#749bff" d="M32.31 58.91A8.5 8.5 0 0 0 42.05 72.76A15.3 15.3 0 0 1 32.31 58.91z"/><path fill="#bcccff" d="M42.75 46.98A12.5 12.5 0 1 0 56.78 66.98A19.3 19.3 0 0 1 42.75 46.98z"/><circle cx="62" cy="48.4" r="16.5" fill="#fff"/></g>
+    <!-- What both screens look onto. -->
+    <g id="wall"><rect width="1280" height="640" fill="#1f5eff"/><use href="#trail" transform="translate(1000 288) scale(7.7) translate(-62 -48.4)"/></g>
+    <clipPath id="laptop"><path d="M522 152a10 10 0 0 1 10-10h534a10 10 0 0 1 10 10v346H522z"/></clipPath>
+    <clipPath id="phone"><rect x="1000" y="116" width="198" height="412" rx="34"/></clipPath>
+  </defs>
+  <g transform="translate(74 97)"><rect width="58" height="58" rx="12.9" fill="#1f5eff"/><use href="#trail" transform="scale(.8056) translate(-18 -18)"/></g>
+  <path d="M510 154a22 22 0 0 1 22-22h534a22 22 0 0 1 22 22v362H510z" fill="#0b0c10"/>
+  <use href="#wall" clip-path="url(#laptop)"/>
+  <path d="M470 510h660v14a14 14 0 0 1-14 14H484a14 14 0 0 1-14-14z" fill="#aab1c5"/>
+  <!-- The gap keeps the two black frames apart. -->
+  <rect x="982" y="98" width="234" height="448" rx="52" fill="#f2f5fb"/>
+  <rect x="990" y="106" width="218" height="432" rx="44" fill="#0b0c10"/>
+  <use href="#wall" clip-path="url(#phone)"/>
+  <circle cx="1099" cy="146" r="17" fill="#0b0c10"/><circle cx="1099" cy="146" r="12" fill="none" stroke="#bcccff" stroke-width="3"/>
+</svg>
+<div class="name">Relay</div>
+<h1>Phone &amp;<br>laptop,<br>fused.</h1>
+<p>Android with Mac or Windows</p>

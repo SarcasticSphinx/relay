@@ -1,6 +1,7 @@
-"""Makes the icon and the banner for Google Play, and the picture for links to GitHub, from Relay's logo and the README's picture: python3 store/pictures.py. Needs rsvg-convert."""
+"""Makes the icon and the banner for Google Play, and the picture for links to GitHub, from Relay's logo, the README's picture and social.html: python3 store/pictures.py. Needs rsvg-convert and Swift."""
 import base64
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -44,7 +45,9 @@ def banner(name, width, high):
 
 
 banner("banner.png", 1024, 500)
-banner("../docs/images/social.png", 1280, 512)
+social = here / "../docs/images/social.png"
+subprocess.run(["swift", str(here / "snap.swift"), str(here / "social.html"), str(social)], check=True)
+shutil.copy(social, here / "../website/public/social.png")
 # No transparency in the one for Google Play.
 subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "95", str(here / "banner.png"), "--out", str(here / "banner.jpg")], check=True, capture_output=True)
 (here / "banner.png").unlink()
