@@ -383,6 +383,7 @@ public class MainActivity extends Activity {
             case "help" -> new Group("Help", List.of(new Part(null, List.of(
                     row(R.drawable.ic_help, Ui.Hue.BLUE, "How to connect", "Step by step, with pictures").onClick(v -> go("guide")),
                     row(R.drawable.ic_shield, Ui.Hue.GREEN, "Permissions", "What Android lets Relay use").onClick(v -> openAppSettings()),
+                    row(R.drawable.ic_link, Ui.Hue.VIOLET, "Privacy policy", "What happens to your data").onClick(v -> openPrivacy()),
                     row(R.drawable.ic_info, Ui.Hue.ORANGE, "Version", version())))), null);
             default -> null;
         };
@@ -814,6 +815,14 @@ public class MainActivity extends Activity {
 
     private void openAccessibility() {
         startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+    }
+
+    private void openPrivacy() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/SarcasticSphinx/relay/blob/main/PRIVACY.md")));
+        } catch (ActivityNotFoundException e) {
+            Log.w(PhoneLink.TAG, "no browser");
+        }
     }
 
     private void openAppSettings() {

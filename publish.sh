@@ -8,7 +8,7 @@ git fetch -q origin main
 [[ $COMMIT == $(git rev-parse origin/main) ]] || { echo "This isn't what is on GitHub's main branch"; exit 1 }
 if gh release view $TAG >/dev/null 2>&1; then echo "$TAG exists already"; exit 1; fi
 # Updates only install over older versions if they are signed with the same keys, so new ones must not be made by accident.
-for key in android/signing.keystore mac/signing.keychain-db mac/signing.password; do [[ -f $key ]] || { echo "$key is missing"; exit 1 }; done
+for key in android/relay.keystore android/signing.password mac/signing.keychain-db mac/signing.password; do [[ -f $key ]] || { echo "$key is missing"; exit 1 }; done
 RUN=$(gh run list --workflow tests.yml --commit $COMMIT --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')
 [[ -n $RUN ]] || { echo "The tests of this commit haven't passed on GitHub"; exit 1 }
 ./release.sh

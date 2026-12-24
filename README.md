@@ -4,8 +4,9 @@
 
 # Relay
 
-**Copy on your computer, paste on your Android phone, or the other way around.**<br>
-Files, screenshots and login codes too. Directly between the two, without an account or a server.
+**Your phone and your laptop, fused.**<br>
+What you start on one is ready on the other, and what matters right now shows up around your phone’s camera.<br>
+Directly between the two, without an account or a server.
 
 [![Tests](https://github.com/SarcasticSphinx/relay/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/SarcasticSphinx/relay/actions/workflows/tests.yml)
 [![Release](https://img.shields.io/github/v/release/SarcasticSphinx/relay?color=1f5eff)](https://github.com/SarcasticSphinx/relay/releases/latest)
@@ -145,7 +146,10 @@ You need Xcode’s command line tools, a JDK (17 or later) and Python 3. Put the
 ./release.sh
 ```
 
-This fills `Relay/` with the Mac app, the Android app and an illustrated setup guide as a PDF. The first build creates signing
+`android/build.sh play` builds the edition for Google Play, and its upload file if Google’s
+[bundletool](https://github.com/google/bundletool/releases) is in `android-sdk/bundletool/`. [`store/`](store) has its texts and pictures.
+
+`release.sh` fills `Relay/` with the Mac app, the Android app and an illustrated setup guide as a PDF. The first build creates signing
 keys for both apps. Keep them, because updates must be signed with the same ones, and never publish them.
 
 `publish.sh` turns this into a draft release on GitHub; see [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
@@ -181,4 +185,4 @@ On a Mac (`brew install go makensis`), run `windows/build.sh`; `release.sh` does
 | [`tests/`](tests) | The tests |
 | [`docs/`](docs) | The specifications and pictures |
 
-[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Protocol](PROTOCOL.md)
+[Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [Protocol](PROTOCOL.md)

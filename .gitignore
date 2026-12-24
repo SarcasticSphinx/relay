@@ -8,7 +8,7 @@ windows/winres/relay.ico
 .claude/
 
 # Private: whoever has these can make apps that pass as this Relay
-signing.keystore
+*.keystore
 signing.keychain-db
 signing.password
 pairing.key

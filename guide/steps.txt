@@ -1,5 +1,5 @@
 # The guide inside the apps: app|drawing|title|text
-phone|drag|Install Relay on your computer|On a Mac, open Relay for Mac.dmg and drag Relay onto Applications. On a PC, open Relay for Windows.exe. Then open Relay.
+phone|drag|Install Relay on your computer|Get it on your computer from github.com/SarcasticSphinx/relay. On a Mac, open Relay for Mac.dmg and drag Relay onto Applications. On a PC, open Relay for Windows.exe. Then open Relay.
 phone|gate|Allow it to open|The first time, the computer may stop it. On a Mac, go to System Settings > Privacy & Security, scroll down and click Open Anyway. On a PC, click More info, then Run anyway.
 phone|access|Give Relay access on this phone|Tap Allow, then Open Accessibility. Read what Relay can see and tap I agree. Then choose Relay and turn it on.
 phone|restricted|If the setting is restricted|Go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
