@@ -15,6 +15,7 @@ for everything new.
 
 ### Fixed
 - Larger files sent from the phone without a shared Wi-Fi failed after about 20 seconds.
+- For the cover of the song, Relay now asks Android only for Spotify’s notification, no longer for all of them.
 - When the connection breaks in the middle of a file, Relay says so.
 - Linking the phone with a Mac could search forever.
 
