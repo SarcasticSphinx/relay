@@ -35,7 +35,12 @@ jobs:
           ln -s "$sdk/build-tools/36.0.0" android-sdk/build-tools
           android/build.sh
       - name: Mac app
-        run: mac/build.sh
+        run: |
+          # With a certificate of its own, made for this run. On this computer, codesign only finds it in a keychain that is on the list.
+          mac/signing.sh
+          security list-keychains -d user -s "$PWD/mac/signing.keychain-db" "$HOME/Library/Keychains/login.keychain-db"
+          mac/build.sh
+          codesign --verify --deep --strict mac/build/Relay.app
 
   windows:
     name: Windows
