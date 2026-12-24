@@ -3,7 +3,8 @@
 set -e
 cd "${0:A:h}"
 VERSION=$(tests/versions.sh) TAG=v$VERSION COMMIT=$(git rev-parse HEAD)
-[[ -z $(git status --porcelain) ]] || { echo "There are changes that aren't committed"; exit 1 }
+# Pictures and videos for the store that are not in Git yet are fine; the apps don't use them.
+[[ -z $(git status --porcelain | grep -v "^?? \(promo\|store\)/") ]] || { echo "There are changes that aren't committed"; exit 1 }
 git fetch -q origin main
 [[ $COMMIT == $(git rev-parse origin/main) ]] || { echo "This isn't what is on GitHub's main branch"; exit 1 }
 if gh release view $TAG >/dev/null 2>&1; then echo "$TAG exists already"; exit 1; fi
@@ -39,6 +40,11 @@ Relay is a pair of apps: **one for your phone, and one for your computer.** Get 
 [**Relay-Guide.pdf**]($PAGE/releases/download/$TAG/Relay-Guide.pdf) shows every step with pictures. The [README]($PAGE#set-up) has them, too.
 
 **Already using Relay?** Install the new versions over the old ones, on the phone and on the computer. They stay paired.
+
+**Coming from Relay 2.8 or older?** On the phone, newer versions count as a different app, so they can’t update the old one:
+1. Uninstall the old Relay from the phone, then install this one and turn it on under Accessibility.
+2. Install the new version over the old one on the computer.
+3. Pair the two again.
 
 ## What’s new
 N

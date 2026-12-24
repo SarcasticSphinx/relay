@@ -15,6 +15,9 @@ for everything new.
 
 ## 2.8.1 (2026-12-25)
 
+**Coming from 2.8 or older?** On the phone, this counts as a new app and can’t update the old one. Uninstall the old Relay there, install
+this one, turn it on under Accessibility, and pair it with the computer again. On the computer, install it over the old one.
+
 ### Changed
 - Files only take the fast way: a Wi-Fi both are on, or a direct connection between the two. They no longer go over Bluetooth. If there
   is no fast way, Relay says what to turn on.
