@@ -632,6 +632,8 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         if (!wants(COPIES_IN)) return;
         setFromMac(ClipData.newPlainText("Relay", text));
         Log.i(TAG, "set copy from the Mac: " + text.length() + " characters");
+        // Not what was copied long ago, while the phone was away.
+        if (link.age() < 15_000) ring.copied(text);
     }
 
     private void setFromMac(ClipData c) {

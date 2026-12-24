@@ -3,7 +3,7 @@
 set -e
 cd "${0:A:h}/.."
 mkdir -p tests/build
-javac -d tests/build android/src/dev/clipbridge/{Frames,Crypto,Link,LoginCode,FileWire,NearbySession,NearbyWire,GuestWire,Mux,About,Trip,Lengths}.java tests/{TestPeer,CodeTest}.java &
+javac -d tests/build android/src/dev/clipbridge/{Frames,Crypto,Link,LoginCode,Copied,FileWire,NearbySession,NearbyWire,GuestWire,Mux,About,Trip,Lengths}.java tests/{TestPeer,CodeTest}.java &
 swiftc -swift-version 5 mac/Sources/{Frames,Link,FileWire,Mux,About,Nearby,PhoneVisit}.swift tests/main.swift -o tests/build/link-test
 wait $!
 java -cp tests/build dev.clipbridge.CodeTest

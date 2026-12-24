@@ -36,6 +36,7 @@ import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -67,7 +68,7 @@ import java.util.Map;
 final class Ring {
     static final String CLOCK = "com.google.android.deskclock";
     private static final int BLUE = 0xFF8AB4F8, YELLOW = 0xFFFDD663, RED = 0xFFF28B82, GREEN = 0xFF1ED760, CYAN = 0xFF78D9EC, LIGHT = 0xFFFFE2A8,
-            ORANGE = 0xFFFCAD70, MINT = 0xFF81C995, WHITE = 0xFFE8EAED,
+            ORANGE = 0xFFFCAD70, MINT = 0xFF81C995, WHITE = 0xFFE8EAED, LILAC = 0xFFA8B8FF,
             TRACK = 0xFF3A3A3F;
     private static final String SPOTIFY = "com.spotify.music";
     /** Something that is paused can be continued here for a moment, and is then no longer needed. */
@@ -112,7 +113,7 @@ final class Ring {
 
     /** What it shows, and whether it moves with the music. All are on until the user turns them off. */
     static final String CODES = "ringCodes", TIMERS = "ringTimers", MUSIC = "ringMusic", FILES = "ringFiles", MOVES = "ringMoves",
-            ROUTES = "ringRoutes", TORCH = "ringTorch", RIDES = "ringRides", POWER = "ringPower", BUDS = "ringBuds";
+            ROUTES = "ringRoutes", TORCH = "ringTorch", RIDES = "ringRides", POWER = "ringPower", BUDS = "ringBuds", COPIED = "ringCopied";
 
     void setShows(String what, boolean on) {
         service.setWants(what, on);
@@ -124,7 +125,8 @@ final class Ring {
             for (Thing t : new ArrayList<>(things))
                 if (what.equals(CODES) && t instanceof Code || what.equals(TIMERS) && t instanceof Timer || what.equals(FILES) && t instanceof Moving
                         || what.equals(ROUTES) && t instanceof Route || what.equals(RIDES) && t instanceof Ride
-                        || what.equals(POWER) && t instanceof Power || what.equals(BUDS) && t instanceof Buds) remove(t);
+                        || what.equals(POWER) && t instanceof Power || what.equals(BUDS) && t instanceof Buds
+                        || what.equals(COPIED) && t instanceof Copy) remove(t);
         } else if (List.of(TIMERS, ROUTES, RIDES).contains(what) && CodeListener.instance != null) CodeListener.instance.lookAround(this);
     }
 
@@ -256,10 +258,10 @@ final class Ring {
     }
 
     private static boolean quiet(Thing t) {
-        return t instanceof Music m && m.quiet;
+        return t instanceof Music m && m.quiet || t instanceof Copy c && c.quiet;
     }
 
-    /** Paused music waits inside the camera until the camera is tapped. */
+    /** Paused music, and what was copied a moment ago, wait inside the camera until the camera is tapped. */
     private boolean asleep() {
         return quiet(now) && !open && large == null;
     }
@@ -1161,6 +1163,165 @@ final class Ring {
 
     private String clock(long millis) {
         return android.text.format.DateFormat.getTimeFormat(service).format(new java.util.Date(millis));
+    }
+
+    // ---- A link, a phone number or an address that was copied on the Mac
+
+    /** How long it is there by itself, and how long a tap on the camera still brings it back. */
+    private static final long COPY_LIFE = 8000, COPY_KEPT = 60_000;
+
+    void copied(String text) {
+        Copy old = find(Copy.class);
+        if (old != null && onCard != old) remove(old); // it is no longer what was copied last
+        Copied what = isOn() && service.wants(COPIED) ? Copied.of(text) : null;
+        if (what == null || !mayInterrupt()) return;
+        Copy c = new Copy(what);
+        c.wake();
+        add(c, COPY_LIFE);
+    }
+
+    private final class Copy extends Brief {
+        private final Copied what;
+        private boolean quiet;
+        private long until;
+
+        Copy(Copied what) {
+            this.what = what;
+        }
+
+        /** It is there for a moment, from now on. */
+        void wake() {
+            quiet = false;
+            until = SystemClock.elapsedRealtime() + COPY_LIFE;
+            main.removeCallbacksAndMessages(this);
+            main.postDelayed(() -> {
+                quiet = true;
+                if (now == this && large == null) open(false, 0);
+                update();
+                forget();
+            }, this, COPY_LIFE);
+        }
+
+        private void forget() {
+            main.postDelayed(() -> {
+                if (onCard == this) forget();
+                else remove(this);
+            }, this, COPY_KEPT);
+        }
+
+        @Override public int color() {
+            return LILAC;
+        }
+
+        @Override float part() {
+            return Math.max(0, Math.min(1, (until - SystemClock.elapsedRealtime()) / (float) COPY_LIFE));
+        }
+
+        /** On the left, unless only the right has room for it. */
+        private boolean onRight() {
+            float need = 60 * dp, x = bar == null ? 0 : bar.x;
+            return bar != null && room != null && x - room[0] < need && room[1] - x >= need;
+        }
+
+        @Override int left() {
+            return onRight() ? 0 : icon();
+        }
+
+        @Override int right() {
+            return onRight() ? icon() : 0;
+        }
+
+        @Override String leftSays() {
+            return buttonSays(0);
+        }
+
+        @Override String rightSays() {
+            return buttonSays(0);
+        }
+
+        @Override void pressLeft() {
+            press(0);
+        }
+
+        @Override void pressRight() {
+            press(0);
+        }
+
+        @Override String says() {
+            return (what.kind() == Copied.Kind.LINK ? "Link" : what.kind() == Copied.Kind.NUMBER ? "Phone number" : "Address") + " copied on your Mac, " + title();
+        }
+
+        @Override public String title() {
+            return what.title();
+        }
+
+        @Override public String second() {
+            return "Copied on your Mac";
+        }
+
+        @Override public String value() {
+            return "";
+        }
+
+        @Override public int icon() {
+            return what.kind() == Copied.Kind.LINK ? R.drawable.ic_ring_link : what.kind() == Copied.Kind.NUMBER ? R.drawable.ic_ring_phone : R.drawable.ic_ring_pin;
+        }
+
+        @Override public String linkSays() {
+            return buttonSays(0);
+        }
+
+        @Override public void follow() {
+            press(0);
+        }
+
+        @Override public int[] buttons() {
+            return switch (what.kind()) {
+                case LINK -> new int[] {R.drawable.ic_ring_open, R.drawable.ic_ring_share, 0};
+                case NUMBER -> new int[] {R.drawable.ic_ring_phone, R.drawable.ic_ring_message, 0};
+                case ADDRESS -> new int[] {R.drawable.ic_ring_way, R.drawable.ic_ring_pin, 0};
+            };
+        }
+
+        @Override public int mainButton() {
+            return 0;
+        }
+
+        @Override public String buttonSays(int i) {
+            return switch (what.kind()) {
+                case LINK -> i == 0 ? "Open the link" : "Share the link";
+                case NUMBER -> i == 0 ? "Open the dialer" : "Write a message";
+                case ADDRESS -> i == 0 ? "Show the way in Google Maps" : "Show it on the map";
+            };
+        }
+
+        /** The dialer opens with the number, but only the user can call it. */
+        @Override public void press(int i) {
+            String v = what.value();
+            Intent go = switch (what.kind()) {
+                case LINK -> i == 0 ? new Intent(Intent.ACTION_VIEW, Uri.parse(v)).addCategory(Intent.CATEGORY_BROWSABLE)
+                        : Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, v), null)
+                                .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, new ComponentName[] {new ComponentName(service, ShareActivity.class)});
+                case NUMBER -> i == 0 ? new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", v, null)) : new Intent(Intent.ACTION_SENDTO, Uri.fromParts("smsto", v, null));
+                case ADDRESS -> new Intent(Intent.ACTION_VIEW, Uri.parse((i == 0 ? "https://www.google.com/maps/dir/?api=1&destination=" : "geo:0,0?q=") + Uri.encode(v))).setPackage(MAPS);
+            };
+            remove(this);
+            if (!start(go) && what.kind() == Copied.Kind.ADDRESS) start(go.setPackage(null)); // another app for maps, or the browser
+        }
+
+        private boolean start(Intent go) {
+            try {
+                service.startActivity(go.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return true;
+            } catch (android.content.ActivityNotFoundException | SecurityException e) {
+                Log.i(PhoneLink.TAG, "no app for what was copied");
+                return false;
+            }
+        }
+
+        @Override public long next() {
+            return quiet || onCard == this ? 1000 : 1; // the ring runs down
+        }
     }
 
     // ---- Charging
@@ -2663,7 +2824,8 @@ final class Ring {
 
         private void byHand(boolean on) {
             if (now instanceof Route r) r.closed = !on;
-            open(on, 6000);
+            if (on && now instanceof Copy c) c.wake();
+            open(on, now instanceof Copy ? COPY_LIFE : 6000);
         }
 
         /** 1 goes on, 1 more after the last thing hides it, and -1 comes back. */
@@ -2679,7 +2841,8 @@ final class Ring {
             } else {
                 now = chosen = things.get(i);
                 if (now instanceof Route r) r.closed = false;
-                open(true, 4000);
+                if (now instanceof Copy c) c.wake();
+                open(true, now instanceof Copy ? COPY_LIFE : 4000);
             }
             changed();
         }

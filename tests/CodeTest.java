@@ -107,6 +107,55 @@ public class CodeTest {
         return failed;
     }
 
+    /** What was copied, and what it should open; null for ordinary text. */
+    private static int copies() {
+        String[][] all = {
+            {"https://www.youtube.com/watch?v=abc&t=5", "LINK|youtube.com/watch|https://www.youtube.com/watch?v=abc&t=5"},
+            {" https://example.org/a/b/\n", "LINK|example.org/a/b|https://example.org/a/b/"},
+            {"HTTPS://Example.com", "LINK|Example.com|https://Example.com"},
+            {"www.prothomalo.com", "LINK|prothomalo.com|https://www.prothomalo.com"},
+            {"daraz.com.bd/deals", "LINK|daraz.com.bd/deals|https://daraz.com.bd/deals"},
+            {"http://192.168.0.1/admin", "LINK|192.168.0.1/admin|http://192.168.0.1/admin"},
+            {"http://localhost:3000", null}, {"http://127.0.0.1:8080/x", null}, {"https://me:secret@example.com", null},
+            {"main.swift", null}, {"README.md", null}, {"java.util.regex", null}, {"file:///etc/hosts", null}, {"javascript:alert(1)", null},
+            {"name@example.com", null}, {"see https://example.com", null}, {"https://a.com https://b.com", null}, {"1.2.3", null}, {"192.168.0.1", null},
+            {"01700 000000", "NUMBER|01700 000000|01700000000"}, {"01700-000000", "NUMBER|01700-000000|01700000000"},
+            {"+880 1700-000000", "NUMBER|+880 1700-000000|+8801700000000"}, {"8801700000000", "NUMBER|8801700000000|+8801700000000"},
+            {"০১৭০০০০০০০০", "NUMBER|০১৭০০০০০০০০|01700000000"}, {"tel:+15550100123", "NUMBER|+15550100123|+15550100123"},
+            {"(555) 010-0123", "NUMBER|(555) 010-0123|5550100123"}, {"555-010-0123", "NUMBER|555-010-0123|5550100123"},
+            {"02-55012345", "NUMBER|02-55012345|0255012345"}, {"+44 20 7946 0958", "NUMBER|+44 20 7946 0958|+442079460958"},
+            {"482913", null}, {"2026-12-24", null}, {"24-12-2026", null}, {"01.02.2026 1030", null}, {"4111 1111 1111 1111", null}, {"1798000000000", null},
+            {"0.123456789", null}, {"5550100123", null}, {"12,500", null}, {"+5", null}, {"978-3-16-148410-0", null}, {"0000000000", null},
+            {"Road 1, Dhanmondi, Dhaka", "ADDRESS|Road 1, Dhanmondi, Dhaka|Road 1, Dhanmondi, Dhaka"},
+            {"House 12, Road No. 5\nSector 7\nUttara, Dhaka 1230", "ADDRESS|House 12, Road No. 5, Sector 7, Uttara, Dhaka 1230|House 12, Road No. 5, Sector 7, Uttara, Dhaka 1230"},
+            {"বাসা ১২, রোড ৫, ধানমন্ডি, ঢাকা", "ADDRESS|বাসা ১২, রোড ৫, ধানমন্ডি, ঢাকা|বাসা ১২, রোড ৫, ধানমন্ডি, ঢাকা"},
+            {"1600 Amphitheatre Parkway, Mountain View, CA 94043", "ADDRESS|1600 Amphitheatre Parkway, Mountain View, CA 94043|1600 Amphitheatre Parkway, Mountain View, CA 94043"},
+            {"221B Baker Street, London NW1 6XE", "ADDRESS|221B Baker Street, London NW1 6XE|221B Baker Street, London NW1 6XE"},
+            {"10 Downing Street\nLondon", "ADDRESS|10 Downing Street, London|10 Downing Street, London"},
+            {"Meet me at 5 on the road, Rafi", null}, {"I walked 5 miles down the road, London was quiet", null},
+            {"Block 3, line 5", null}, {"Road 5", null}, {"Dhaka, Bangladesh", null}, {"Chapter 5, The Long Road, London", null},
+            {"Is it House 12, Road 5, Dhanmondi?", null}, {"int road = 5, House;", null}, {"Just an ordinary sentence.", null}, {"", null}, {null, null},
+        };
+        int failed = 0;
+        for (String[] c : all) {
+            Copied k = Copied.of(c[0]);
+            String got = k == null ? null : k.kind() + "|" + k.title() + "|" + k.value();
+            if (java.util.Objects.equals(got, c[1])) continue;
+            failed++;
+            System.out.println("FAIL expected " + c[1] + ", got " + got + ": " + c[0]);
+        }
+        // Long text that is nearly one of these must not keep the phone busy.
+        long t = System.nanoTime();
+        for (String s : new String[] {"a.".repeat(1900), "0-".repeat(14), "House 1 ".repeat(24), "Aa ".repeat(66), "1 A ".repeat(49), "x".repeat(500_000)}) Copied.of(s);
+        long ms = (System.nanoTime() - t) / 1_000_000;
+        if (ms > 300) {
+            failed++;
+            System.out.println("FAIL slow: " + ms + " ms");
+        }
+        System.out.println("links, numbers and addresses: " + (failed == 0 ? "all " + all.length + " copies read correctly" : failed + " wrong"));
+        return failed;
+    }
+
     public static void main(String[] a) {
         int failed = 0;
         for (String[] c : CASES) {
@@ -118,6 +167,7 @@ public class CodeTest {
         System.out.println("login codes: " + (CASES.length - failed) + " of " + CASES.length + " messages read correctly");
         failed += trips();
         failed += timers();
+        failed += copies();
         System.exit(failed == 0 ? 0 : 1);
     }
 }

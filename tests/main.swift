@@ -295,7 +295,9 @@ check("both screens show the same code", asked.first.map { "NCODE " + $0.code } 
 check("the Mac's user sees who and how much", asked.first?.phone == "Sam's Pixel" && asked.first?.count == 2 && asked.first?.size == 30_000_006)
 check("accepting once keeps no key", kept.isEmpty && !v.contains { $0.hasPrefix("KEEP") })
 v = visit(network: "cut"); check("a nearby phone's files survive lost connections", v.last == "OK" && arrived())
-v = visit(network: "late"); check("a nearby phone's files arrive although every start fails at first", v.last == "OK" && arrived())
+// The phone's pauses between such starts can take longer than two seconds together.
+nearby.lostPatience = 5; v = visit(network: "late"); nearby.lostPatience = 2
+check("a nearby phone's files arrive although every start fails at first", v.last == "OK" && arrived())
 v = visit(network: "air", port: airDoor)
 check("a phone without a shared network sends everything over Bluetooth", v.last == "OK" && v.contains("PLACE ") && arrived() && ended == true)
 check("with the same code on both screens", asked.first.map { "NCODE " + $0.code } == v.first && v.first!.count == 12)

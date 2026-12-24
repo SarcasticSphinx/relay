@@ -61,7 +61,7 @@ final class LoginCode {
         return out.toString();
     }
 
-    private static String asciiDigits(String s) {
+    static String asciiDigits(String s) {
         StringBuilder out = new StringBuilder(s.length());
         for (char c : s.toCharArray()) out.append(Character.isDigit(c) ? (char) ('0' + Character.digit(c, 10)) : c);
         return out.toString();

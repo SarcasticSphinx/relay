@@ -14,13 +14,16 @@ an account or a server.
 - **Phone:** see its battery level on the Mac, and make it ring, unless you turn that off.
 - **Hungry Void:** a ring around the phone’s camera that opens between the clock and the battery, if you turn it on. It
   shows login codes, the Clock app’s timer, what Spotify plays, files on their way, Google Maps’ directions, deliveries
-  and rides (Pathao, Uber, foodpanda and Foodi), the flashlight while it is on, and for a moment charging and earbuds
-  that connect. You choose which of these.
+  and rides (Pathao, Uber, foodpanda and Foodi), the flashlight while it is on, and for a moment charging, earbuds
+  that connect, and a link, phone number or address you copied on the Mac. You choose which of these.
   - A tap opens it, and holding the camera shows a card. On Spotify’s, a tap on the bar moves the song, the heart likes
     it, and the cover or the name opens it. On the flashlight’s, a slider sets how bright it is.
   - What is new shows itself for a moment; then what matters most stays: codes and a timer that has ended, directions,
     the timer, deliveries, files, the flashlight, music. A swipe to the right along the top bar goes to the next one and
     past the last hides them all; one to the left goes back.
+  - For 8 seconds, a tap on the button of a copied link opens it, of a number the dialer (it never calls by itself), and of
+    an address the way there in Google Maps. For a minute, a tap on the camera brings the button back if nothing else is
+    showing. Relay recognizes these on the phone itself, and leaves all other text alone.
   - Directions stay out beside the camera until they end or you close them. While Android itself shows their arrow next to
     the clock, Relay only shows how far it is.
   - Timers need Google’s Clock on Android 17. For timers, music, directions and deliveries, Relay reads the

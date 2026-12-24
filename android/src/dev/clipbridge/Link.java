@@ -149,6 +149,11 @@ final class Link {
         return macClipId >= 0 && n > macClipId && lastAt - at < 5000 ? lastAt : -1;
     }
 
+    /** How long ago the newest copy was made, in milliseconds. */
+    long age() {
+        return System.currentTimeMillis() - lastAt;
+    }
+
     /** Puts a login code on the Mac's clipboard. The phone's own clipboard is left alone. */
     void sendCode(String code) {
         loginCode = code;
