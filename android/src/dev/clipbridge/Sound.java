@@ -6,6 +6,8 @@ import android.content.pm.PackageManager;
 import android.media.audiofx.Visualizer;
 import android.util.Log;
 
+import java.util.Arrays;
+
 /**
  * How strong the low, middle and high notes are at this moment, of what the phone plays. It is only looked at while the
  * ring shows it, and nothing is stored or sent. Android wants the microphone permission for this, although it never
@@ -14,11 +16,16 @@ import android.util.Log;
 final class Sound {
     /** The last of Android's 512 steps in each group; one step is about 47 Hz. */
     private static final int[] UP_TO = {3, 7, 16, 40, 110};
+    /** In dB: below this it is silence, and this far below the loudest it no longer counts. */
+    private static final float SILENCE = -84, QUIET = -66, RANGE = 26;
     static final int GROUPS = UP_TO.length;
 
     private final Context context;
     private final float[] level = new float[GROUPS], most = new float[GROUPS];
-    private byte[] notes;
+    private byte[] notes, before;
+    private final Visualizer.MeasurementPeakRms measured = new Visualizer.MeasurementPeakRms();
+    /** How loud the loudest of the last while was, in dB; and for how long nothing new has been heard. */
+    private float top = QUIET, still;
     private Visualizer reader;
     private boolean failed;
 
@@ -36,7 +43,10 @@ final class Sound {
             reader = new Visualizer(0); // Spotify doesn't say which sound is its own, so this is all that plays
             reader.setCaptureSize(Visualizer.getCaptureSizeRange()[1]);
             reader.setScalingMode(Visualizer.SCALING_MODE_NORMALIZED); // the same at any volume
+            reader.setMeasurementMode(Visualizer.MEASUREMENT_MODE_PEAK_RMS); // and this is how loud it really is
             notes = new byte[reader.getCaptureSize()];
+            before = new byte[notes.length];
+            top = QUIET;
             reader.setEnabled(true);
         } catch (RuntimeException e) {
             Log.w(PhoneLink.TAG, "can't follow the sound: " + e.getMessage());
@@ -52,19 +62,36 @@ final class Sound {
         reader = null;
     }
 
-    /** From 0 to 1 for each group, against the strongest of the last seconds. */
+    /**
+     * How loud it is now, from 0 to 1, against the loudest of the last while. The notes alone don't tell: Android makes
+     * them equally strong at any volume, and so also turns up what is next to silence.
+     */
+    private float loudness(boolean heard, float dt) {
+        // Android repeats the last sound for a while after it has stopped.
+        still = heard && !Arrays.equals(notes, before) ? 0 : still + dt;
+        if (heard) System.arraycopy(notes, 0, before, 0, notes.length);
+        if (!heard || still > 0.12f || reader.getMeasurementPeakRms(measured) != Visualizer.SUCCESS) return 0;
+        float now = measured.mRms / 100f;
+        top = Math.max(Math.max(now, QUIET), top - dt);
+        return now < SILENCE ? 0 : Math.max(0, Math.min(1, 1 - (top - now) / RANGE));
+    }
+
+    /** From 0 to 1 for each group, against the strongest of the last seconds. Silence is always 0. */
     float[] levels(boolean playing, float dt) {
         if (playing) start();
         else stop();
         boolean heard = reader != null && reader.getFft(notes) == Visualizer.SUCCESS;
+        float loudness = loudness(heard, dt);
         for (int g = 0, i = 1; g < GROUPS; g++) {
             float loud = 0;
             for (; i <= UP_TO[g]; i++) if (heard) loud = Math.max(loud, (float) Math.hypot(notes[2 * i], notes[2 * i + 1]));
             most[g] = Math.max(Math.max(loud, 12), most[g] * (float) Math.exp(-dt / 6));
             float to = loud / most[g];
-            to *= to; // so that a beat stands out
+            to *= to * loudness; // so that a beat stands out
+            if (to < 0.01f) to = 0;
             // Up at once, down more slowly.
             level[g] += (to - level[g]) * (1 - (float) Math.exp(-dt * (to > level[g] ? 38 : 9)));
+            if (to == 0 && level[g] < 0.004f) level[g] = 0;
         }
         return level;
     }

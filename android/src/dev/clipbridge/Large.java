@@ -126,7 +126,8 @@ final class Large extends FrameLayout {
             DETAIL_ON = 0xFFECECF1, TRACK_ON = 0x59FFFFFF, BUTTON_ON = 0xCC44464E;
     /** In dp: the room at the sides, a button, the size of the ring that it comes from. */
     private static final int SIDE = 26, BUTTON = 52, RING = 40;
-    private static final float[] LONG = {0.16f, 0.21f, 0.27f, 0.35f, 0.45f}, SPEED = {5, -6, 7, -8, 9}, HIGH = {4.4f, 2.8f, 2, 1.2f, 0.8f};
+    /** The wave on the bar, in dp: from one top to the next, how far it flows in a second, and how high it gets. */
+    private static final float LONG = 26, FLOW = 52, HIGH = 5.2f;
 
     private final Content content;
     private final WindowManager windows;
@@ -152,7 +153,14 @@ final class Large extends FrameLayout {
     private float seen, valueWide;
     private LinearGradient shade;
     private int margin, top, height, corner, camera;
-    private float open, turned;
+    private float open;
+    /** How strong the sound was, one for each dp that the wave has flowed since, the newest at `first`; and how far it has flowed. */
+    private final float[] sounds = new float[512];
+    private int first;
+    private double flowed;
+    private float strength, thick;
+    /** 1 while there is sound; without it the whole wave lies down, instead of only what comes next. */
+    private float alive;
     private long last;
     private boolean closing, dragging;
     private float downY, dragY, lowest = Float.MAX_VALUE;
@@ -341,6 +349,7 @@ final class Large extends FrameLayout {
         /** The bar goes there when the finger is lifted, the big slider at once. */
         private final boolean later;
         private float from;
+        private boolean moved, atEnd;
 
         Slide(android.content.Context c, String says, java.util.function.Supplier<Float> at, java.util.function.Consumer<Float> to, boolean later) {
             super(c);
@@ -355,16 +364,26 @@ final class Large extends FrameLayout {
             if (closing) return true;
             int what = e.getActionMasked();
             float side = later ? ui.dp(12) : 0, part = Math.max(0, Math.min(1, (e.getX() - side) / (getWidth() - 2 * side)));
-            if (what == MotionEvent.ACTION_DOWN) from = e.getRawX();
+            if (what == MotionEvent.ACTION_DOWN) {
+                from = e.getRawX();
+                moved = false;
+                performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK); // it is held now
+            }
             // Along the bar it is no longer a pull at the card.
-            if (what == MotionEvent.ACTION_MOVE && Math.abs(e.getRawX() - from) > ViewConfiguration.get(getContext()).getScaledTouchSlop())
+            if (what == MotionEvent.ACTION_MOVE && Math.abs(e.getRawX() - from) > ViewConfiguration.get(getContext()).getScaledTouchSlop()) {
+                moved = true;
                 getParent().requestDisallowInterceptTouchEvent(true);
+            }
+            // The two ends can be felt.
+            boolean end = part == 0 || part == 1;
+            if (moved && end && !atEnd) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            atEnd = end;
             if (what == MotionEvent.ACTION_CANCEL) held = -1;
             else if (!later) to.accept(part);
             else if (what == MotionEvent.ACTION_UP) {
                 held = -1;
                 to.accept(part);
-                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+                if (moved) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK); // and let go
             } else held = part;
             Large.this.invalidate();
             return true;
@@ -540,7 +559,7 @@ final class Large extends FrameLayout {
         heart.setTranslationY(Math.round(y + height - ui.dp(BUTTON + 18) + drag));
         heart.setAlpha(visible);
         if (!moving.isRunning() && !closing) {
-            if (content.next() == 1 || picture != null && seen < 1 || bar && Math.abs(shows - at()) > 0.001f) postInvalidateOnAnimation();
+            if (content.next() == 1 || picture != null && seen < 1 || bar && (Math.abs(shows - at()) > 0.001f || thick > 0.01f && thick < 0.99f || waves())) postInvalidateOnAnimation();
             else postInvalidateDelayed(content.next());
         }
     }
@@ -663,7 +682,7 @@ final class Large extends FrameLayout {
             CharSequence s = TextUtils.ellipsize(i == 0 ? content.title() : content.second(), text, right - left - used - ui.dp(12), TextUtils.TruncateAt.END);
             c.drawText(s, 0, s.length(), left, row + ui.dp(i == 0 ? -3 : 16), text);
         }
-        shows = shows < 0 || !content.seeks() ? at() : shows + (at() - shows) * (1 - (float) Math.exp(-16 * dt));
+        shows = shows < 0 || !content.seeks() ? at() : shows + (at() - shows) * (1 - (float) Math.exp((held >= 0 ? -34 : -14) * dt));
         if (bar && content.steps() > 1) steps(c, side + ui.dp(4), wide - side - ui.dp(4), ui.dp(60), content.steps());
         else if (bar) bar(c, side + ui.dp(4), wide - side - ui.dp(4), ui.dp(60), notes, dt);
         if (content.level() >= 0) {
@@ -703,28 +722,52 @@ final class Large extends FrameLayout {
         c.drawCircle(from + (int) at * (one + gap) + one * (at - (int) at), y, ui.dp(6.5f), paint);
     }
 
-    /** The part that is over moves with the notes, if there are any. */
+    /** Whether a wave is still on its way. */
+    private boolean waves() {
+        return strength > 0 || alive > 0;
+    }
+
+    /**
+     * What the sound is at this moment comes out where the song is, and flows back from there as a wave of that height. So
+     * silence is a straight line. Under a finger the bar is straight as well, and thicker.
+     */
     private void bar(Canvas c, float from, float to, float y, float[] notes, float dt) {
-        float thick = ui.dp(6), at = from + (to - from) * shows, unit = ui.dp(1), gap = ui.dp(4) + thick;
+        float unit = ui.dp(1), now = 0;
+        if (notes != null) now = Math.min(1, 0.7f * notes[0] + 0.35f * notes[1] + 0.25f * notes[2] + 0.15f * notes[3]);
+        // Round, or the wave would have corners.
+        strength += (now - strength) * (1 - (float) Math.exp(-dt * (now > strength ? 16 : 7)));
+        if (now == 0 && strength < 0.01f) strength = 0;
+        for (long next = (long) (flowed + FLOW * dt), i = (long) flowed; i < next; i++) sounds[first = (first + 511) % 512] = strength;
+        flowed += FLOW * dt;
+        alive += ((now > 0 ? 1 : 0) - alive) * (1 - (float) Math.exp(-dt * (now > 0 ? 12 : 6)));
+        if (now == 0 && alive < 0.02f) {
+            alive = 0;
+            java.util.Arrays.fill(sounds, 0);
+        }
+        thick += ((held >= 0 ? 1 : 0) - thick) * (1 - (float) Math.exp(-18 * dt));
+        if (held < 0 && thick < 0.01f) thick = 0;
+
+        float line = ui.dp(6) * (1 + 0.7f * thick), at = from + (to - from) * shows, gap = ui.dp(4) + line;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
-        paint.setStrokeWidth(thick);
+        paint.setStrokeWidth(line);
         paint.setColor(picture != null ? TRACK_ON : TRACK);
         if (at + gap < to) c.drawLine(at + gap, y, to, y, paint);
         paint.setColor(content.color());
         wave.rewind();
-        wave.moveTo(from, y);
-        if (notes != null) {
-            turned += dt;
-            for (float x = from; x < at; x += 2 * unit) {
-                float up = 0;
-                for (int g = 0; g < notes.length; g++) up += notes[g] * HIGH[g] * (float) Math.sin((x - from) / unit * LONG[g] + turned * SPEED[g]);
-                // Level at both ends.
-                wave.lineTo(x, y + up * unit * Math.min(1, Math.min(x - from, at - x) / (14 * unit)));
-            }
+        wave.moveTo(at, y);
+        float part = (float) (flowed - Math.floor(flowed));
+        for (float d = 1; d < (at - from) / unit; d++) {
+            float back = d - part;
+            int i = Math.min(510, Math.max(0, (int) back));
+            float a = sounds[(first + i) % 512], b = sounds[(first + i + 1) % 512], high = a + (b - a) * Math.max(0, Math.min(1, back - i));
+            // Level at both ends, and lower the longer ago it was.
+            float ends = Math.min(1, Math.min(d, (at - from) / unit - d) / 16);
+            high *= alive * ends * ends * (3 - 2 * ends) * (1 - thick) * (0.45f + 0.55f * (float) Math.exp(-d / 150));
+            wave.lineTo(at - d * unit, y - high * HIGH * unit * (float) Math.sin((flowed - d) * 2 * Math.PI / LONG));
         }
-        wave.lineTo(at, y);
+        wave.lineTo(from, y);
         c.drawPath(wave, paint);
         paint.setStyle(Paint.Style.FILL);
     }
