@@ -112,6 +112,10 @@ func (a *app) fileFailed(i *incoming, result byte) {
 	case fileFull:
 		a.failCard(i, "There isn’t enough space on this PC for “"+i.name+"”.")
 	default:
+		if i.problem != "" {
+			a.failCard(i, i.problem)
+			return
+		}
 		a.failCard(i, "Couldn’t receive “"+i.name+"”. Try again.")
 	}
 }

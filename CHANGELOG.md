@@ -15,6 +15,7 @@ for everything new.
 
 ### Fixed
 - Larger files sent from the phone without a shared Wi-Fi failed after about 20 seconds.
+- When the connection breaks in the middle of a file, Relay says so.
 - Linking the phone with a Mac could search forever.
 
 ## 2.8 (2026-12-24)

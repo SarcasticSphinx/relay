@@ -11,6 +11,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
@@ -41,6 +42,10 @@ public class ShareActivity extends Activity implements Visit.Screen {
     private List<Files.Item> items;
     private Consumer<List<Files.Item>> whenOpen;
     private boolean handedOver, leaving, lookedLong;
+    /** How long to look for the paired computer on the Wi-Fi, in ms, since when that goes on, and whether a file waits for it. */
+    private static final long LOOK = 3000;
+    private long nearbySince;
+    private boolean deciding;
     private Visit visit;
     /** The other Mac that was chosen. */
     private String chosen;
@@ -82,10 +87,7 @@ public class ShareActivity extends Activity implements Visit.Screen {
             toPaired();
             return;
         }
-        ui = new Ui(this);
-        nearby = new Nearby(this, this::onMacs);
-        build();
-        service.openFiles(uris, this::onOpen);
+        prepare();
         for (Nearby.Kept k : Nearby.kept(service.prefs(), Nearby.RECEIVERS)) {
             if (!k.id.equals(target)) continue;
             wanted = k.id;
@@ -185,36 +187,60 @@ public class ShareActivity extends Activity implements Visit.Screen {
         else open(send);
     }
 
-    /** Asks once for what a direct connection needs, if the user has not been asked yet. False if there is nothing to ask. */
+    /**
+     * Asks for what a direct connection needs, the first time a file is sent and the two share no Wi-Fi. False if there is nothing to ask;
+     * otherwise this goes on with the file by itself.
+     */
     private boolean asksForDirect() {
-        android.content.SharedPreferences prefs = service.prefs();
-        if (Direct.permitted(this) || prefs.getBoolean("directAsked", false)) return false;
-        // Android says yes by itself where Bluetooth is allowed. Elsewhere it is about the location, which needs a reason.
-        if (!Edition.play(this) && !prefs.getBoolean("directMissed", false) && sharesNetwork()) return false;
-        prefs.edit().putBoolean("directAsked", true).apply();
-        if (Edition.play(this)) {
+        if (Direct.permitted(this) || service.prefs().getBoolean("directAsked", false)) return false;
+        // The two may be on the same Wi-Fi and still not reach each other, as in some hotels.
+        if (!service.prefs().getBoolean("directMissed", false)) {
+            Boolean shares = sharesNetwork();
+            if (Boolean.TRUE.equals(shares)) return false;
+            if (shares == null) {
+                prepare();
+                deciding = true;
+                showWaiting("Connecting to " + service.macName(), null);
+                main.postDelayed(this::decide, Math.max(100, nearbySince + LOOK - SystemClock.elapsedRealtime()));
+                return true;
+            }
+        }
+        prepare();
+        start("Send files faster?");
+        page.addView(ui.text("Relay can connect your phone and computer directly. " + (Edition.play(this) ? "Android will ask for permission to find nearby devices."
+                : "Android will ask for your location, which Relay never uses."), 16, "variable-body-large", R.color.summary));
+        buttons("Not now", v -> {
+            service.prefs().edit().putBoolean("directAsked", true).apply();
+            toPaired();
+        }, "Allow", v -> {
+            service.prefs().edit().putBoolean("directAsked", true).apply();
             requestPermissions(Edition.nearby(this), 5);
-            return true;
-        }
-        if (ui == null) {
-            ui = new Ui(this);
-            nearby = new Nearby(this, this::onMacs);
-            build();
-            service.openFiles(uris, this::onOpen);
-        }
-        start("Connect directly?");
-        page.addView(ui.text("Without a shared Wi-Fi, Relay can connect this phone and " + service.macName()
-                + " directly to move files. Android asks for your location for that, which Relay never uses.", 16, "variable-body-large", R.color.summary));
-        buttons("Not now", v -> toPaired(), "Continue", v -> requestPermissions(Edition.nearby(this), 5));
+        });
         return true;
     }
 
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
-        if (request == 5 && !isFinishing()) toPaired();
+        if (request == 5 && !leaving && !isFinishing()) toPaired();
     }
 
-    /** Whether the paired computer is, or may be, on this phone's network. */
-    private boolean sharesNetwork() {
+    /** Without the list, there is no sheet yet. */
+    private void prepare() {
+        if (ui != null) return;
+        ui = new Ui(this);
+        nearby = new Nearby(this, this::onMacs);
+        nearbySince = SystemClock.elapsedRealtime();
+        build();
+        service.openFiles(uris, this::onOpen);
+    }
+
+    private void decide() {
+        if (!deciding || leaving) return;
+        deciding = false;
+        toPaired();
+    }
+
+    /** Whether the paired computer is on this phone's network; null while it can't be told yet. */
+    private Boolean sharesNetwork() {
         android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
         boolean any = false;
         for (android.net.Network n : cm.getAllNetworks()) {
@@ -222,11 +248,11 @@ public class ShareActivity extends Activity implements Visit.Screen {
             any |= c != null && (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
         }
         if (!any) return false;
-        if (nearby == null || !lookedLong) return true; // it can't be told yet
+        if (nearby == null) return null;
         byte[] key = service.loadKey();
         String own = key == null ? null : Nearby.pairedTag(key);
-        for (Nearby.Mac m : nearby.macs()) if (m.paired != null && m.paired.equals(own) && m.addresses.length > 0) return true;
-        return false;
+        for (Nearby.Mac m : nearby.macs()) if (own != null && own.equals(m.paired) && m.addresses.length > 0) return true;
+        return SystemClock.elapsedRealtime() - nearbySince < LOOK ? null : false;
     }
 
     // ---- Another Mac
@@ -404,6 +430,10 @@ public class ShareActivity extends Activity implements Visit.Screen {
     }
 
     private void onMacs() {
+        if (deciding) {
+            if (Boolean.TRUE.equals(sharesNetwork())) decide();
+            return;
+        }
         if (wanted != null) for (Nearby.Mac m : nearby.macs()) {
             if (!m.id.equals(wanted)) continue;
             wanted = null;
