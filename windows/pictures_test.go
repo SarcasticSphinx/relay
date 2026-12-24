@@ -96,9 +96,16 @@ func TestScreenshots(t *testing.T) {
 		var b bytes.Buffer
 		png.Encode(&b, gradient(w, 20))
 		path := filepath.Join(folder, name)
-		os.WriteFile(path, b.Bytes(), 0o600)
-		if !made.IsZero() {
-			os.Chtimes(path, made, made)
+		if made.IsZero() {
+			os.WriteFile(path, b.Bytes(), 0o600)
+			return
+		}
+		// It gets its age elsewhere. In the folder it would be a new picture until then.
+		elsewhere := filepath.Join(t.TempDir(), name)
+		os.WriteFile(elsewhere, b.Bytes(), 0o600)
+		os.Chtimes(elsewhere, made, made)
+		if err := os.Rename(elsewhere, path); err != nil {
+			t.Fatal(err)
 		}
 	}
 	save("before.png", 30, time.Time{})

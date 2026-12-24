@@ -91,7 +91,7 @@ public class ShareActivity extends Activity implements Visit.Screen {
             main.postDelayed(() -> {
                 if (wanted == null) return;
                 wanted = null;
-                onProblem(k.name + " wasn’t found. Open the Relay menu there and try again.");
+                onProblem(k.name + " wasn’t found. Open Relay there and try again.");
             }, 8000);
             return;
         }

@@ -73,7 +73,7 @@ final class Visit {
                 s = air.talk;
             }
             if (s == null) {
-                problem("Couldn’t reach " + mac.name + ". Try again, or open the Relay menu on it first.");
+                problem("Couldn’t reach " + mac.name + ". Try again, or open Relay on it first.");
                 return;
             }
             SharedPreferences prefs = service.prefs();

@@ -12,7 +12,7 @@ final class HomeModel: ObservableObject {
         var pictures = false, picturesRefused = false, nearby = false, login = false, remembers = false
         var clipboardAllowed = true, inShareMenu = true
     }
-    enum Action { case pair, bluetooth, ring, downloads, choose, stopSending, stopReceiving, clipboard, shareMenu, pictures, nearby, login, forget, guide }
+    enum Action { case pair, bluetooth, ring, downloads, choose, stopSending, stopReceiving, clipboard, shareMenu, pictures, nearby, login, forget, guide, quit }
 
     @Published var now = Now()
     var act: (Action) -> Void = { _ in }
@@ -49,6 +49,13 @@ struct HomeView: View {
                 toggle("Receive", "From phones nearby", "dot.radiowaves.left.and.right", now.nearby, .nearby)
                     .help("Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open Relay.")
                 toggle("Open at login", nil, "power", now.login, .login)
+            }
+            Section {
+                HStack {
+                    Text("Closing this window keeps Relay running").font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Quit Relay") { model.act(.quit) }.buttonBorderShape(.capsule)
+                }
             }
         }
         .formStyle(.grouped).scrollDisabled(true)

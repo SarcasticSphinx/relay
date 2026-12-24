@@ -130,9 +130,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let menu = NSMenu()
-        menu.delegate = self
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(iconClicked)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
+        NSApp.mainMenu = shortcuts
 
         bluetooth.onReady = { [weak self] in self?.connected() }
         bluetooth.onMessage = { [weak self] in self?.link.onMessage($0) }
@@ -324,7 +325,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func phoneStatus(battery: Int, charging: Bool, ringing: Bool) {
         phone = (battery, charging, ringing)
         log.notice("phone battery \(battery)%, charging: \(charging), ringing: \(ringing)")
-        if let menu = statusItem.menu, menuOpen { menuNeedsUpdate(menu) }
         home.refresh()
     }
 
@@ -380,7 +380,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return needsPairingAgain ? "\(savedPhoneName.capitalizedFirst) needs pairing again" : "\(savedPhoneName.capitalizedFirst) isn’t nearby"
     }
 
-    // MARK: The window and the menu
+    // MARK: The window and the icon
 
     private lazy var home: HomeWindow = {
         let home = HomeWindow { [weak self] in self?.state ?? .init() }
@@ -421,57 +421,36 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case .login: toggleLogin()
         case .forget: nearby.forgetPhones()
         case .guide: showGuide()
+        case .quit: NSApp.terminate(nil)
         }
         home.refresh()
     }
 
-    private var menuOpen = false
-    func menuWillOpen(_ menu: NSMenu) { menuOpen = true; nearby.opened() }
-    func menuDidClose(_ menu: NSMenu) { menuOpen = false; ShareMenu.refresh() }
-
-    func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.removeAllItems()
-        menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
-        if link.secure, let phone {
-            menu.addItem(withTitle: "Battery: \(phone.battery)%\(phone.charging ? ", charging" : "")", action: nil, keyEquivalent: "")
-            add(menu, phone.ringing ? "Stop ringing" : "Ring \(savedPhoneName)", .ring)
-        }
-        for line in sender.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
-        if !sender.activity.isEmpty { add(menu, "Stop sending", .stopSending) }
-        for line in files.activity + nearby.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
-        if !(files.activity + nearby.activity).isEmpty { add(menu, "Stop receiving", .stopReceiving) }
-        add(menu, "Send files…", .choose)
-        if !ShareMenu.isOn { add(menu, "Add to Share menu", .shareMenu) }
-        if pairingKey != nil, !clipboard.alwaysAllowed { add(menu, "Allow clipboard access…", .clipboard) }
-        menu.addItem(.separator())
-        add(menu, pairingKey == nil ? "Pair with phone…" : "Pair with a different phone…", .pair)
-        add(menu, "How to connect…", .guide)
-        menu.addItem(.separator())
-        let receive = add(menu, "Receive from other phones", .nearby)
-        receive.state = nearby.isOn ? .on : .off
-        receive.toolTip = "Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open this menu."
-        if nearby.remembersPhones { add(menu, "Forget always accepted phones", .forget) }
-        if pairingKey != nil {
-            let pictures = add(menu, "Copy pictures to your phone", .pictures)
-            pictures.state = clipboard.pictures ? .on : .off
-            pictures.toolTip = "New screenshots, and pictures you copy here, can then be pasted on your phone. Text always can."
-        }
-        add(menu, "Open at login", .login).state = SMAppService.mainApp.status == .enabled ? .on : .off
-        menu.addItem(.separator())
+    /// A click opens Relay. With two fingers, or Control, there is only what every app in the menu bar has.
+    @objc private func iconClicked() {
+        let event = NSApp.currentEvent
+        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else { return showHome() }
+        let menu = NSMenu()
+        menu.delegate = self
         menu.addItem(withTitle: "Open Relay", action: #selector(showHome), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Quit Relay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit Relay", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        statusItem.menu = menu // only while it is open, or a click would show it, too
+        statusItem.button?.performClick(nil)
     }
 
-    @discardableResult
-    private func add(_ menu: NSMenu, _ title: String, _ action: HomeModel.Action) -> NSMenuItem {
-        let item = NSMenuItem(title: title, action: #selector(chosen), keyEquivalent: "")
-        item.target = self
-        item.representedObject = action
-        menu.addItem(item)
-        return item
-    }
+    func menuDidClose(_ menu: NSMenu) { statusItem.menu = nil }
 
-    @objc private func chosen(_ item: NSMenuItem) { if let action = item.representedObject as? HomeModel.Action { act(action) } }
+    /// Relay has no menus at the top of the screen, but the keys people know from there work in its windows.
+    private var shortcuts: NSMenu {
+        let all = NSMenu(), keys = NSMenu()
+        all.addItem(withTitle: "Relay", action: nil, keyEquivalent: "").submenu = keys
+        keys.addItem(withTitle: "Close", action: #selector(NSWindow.performClose), keyEquivalent: "w")
+        keys.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize), keyEquivalent: "m")
+        keys.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        keys.addItem(withTitle: "Quit Relay", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+        return all
+    }
 
     private func addToShareMenu() {
         ShareMenu.turnOn { [weak self] in

@@ -7,7 +7,8 @@ for everything new.
 
 ### New
 - **Relay for Windows.** Clipboard, files, login codes and ringing the phone, on Windows 10 and 11.
-- **A window on the Mac.** Open it from Relay’s menu bar icon.
+- **A window on the Mac.** Click Relay’s icon in the menu bar to open it. The long menu is gone; with two
+  fingers you still get Quit.
 - **Hungry Void**, a ring around the phone’s camera that shows login codes, timers, Spotify, files, directions, deliveries, the
   flashlight, charging, earbuds, and links, numbers and addresses you copied. It finds the camera by itself on phones from 2020 on.
 - The Android app is laid out as tiles, and Relay has a new logo.
