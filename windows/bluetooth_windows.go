@@ -106,21 +106,26 @@ func (b *bluetooth) run() {
 			continue
 		}
 		b.say("")
-		address, err := b.scan()
-		if err != nil {
-			note("looking for the phone: %v", err)
-			b.wait(5 * time.Second)
-		} else if address != nil {
-			if err := b.connect(*address); err != nil {
+		address, stop, err := b.scan()
+		if err == nil && address != nil {
+			if err := b.connect(*address, stop); err != nil {
 				note("the phone's Bluetooth: %v", err)
 			}
 			b.wait(time.Second)
+		}
+		if err == nil {
+			err = stop()
+		}
+		if err != nil {
+			note("looking for the phone: %v", err)
+			b.wait(5 * time.Second)
 		}
 	}
 }
 
 // scan looks for the phone for a minute. After that a new search starts, because one that runs for long may find nothing more.
-func (b *bluetooth) scan() (*ble.Address, error) {
+// The search goes on until stop: Windows itself listens so rarely that it mostly misses the phone when it should connect.
+func (b *bluetooth) scan() (address *ble.Address, stop func() error, err error) {
 	found, over := make(chan ble.Address, 1), make(chan error, 1)
 	go func() {
 		over <- ble.DefaultAdapter.Scan(func(_ *ble.Adapter, r ble.ScanResult) {
@@ -132,22 +137,23 @@ func (b *bluetooth) scan() (*ble.Address, error) {
 			}
 		})
 	}()
-	var address *ble.Address
 	select {
 	case err := <-over:
-		return nil, err
+		return nil, nil, err
 	case a := <-found:
 		address = &a
 	case <-b.again:
 	case <-time.After(time.Minute):
 	}
-	ble.DefaultAdapter.StopScan()
-	select {
-	case <-over:
-	case <-time.After(10 * time.Second):
-		return nil, errors.New("the search doesn't end")
-	}
-	return address, nil
+	return address, sync.OnceValue(func() error {
+		ble.DefaultAdapter.StopScan()
+		select {
+		case <-over:
+		case <-time.After(10 * time.Second):
+			return errors.New("the search doesn't end")
+		}
+		return nil
+	}), nil
 }
 
 // talk is one connection to the phone.
@@ -196,8 +202,10 @@ func (t *talk) within(most time.Duration) (done func()) {
 	return func() { timer.Stop() }
 }
 
-func (b *bluetooth) connect(address ble.Address) error {
+// connect returns when the connection is over. It ends the search as soon as there is one.
+func (b *bluetooth) connect(address ble.Address, stop func() error) error {
 	device, err := ble.DefaultAdapter.Connect(address, ble.ConnectionParams{ConnectionTimeout: ble.NewDuration(15 * time.Second)})
+	stop()
 	if err != nil {
 		return err
 	}

@@ -2,149 +2,191 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Relay</title>
 <!-- What Relay's windows show. The program calls render(view, state); a click is sent back with say({do: …}). -->
 <style>
+/* FONTS */
+/* Colours, sizes and curves are those of the Android app: android/src/dev/clipbridge/Ui.java and android/res/values/colors.xml. */
 :root {
   color-scheme: light dark;
-  --bg: #fbfbfd; --card: #ffffff; --line: #e4e5ec; --ink: #1b1c22; --soft: #5d606e; --faint: #1b1c2212; --hover: #1b1c221c;
-  --blue: #1f5eff; --blue-text: #1a53e0; --metal: #2b2c33; --warn: #fff4e5; --warn-line: #f3d3a5; --bad: #b3261e; --off: #8b8e9b;
+  --page: #ededf6; --card: #faf8fe; --title: #30323a; --summary: #5d5f68; --primary: #4c5e8b; --on-primary: #f9f8ff;
+  --second: #dce2f9; --on-second: #4b5164; --round: #e1e2ed; --outline: #787a84; --bad: #b3261e;
+  --ease: cubic-bezier(.05, .7, .1, 1); --spring: cubic-bezier(.3, 1.35, .4, 1);
   /* The guide's drawings */
   --d-frame: #787a84; --d-screen: #faf8fe; --d-bar: #dfe3f2; --d-ink: #1b1c22; --d-soft: #b9bfd3; --d-primary: #3f5fb0;
   --d-onprimary: #fff; --d-brand: #1f5eff; --d-trail: #bccfff; --d-trailend: #749bff; --d-mark: #e8710a; --d-white: #fff;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1c1d22; --card: #26272e; --line: #373944; --ink: #ecebf1; --soft: #a9acba; --faint: #ffffff14; --hover: #ffffff24;
-    --blue: #1f5eff; --blue-text: #9db8ff; --metal: #dbdbdf; --warn: #3a2e1c; --warn-line: #6b5228; --bad: #ffb4ab; --off: #7d808e;
+    --page: #17191f; --card: #292c34; --title: #e4e5f0; --summary: #a9aab5; --primary: #b8c6ee; --on-primary: #323f60;
+    --second: #353b4d; --on-second: #b8bfd5; --round: #23262e; --outline: #73757f; --bad: #ffb4ab;
     --d-frame: #8e909a; --d-screen: #1e1f25; --d-bar: #3a3f50; --d-ink: #e4e2e9; --d-soft: #646a7d; --d-primary: #b4c5ff;
     --d-onprimary: #12275f; --d-mark: #ff9a4d;
   }
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; cursor: default; }
-html { overflow: hidden; }
-html.scrolls { overflow: auto; }
+/* The round pictures have the same colours in both themes. */
+.blue { --hue: #a1c9ff; --on-hue: #04409f; } .green { --hue: #80da88; --on-hue: #00522c; } .orange { --hue: #ffb683; --on-hue: #753403; }
+.cyan { --hue: #67d4ff; --on-hue: #004d68; } .violet { --hue: #c3c0ff; --on-hue: #3a2f9e; } .yellow { --hue: #f5d060; --on-hue: #5a4300; }
+.quiet { --hue: var(--second); --on-hue: var(--on-second); }
+
+* { box-sizing: border-box; min-width: 0; } /* nothing may be wider than its place just because its words are long */
+html, body { margin: 0; background: var(--page); color: var(--title); font: 14px/20px "Google Sans Flex", "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; cursor: default; }
+html { overflow: hidden auto; scrollbar-width: none; } /* on a very low screen the window can't be as high as the page */
+body, main > * { overflow-wrap: anywhere; }
 h1, h2, p { margin: 0; }
-h1 { font-size: 18px; font-weight: 600; line-height: 1.3; }
-h2 { font-size: 14px; font-weight: 600; }
-.soft { color: var(--soft); }
-.small { font-size: 12px; }
-.grow { flex: 1; min-width: 0; }
-.row { display: flex; align-items: center; gap: 10px; }
+h1 { font-size: 22px; font-weight: 500; line-height: 28px; }
+h2 { font-size: 16px; font-weight: 500; line-height: 24px; }
+.soft { color: var(--summary); }
+.small { font-size: 12px; line-height: 16px; }
+.grow { flex: 1; }
+.row { display: flex; align-items: center; gap: 12px; }
 .cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .numbers { font-variant-numeric: tabular-nums; }
 [hidden] { display: none !important; }
 
 button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
-.pill { background: var(--faint); border-radius: 16px; height: 32px; padding: 0 16px; font-weight: 500; white-space: nowrap; }
-.pill:hover { background: var(--hover); }
-.pill.main { background: var(--blue); color: #fff; }
-.pill.main:hover { background: #3b72ff; }
-.pill:active { opacity: .75; }
-.link { color: var(--blue-text); border-radius: 4px; }
-.link:hover { text-decoration: underline; }
-:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* Hovering and pressing tint, and pressing tightens the corners. */
+.press { position: relative; transition: border-radius .35s var(--ease), background-color .4s var(--ease); }
+.press::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: currentColor; opacity: 0; pointer-events: none; transition: opacity .2s; }
+.press:hover::before { opacity: .06; }
+.press:active::before { opacity: .12; }
+.press:active { transition-duration: .12s; }
+.pill { background: var(--second); color: var(--on-second); border-radius: 24px; min-height: 48px; padding: 8px 24px; font-size: 16px; font-weight: 500; line-height: 20px; }
+.pill:active { border-radius: 14px; }
+.pill.main { background: var(--primary); color: var(--on-primary); }
+.round { flex: none; width: 40px; height: 40px; border-radius: 20px; background: var(--second); color: var(--on-second); display: grid; place-items: center; }
+.round:active { border-radius: 12px; }
+.icon { flex: none; width: 40px; height: 40px; border-radius: 50%; background: var(--hue); color: var(--on-hue); display: grid; place-items: center; transition: background-color .4s var(--ease), color .4s var(--ease); }
+.icon.big { width: 64px; height: 64px; }
+.icon.big svg { width: 36px; height: 36px; }
 
-/* The window behind the icon */
-#home { padding: 16px; display: grid; gap: 12px; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
-.who { padding: 14px 16px; display: flex; align-items: center; gap: 14px; }
-.who svg { flex: none; }
-.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; }
-.on .dot { background: #23a55a; }
-.notice { background: var(--warn); border-color: var(--warn-line); padding: 12px 14px; display: grid; gap: 10px; }
-#drop { border: 1.5px dashed color-mix(in srgb, var(--off) 55%, transparent); border-radius: 12px; padding: 20px 16px; text-align: center; display: grid; gap: 10px; justify-items: center; transition: border-color .15s, background .15s; }
-.dropping #drop { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
-#going { padding: 10px 14px; display: grid; gap: 8px; }
-#going .row { align-items: flex-start; }
-.set { display: flex; align-items: center; gap: 14px; padding: 11px 16px; }
-.set + .set { border-top: 1px solid var(--line); }
-.switch { flex: none; width: 40px; height: 20px; border-radius: 10px; border: 1.5px solid var(--off); position: relative; transition: background .15s; }
-.switch::after { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; left: 3px; top: 2.5px; background: var(--off); transition: transform .15s; }
-.switch[aria-checked=true] { background: var(--blue); border-color: var(--blue); }
-.switch[aria-checked=true]::after { background: #fff; transform: translateX(19px); }
-.links { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 4px; }
+/* Settings's switch: a check mark when on, a cross when off */
+.switch { flex: none; width: 52px; height: 32px; border-radius: 16px; background: var(--round); border: 2px solid var(--outline); position: relative; transition: background-color .4s var(--ease), border-color .4s var(--ease); }
+.switch i { position: absolute; left: 2px; top: 2px; width: 24px; height: 24px; border-radius: 50%; background: var(--outline); color: var(--round); display: grid; place-items: center; transition: transform .4s var(--spring), background-color .4s var(--ease); }
+.switch svg { grid-area: 1/1; width: 16px; height: 16px; transition: opacity .2s; }
+.switch .yes { opacity: 0; }
+[aria-checked=true] .switch { background: var(--primary); border-color: var(--primary); }
+[aria-checked=true] .switch i { transform: translateX(20px); background: var(--on-primary); color: var(--primary); }
+[aria-checked=true] .switch .yes { opacity: 1; }
+[aria-checked=true] .switch .no { opacity: 0; }
+
+/* The window behind the icon: tiles */
+#home { padding: 8px 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#home > * { animation: rise .45s var(--ease) backwards; }
+#home > :nth-child(2) { animation-delay: .03s; } #home > :nth-child(3) { animation-delay: .06s; } #home > :nth-child(n+4) { animation-delay: .09s; }
+@keyframes rise { from { opacity: 0; transform: translateY(20px); } }
+.tile { background: var(--card); border-radius: 24px; padding: 16px; text-align: left; display: flex; flex-direction: column; justify-content: space-between; gap: 12px; min-height: 116px; width: 100%; }
+.tile.press:active { border-radius: 14px; }
+.tile b { display: block; font-size: 16px; font-weight: 500; line-height: 24px; }
+.tile .top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 8px; }
+.tile .switch { margin-top: 4px; }
+.wide { position: relative; flex-direction: row; align-items: center; justify-content: flex-start; gap: 20px; min-height: 112px; padding-left: 24px; transition: background-color .4s var(--ease), color .4s var(--ease), border-radius .35s var(--ease); }
+.wide b, .tall b { font-size: 20px; line-height: 26px; }
+.wide.on { background: var(--primary); color: var(--on-primary); }
+.wide.on .soft { color: inherit; }
+.wide.on .icon, .wide.on .round { background: var(--on-primary); color: var(--primary); }
+.wide .hit { position: absolute; inset: 0; border-radius: inherit; }
+.wide .round { position: relative; width: 48px; height: 48px; border-radius: 24px; }
+.wide .round:active { border-radius: 14px; }
+.ringing { animation: shake .5s infinite; }
+@keyframes shake { 25% { transform: rotate(-9deg); } 75% { transform: rotate(9deg); } }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.column { display: flex; flex-direction: column; gap: 8px; }
+.column .tile { flex: 1; }
+.tall { min-height: 240px; }
+.dropping .tall { background: var(--primary); color: var(--on-primary); border-radius: 14px; }
+.dropping .tall .soft { color: inherit; }
+.low { flex-direction: row; align-items: center; justify-content: flex-start; min-height: 64px; padding: 12px 16px; }
+.low svg { flex: none; color: var(--primary); }
+
+/* Rows that belong together: large corners outside, small ones between them */
+.group { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.line { background: var(--card); min-height: 72px; padding: 16px; display: flex; align-items: center; gap: 12px; text-align: left; width: 100%; border-radius: 4px; }
+.line b { display: block; font-size: 16px; font-weight: 500; line-height: 24px; }
+.line .switch { margin-left: 4px; }
+.group > .first { border-top-left-radius: 20px; border-top-right-radius: 20px; }
+.group > .last { border-bottom-left-radius: 20px; border-bottom-right-radius: 20px; }
+.line.press:active { border-radius: 20px; }
 
 /* Pairing */
-#pair { padding: 32px 28px; min-height: 280px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; }
-.code { font-size: 44px; font-weight: 600; letter-spacing: 2px; line-height: 1.2; font-variant-numeric: tabular-nums; user-select: text; }
-.spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--faint); border-top-color: var(--blue); animation: spin 1s linear infinite; }
+#pair { padding: 24px 28px 28px; min-height: 300px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; text-align: center; }
+.code { font-size: 44px; font-weight: 500; letter-spacing: 1px; line-height: 56px; font-variant-numeric: tabular-nums; user-select: text; }
+.looking { position: relative; margin-bottom: 8px; }
+.looking::before { content: ""; position: absolute; inset: -8px; border-radius: 50%; border: 3px solid var(--primary); border-color: var(--primary) transparent transparent; animation: spin 1.1s linear infinite; }
 @keyframes spin { to { transform: rotate(1turn); } }
-.buttons { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
 
 /* Another phone asks */
-#ask { padding: 18px; display: flex; gap: 14px; }
-#ask > svg { flex: none; border-radius: 10px; }
-#ask .body { display: grid; gap: 10px; }
-#ask .code { font-size: 28px; letter-spacing: 1px; }
+#ask { padding: 20px; display: flex; gap: 16px; }
+#ask .body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+#ask .code { font-size: 32px; line-height: 40px; }
 #ask .buttons { justify-content: flex-end; }
-.bar { height: 6px; border-radius: 3px; background: var(--faint); overflow: hidden; }
-.bar i { display: block; height: 100%; background: var(--blue); border-radius: 3px; transition: width .2s linear; }
-label.check { display: flex; align-items: center; gap: 8px; }
-label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+.bar { height: 8px; border-radius: 4px; background: var(--second); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--primary); border-radius: 4px; transition: width .2s linear; }
+.always { border-radius: 20px; padding: 12px 16px; min-height: 56px; margin-top: 4px; }
 
 /* Sending */
-#send { padding: 20px 16px 18px; position: relative; }
+#send { padding: 20px 16px 20px; position: relative; }
 .stage { display: flex; justify-content: center; align-items: flex-start; gap: 20px; }
 .stage.many { gap: 10px; }
 .files { width: 104px; text-align: center; flex: none; }
-.pile { height: 132px; display: grid; place-items: center; position: relative; transition: opacity .3s, transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.pile { height: 132px; display: grid; place-items: center; position: relative; transition: opacity .3s, transform .4s var(--spring); }
 .pile.away { opacity: .4; }
 .pointing .pile { transform: translateX(7px); }
 .pile img { max-width: 88px; max-height: 108px; grid-area: 1/1; z-index: 1; }
-.pile img.thumb { border-radius: 7px; box-shadow: 0 2px 8px #0003, 0 0 0 .5px #0004; }
-.pile s { grid-area: 1/1; width: 74px; height: 96px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 16%, var(--bg)); border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent); transform: rotate(8deg); }
-.pile s + s { transform: rotate(4deg); background: color-mix(in srgb, var(--ink) 10%, var(--bg)); }
+.pile img.thumb { border-radius: 14px; }
+.pile s { grid-area: 1/1; width: 74px; height: 96px; border-radius: 14px; background: var(--second); transform: rotate(8deg); }
+.pile s + s { transform: rotate(4deg); background: var(--card); }
 .caption { margin-top: 12px; }
 .caption b { display: block; font-weight: 500; }
 .dots { height: 132px; display: flex; align-items: center; gap: 7px; flex: none; }
-.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); opacity: .18; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); opacity: .3; }
 .running .dots i { animation: run 1s infinite; }
 .running .dots i:nth-child(2) { animation-delay: .14s; }
 .running .dots i:nth-child(3) { animation-delay: .28s; }
-@keyframes run { 0%, 70%, 100% { opacity: .18; transform: none; } 35% { opacity: 1; transform: translateX(3px) scale(1.25); } }
-.phones { display: flex; gap: 4px; padding-top: 6px; margin-top: -6px; }
-.many .phones { overflow-x: auto; scrollbar-width: none; padding-right: 24px; margin-right: -16px; mask-image: linear-gradient(90deg, #000 86%, #0000); }
-.phone { width: 96px; flex: none; text-align: center; border-radius: 12px; }
-.phone:disabled { opacity: .45; }
+@keyframes run { 0%, 70%, 100% { opacity: .3; transform: none; } 35% { opacity: 1; transform: translateX(3px) scale(1.25); } }
+.phones { display: flex; gap: 4px; padding-top: 6px; margin-top: -6px; overflow-x: auto; scrollbar-width: none; }
+.many .phones { padding-right: 24px; margin-right: -16px; mask-image: linear-gradient(90deg, #000 86%, #0000); }
+.phone { width: 96px; flex: none; text-align: center; border-radius: 20px; }
+.phone:disabled { opacity: .38; }
 .phone:disabled.busy { opacity: 1; }
-.face { width: 64px; height: 132px; margin: 0 auto; border: 2.5px solid var(--metal); border-radius: 17px; padding: 2.5px; position: relative; transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
-.face::before, .face::after { content: ""; position: absolute; right: -5.5px; width: 3px; border-radius: 0 2px 2px 0; background: var(--metal); top: 27px; height: 12px; }
-.face::after { top: 46px; height: 24px; }
-.screen { width: 100%; height: 100%; border-radius: 12px; background: #0b0c10; color: #fff; position: relative; overflow: hidden; display: grid; place-items: center; }
-.screen::after { content: ""; position: absolute; top: 6px; left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: #dbdbdf; }
-.fill { position: absolute; inset: 0; background: var(--blue); transform: translateY(100%); transition: transform .2s linear; }
-.sent .fill { transform: none !important; transition: transform .4s ease-in-out; }
-.breath { position: absolute; inset: 0; background: var(--blue); opacity: 0; }
+.face { width: 64px; height: 132px; margin: 0 auto; border: 3px solid var(--outline); border-radius: 18px; padding: 3px; transition: transform .4s var(--spring), border-color .3s; }
+.screen { width: 100%; height: 100%; border-radius: 12px; background: var(--card); color: var(--title); position: relative; overflow: hidden; display: grid; place-items: center; }
+.screen::after { content: ""; position: absolute; top: 6px; left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: var(--outline); }
+.fill { position: absolute; inset: 0; background: var(--primary); transform: translateY(100%); transition: transform .2s linear; }
+.sent .fill { transform: none !important; transition: transform .4s var(--ease); }
+.sent .screen, .mark.over { color: var(--on-primary); }
+.breath { position: absolute; inset: 0; background: var(--primary); opacity: 0; }
 .preparing .breath { animation: breath 1.43s infinite; }
 @keyframes breath { 0%, 100% { opacity: .08; } 50% { opacity: .4; } }
 .mark { position: relative; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .mark svg { display: block; }
 .arrow { position: absolute; opacity: 0; transform: translateX(-8px); transition: opacity .2s, transform .2s; }
-.phone.open:hover .face { transform: translateY(-4px); }
+.phone.open:hover .face { transform: translateY(-4px); border-color: var(--primary); }
 .phone.open:hover .arrow { opacity: 1; transform: none; }
 .phone.open:hover .mark { opacity: 0; }
-.sent .face { animation: pop .4s; }
+.sent .face { animation: pop .4s; border-color: var(--primary); }
 @keyframes pop { 50% { transform: scale(1.05); } }
 .tick { stroke-dasharray: 30; animation: draw .3s .3s ease-out backwards; }
 @keyframes draw { from { stroke-dashoffset: 30; } }
-.nobody { opacity: .3; }
-#foot { margin-top: 18px; min-height: 32px; display: grid; gap: 10px; justify-items: center; align-content: center; text-align: center; }
-#foot .code { font-size: 32px; letter-spacing: 1px; }
+.nobody { opacity: .38; }
+#foot { margin-top: 16px; min-height: 48px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: center; align-content: center; text-align: center; }
+#foot .code { font-size: 36px; line-height: 44px; }
 .flight { position: absolute; pointer-events: none; z-index: 5; width: 88px; height: 108px; display: grid; place-items: center; }
 .flight img { max-width: 88px; max-height: 108px; }
 
 /* How to connect */
-#guide { padding: 20px; display: grid; gap: 12px; }
-.step { display: flex; align-items: center; gap: 20px; padding: 16px; }
-.step svg { width: 224px; height: auto; flex: none; }
-.step h2 { margin-bottom: 6px; }
+#guide { padding: 8px 16px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.step { background: var(--card); border-radius: 28px; display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 20px; }
+.step svg { width: 224px; height: auto; flex: none; max-width: 100%; }
+.step .grow { flex: 1 1 200px; }
+.step h2 { margin-bottom: 4px; }
 .step p { user-select: text; }
 
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .running .dots i { opacity: 1; } .preparing .breath { opacity: .3; } }
-@media (forced-colors: active) { .switch, .pill, .face { border: 1px solid; } .switch[aria-checked=true] { background: Highlight; } }
+@media (forced-colors: active) { .pill, .round, .tile, .line, .face { border: 1px solid; } [aria-checked=true] .switch { background: Highlight; } }
 </style>
 </head>
 <body>
@@ -172,14 +214,6 @@ function shape(tag, more, ...inside) {
 }
 const svg = (w, h, ...inside) => shape("svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" }, ...inside);
 const stroke = (d, width = 2, cls = "") => shape("path", { d, fill: "none", stroke: "currentColor", "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round", class: cls });
-const logo = size => {
-  const s = svg(20, 20, shape("rect", { width: 20, height: 20, rx: 5.5, fill: "#1f5eff" }),
-    ...[[5.5, 13.17, 2.36, "#749bff"], [8.22, 11.25, 4.25, "#1f5eff"], [8.22, 11.25, 3.47, "#bccfff"], [12.22, 8.44, 5.36, "#1f5eff"], [12.22, 8.44, 4.58, "#fff"]]
-      .map(([cx, cy, r, fill]) => shape("circle", { cx, cy, r, fill })));
-  s.setAttribute("width", size);
-  s.setAttribute("height", size);
-  return s;
-};
 const spaced = code => code.slice(0, 3) + " " + code.slice(3);
 const codeBox = code => el("div.code", { "aria-label": [...code].join(" ") }, spaced(code));
 const main = document.querySelector("main");
@@ -193,7 +227,6 @@ function render(name, state) {
     root = views[name].draw(state);
     root.id = name;
     main.replaceChildren(root);
-    document.documentElement.classList.toggle("scrolls", name === "guide");
   }
   views[name].update?.(state);
   measure(true);
@@ -207,59 +240,112 @@ new ResizeObserver(() => root && root.getBoundingClientRect().height !== told &&
 
 function set(e, text) { if (e.textContent !== text) e.textContent = text; }
 
-// ---- Home
-
-const toggle = (name, title, about) => {
-  const s = el("button.switch", { role: "switch", "aria-checked": "false", "aria-label": title, onclick: () => say({ do: "set", name, on: s.getAttribute("aria-checked") !== "true" }) });
-  return { switch: s, row: el("div.set", null, el("div.grow", null, el("div", null, title), about && el("div.small.soft", null, about)), s) };
+// The Android app's own pictures (android/res/drawable): lines, then filled parts.
+const PHONE = "M8.6,3h6.8a2.2,2.2 0,0 1,2.2 2.2v13.6a2.2,2.2 0,0 1,-2.2 2.2H8.6a2.2,2.2 0,0 1,-2.2 -2.2V5.2a2.2,2.2 0,0 1,2.2 -2.2z";
+const ROUND = "M3.5,12a8.5,8.5 0,1 1,17.0 0a8.5,8.5 0,1 1,-17.0 0z";
+const ICONS = {
+  phone: [PHONE, "M10.95,6.2a1.05,1.05 0,1 1,2.1 0a1.05,1.05 0,1 1,-2.1 0z"],
+  pictures: [PHONE + "M9.8,10V8.2h1.8M14.2,14v1.8h-1.8"],
+  ring: ["M9.6,3.6h4.8a1.8,1.8 0,0 1,1.8 1.8v13.2a1.8,1.8 0,0 1,-1.8 1.8H9.6a1.8,1.8 0,0 1,-1.8 -1.8V5.4a1.8,1.8 0,0 1,1.8 -1.8zM4.4,9.2v5.6M19.6,9.2v5.6"],
+  files: ["M12,4v10.6M7.4,10.2l4.6,4.6l4.6,-4.6M5,19.4h14"],
+  sending: ["M12,15V4.4M7.4,8.8l4.6,-4.6l4.6,4.6M5,19.4h14"],
+  nearby: ["M8.7,15.3a4.7,4.7 0,1 1,6.6 0M5.9,18.1a8.6,8.6 0,1 1,12.2 0", "M10.3,12a1.7,1.7 0,1 1,3.4 0a1.7,1.7 0,1 1,-3.4 0z"],
+  start: ["M6.6,5h10.8a1.8,1.8 0,0 1,1.8 1.8V15.2H4.8V6.8a1.8,1.8 0,0 1,1.8 -1.8zM2.8,18.9h18.4"],
+  shield: ["M12,3.6l6.8,2.6v5.2c0,4.2 -2.8,7.3 -6.8,9c-4,-1.7 -6.8,-4.8 -6.8,-9V6.2zM9.2,12l2,2l3.6,-3.8"],
+  forget: [ROUND + "M9.2,9.2l5.6,5.6M14.8,9.2l-5.6,5.6"],
+  add: ["M12,5.2v13.6M5.2,12h13.6"],
+  help: [ROUND + "M9.7,9.8a2.4,2.4 0,1 1,3.6 2.1c-0.9,0.5 -1.3,0.9 -1.3,1.8", "M10.95,16.4a1.05,1.05 0,1 1,2.1 0a1.05,1.05 0,1 1,-2.1 0z"],
+  check: ["", "M9,16.17L4.83,12l-1.42,1.41L9,19 21,7l-1.41,-1.41z"],
+  close: ["", "M19,6.41L17.59,5 12,10.59 6.41,5 5,6.41 10.59,12 5,17.59 6.41,19 12,13.41 17.59,19 19,17.59 13.41,12z"],
 };
+const icon = (name, cls = "") => {
+  const [lines, filled] = ICONS[name], s = svg(24, 24, stroke(lines, 1.8));
+  if (filled) s.append(shape("path", { d: filled, fill: "currentColor" }));
+  s.setAttribute("class", cls);
+  return s;
+};
+const circle = (name, hue, more = "") => el(`div.icon.${hue}${more}`, null, icon(name));
+const switchPicture = () => el("span.switch", null, el("i", null, icon("close", "no"), icon("check", "yes")));
+
+// A tile or a row whose switch, if it has one, is flipped by a click anywhere on it.
+function flips(name) {
+  return { role: "switch", "aria-checked": "false", onclick: e => say({ do: "set", name, on: e.currentTarget.getAttribute("aria-checked") !== "true" }) };
+}
+function tile(cls, name, hue, title, more, picture) {
+  const t = el("button.tile.press" + cls, more, el("div.top", null, circle(name, hue), more.role && switchPicture()), el("div", null, t0(title), picture));
+  return t;
+}
+const t0 = title => el("b", null, title);
+const line = (name, hue, title, about, more) => el((more ? "button" : "div") + ".line" + (more ? ".press" : ""), more, circle(name, hue),
+  el("div.grow", null, t0(title), about && el("div.soft", null, about)), more?.role && switchPicture());
+// The first and the last visible row of a group have its large corners.
+function corners(group) {
+  const all = [...group.children].filter(e => !e.hidden);
+  all.forEach((e, i) => { e.classList.toggle("first", i === 0); e.classList.toggle("last", i === all.length - 1); });
+  group.hidden = !all.length;
+}
+
+// ---- Home: the tiles of the Android app's first page
 
 views.home = {
   draw() {
     const p = this.p = {};
-    p.name = el("h1.cut");
-    p.status = el("span.cut");
-    p.ring = el("button.pill", { onclick: act("ring") });
-    p.pair = el("button.pill.main", { onclick: act("pair") }, "Pair with phone");
-    p.bluetooth = el("button.pill", { onclick: act("bluetooth") }, "Open settings");
-    p.who = el("section.card.who", null, svg(26, 44, shape("rect", { x: 1.5, y: 1.5, width: 23, height: 41, rx: 6, fill: "none", stroke: "currentColor", "stroke-width": 2.5 }), shape("circle", { cx: 13, cy: 8, r: 1.6, fill: "currentColor" })),
-      el("div.grow", null, p.name, el("div.row.soft", { style: "gap:7px" }, el("i.dot"), p.status)), p.ring, p.pair, p.bluetooth);
-    p.blocked = el("section.card.notice", null, el("div", null, el("h2", null, "Windows Firewall is in the way"), el("div.small", null, "It may keep phones from sending and getting files here. Windows asks for permission once.")),
-      el("div", null, el("button.pill.main", { onclick: act("firewall") }, "Allow Relay")));
-    p.drop = el("section", { id: "drop" }, el("div", null, "Drop files here to send them"), el("button.pill", { onclick: act("choose") }, "Choose files…"));
-    p.sending = el("div.grow");
-    p.receiving = el("div.grow");
-    p.sendingRow = el("div.row", null, p.sending, el("button.link", { onclick: act("stopSending") }, "Stop sending"));
-    p.receivingRow = el("div.row", null, p.receiving, el("button.link", { onclick: act("stopReceiving") }, "Stop receiving"));
-    p.going = el("section.card.numbers", { id: "going" }, p.sendingRow, p.receivingRow);
-    p.nearby = toggle("nearby", "Receive from other phones", "Phones with Relay on the same Wi-Fi can ask to send you files.");
-    p.pictures = toggle("pictures", "Copy pictures to your phone", "Screenshots and pictures you copy here can then be pasted there. Text always can.");
-    p.login = toggle("login", "Open when you sign in to Windows");
-    p.other = el("button.link", { onclick: act("pair") }, "Pair with a different phone");
-    p.forget = el("button.link", { onclick: act("forget") }, "Forget always accepted phones");
-    return el("div", null, p.who, p.blocked, p.drop, p.going, el("section.card", null, p.nearby.row, p.pictures.row, p.login.row),
-      el("div.links", null, p.other, el("button.link", { onclick: act("guide") }, "How to connect"), p.forget));
+    p.name = el("b.cut");
+    p.status = el("div.soft");
+    p.hit = el("button.hit", { onclick: () => p.act && say({ do: p.act }) });
+    p.ring = el("button.round.press", { onclick: act("ring") }, icon("ring"));
+    p.who = el("section.tile.wide", null, p.hit, circle("phone", "cyan", ".big"), el("div.grow", { "aria-live": "polite" }, p.name, p.status), p.ring);
+
+    p.blocked = line("shield", "orange", "Allow Relay in Windows Firewall", "Phones may not reach this PC until then", { onclick: act("firewall") });
+    const going = (name, hue, stop, says) => {
+      const words = el("div.grow.numbers");
+      return { words, row: el("div.line", null, circle(name, hue), words, el("button.round.press", { onclick: act(stop), "aria-label": says, title: says }, icon("close"))) };
+    };
+    p.sending = going("sending", "blue", "stopSending", "Stop sending");
+    p.receiving = going("files", "green", "stopReceiving", "Stop receiving");
+    p.now = el("section.group", null, p.blocked, p.sending.row, p.receiving.row);
+
+    p.pictures = tile("", "pictures", "yellow", "Pictures", flips("pictures"), el("div.soft", null, "Copy to your phone"));
+    p.nearby = tile("", "nearby", "violet", "Receive", flips("nearby"), el("div.soft", null, "From phones nearby"));
+    const files = tile(".tall", "sending", "green", "Files", { onclick: act("choose") }, el("div.soft", null, "Drop them here or click to choose"));
+
+    p.login = line("start", "blue", "Open at sign-in", null, flips("login"));
+    p.forget = line("forget", "orange", "Forget accepted phones", "They have to ask again", { onclick: act("forget") });
+    p.more = el("section.group", null, p.login, p.forget);
+
+    p.pairWords = el("b");
+    const low = (name, words, what) => el("button.tile.low.press", { onclick: act(what) }, icon(name), words);
+    return el("div", null, p.who, p.now, el("section.pair", null, files, el("div.column", null, p.pictures, p.nearby)), p.more,
+      el("section.pair", null, low("add", p.pairWords, "pair"), low("help", t0("Help"), "guide")));
   },
   update(s) {
-    const p = this.p;
+    const p = this.p, reach = s.connected && s.battery >= 0;
     p.who.classList.toggle("on", s.connected);
     set(p.name, s.paired ? s.phone : "No phone yet");
     p.name.title = p.name.textContent;
-    set(p.status, s.connected && s.battery >= 0 ? `Connected, battery ${s.battery}%${s.charging ? ", charging" : ""}` : s.connected ? "Connected" : s.trouble ? s.status : s.taken ? "Connected to another computer" : s.again ? "Needs pairing again" : s.paired ? "Not nearby" : "Not paired");
-    p.ring.hidden = !(s.connected && s.battery >= 0);
-    set(p.ring, s.ringing ? "Stop ringing" : "Ring");
-    p.bluetooth.hidden = !s.trouble;
-    p.pair.hidden = s.trouble || s.paired && !s.again;
+    set(p.status, s.connected ? s.ringing ? "Ringing" : reach ? `${s.battery}%${s.charging ? ", charging" : ""}` : "Connected"
+      : s.trouble ? s.status : s.taken ? "Connected to another computer" : s.again ? "Needs pairing again" : s.paired ? "Not nearby" : "Click to pair");
+    // The tile itself does what helps.
+    p.act = s.trouble ? "bluetooth" : !s.paired || s.again ? "pair" : "";
+    p.hit.hidden = !p.act;
+    p.hit.setAttribute("aria-label", s.trouble ? "Open Bluetooth settings" : "Pair a phone");
+    p.who.classList.toggle("press", !!p.act);
+    p.ring.hidden = !reach;
+    p.ring.title = s.ringing ? "Stop ringing" : "Ring";
+    p.ring.setAttribute("aria-label", p.ring.title);
+    p.ring.firstChild.classList.toggle("ringing", s.ringing);
     p.blocked.hidden = !s.blocked;
-    lines(p.sending, s.sending || []);
-    lines(p.receiving, s.receiving || []);
-    p.sendingRow.hidden = !(s.sending || []).length;
-    p.receivingRow.hidden = !(s.receiving || []).length;
-    p.going.hidden = p.sendingRow.hidden && p.receivingRow.hidden;
-    for (const n of ["nearby", "pictures", "login"]) p[n].switch.setAttribute("aria-checked", String(s[n]));
-    p.pictures.row.hidden = !s.paired;
-    p.other.hidden = !s.paired || s.again;
+    for (const n of ["sending", "receiving"]) {
+      const all = s[n] || [];
+      lines(p[n].words, all);
+      p[n].row.hidden = !all.length;
+    }
+    for (const n of ["nearby", "pictures", "login"]) p[n].setAttribute("aria-checked", String(s[n]));
+    p.pictures.hidden = !s.paired;
     p.forget.hidden = !s.remembers;
+    set(p.pairWords, s.paired ? "Pair another" : "Pair a phone");
+    corners(p.now);
+    corners(p.more);
   },
 };
 function lines(e, all) {
@@ -269,6 +355,7 @@ function lines(e, all) {
 
 // ---- Pairing
 
+const looking = () => el("div.looking", null, circle("phone", "cyan", ".big"));
 views.pair = {
   draw: () => el("div", { "aria-live": "polite" }),
   update(s) {
@@ -276,14 +363,14 @@ views.pair = {
     if (now === root.dataset.now) return;
     root.dataset.now = now;
     const parts = {
-      waiting: () => [el("div.spin"), el("h1", null, "Looking for your phone"), el("p.soft", null, s.trouble ? s.trouble + ". Turn it on to connect." : s.taken ? "It keeps connecting to another computer, for example your Mac. Quit Relay there, then wait a moment." : "Open Relay on your phone, follow its steps, and keep it open nearby."),
-        el("div.buttons", null, s.trouble && el("button.pill.main", { onclick: act("bluetooth") }, "Open settings"), el("button.pill", { onclick: act("guide") }, "How to connect"))],
-      compare: () => [el("h1", null, "Does your phone show this code?"), codeBox(s.code), el("p.soft", null, "If it matches, confirm here and on your phone."),
-        el("div.buttons", null, el("button.pill", { onclick: act("different") }, "It’s different"), el("button.pill.main", { onclick: act("matches"), "data-first": true }, "It matches"))],
-      confirming: () => [el("div.spin"), el("h1", null, "Now confirm on your phone")],
-      done: () => [svg(44, 44, shape("circle", { cx: 22, cy: 22, r: 22, fill: "#23a55a" }), shape("path", { d: "M13 23l6.5 6.5L31.5 16", fill: "none", stroke: "#fff", "stroke-width": 3.5, "stroke-linecap": "round", "stroke-linejoin": "round" })),
-        el("h1", null, "Connected"), el("p.soft", null, "Copy on one device and paste on the other. Relay stays at the right end of the taskbar, behind the ^ arrow if you don’t see it."),
-        el("div.buttons", null, el("button.pill.main", { onclick: act("close"), "data-first": true }, "Done"))],
+      waiting: () => [looking(), el("h1", null, s.taken && !s.trouble ? "Another computer has your phone" : "Looking for your phone"),
+        el("p.soft", null, s.trouble ? s.trouble + ". Turn it on to connect." : s.taken ? "Quit Relay there, for example on your Mac, and wait a moment." : "Open Relay on it and follow its steps."),
+        el("div.buttons", null, s.trouble && el("button.pill.press.main", { onclick: act("bluetooth") }, "Open settings"), el("button.pill.press", { onclick: act("guide") }, "How to connect"))],
+      compare: () => [el("h1", null, "Same code on your phone?"), codeBox(s.code), el("p.soft", null, "Confirm on both."),
+        el("div.buttons", null, el("button.pill.press", { onclick: act("different") }, "No"), el("button.pill.press.main", { onclick: act("matches"), "data-first": true }, "Yes, it matches"))],
+      confirming: () => [looking(), el("h1", null, "Now confirm on your phone")],
+      done: () => [circle("check", "green", ".big"), el("h1", null, "Connected"), el("p.soft", null, "Copy on one, paste on the other. Relay’s icon is at the right end of the taskbar, or behind the ^ arrow."),
+        el("div.buttons", null, el("button.pill.press.main", { onclick: act("close"), "data-first": true }, "Done"))],
     };
     root.replaceChildren(...parts[s.phase]().filter(Boolean));
     root.querySelector("[data-first]")?.focus({ focusVisible: false });
@@ -293,7 +380,7 @@ views.pair = {
 // ---- Another person's phone
 
 views.ask = {
-  draw() { return el("div", null, logo(44), el("div.grow.body")); },
+  draw() { return el("div", null, el("div.at"), el("div.grow.body")); },
   update(s) {
     const body = root.querySelector(".body");
     if (root.dataset.phase === "receiving" && s.phase === "receiving") {
@@ -302,20 +389,23 @@ views.ask = {
       return;
     }
     root.dataset.phase = s.phase;
+    const button = (words, what, main) => el("button.pill.press" + (main ? ".main" : ""), { onclick: typeof what === "string" ? act(what) : what }, words);
     const parts = {
       asking: () => {
-        const always = el("input", { type: "checkbox" });
-        return [el("h2", null, `${s.phone} wants to send you ${s.what}`), codeBox(s.code), el("p.soft", null, "Accept only if the phone shows the same code."),
-          el("label.check", null, always, "Always accept from this phone"),
-          el("div.buttons", null, el("button.pill", { onclick: act("decline") }, "Decline"), el("button.pill.main", { onclick: () => say({ do: "accept", on: always.checked }) }, "Accept"))];
+        const always = el("button.line.press.always", { role: "switch", "aria-checked": "false", onclick: () => always.setAttribute("aria-checked", String(always.getAttribute("aria-checked") !== "true")) },
+          el("div.grow", null, "Always accept"), switchPicture());
+        return ["phone", "cyan", el("h2", null, `${s.phone} wants to send you ${s.what}`), codeBox(s.code), el("p.soft", null, "Accept only if the phone shows the same code."), always,
+          el("div.buttons", null, button("Decline", "decline"), button("Accept", () => say({ do: "accept", on: always.getAttribute("aria-checked") === "true" }), true))];
       },
-      receiving: () => [el("h2", null, `Receiving from ${s.phone}`), el("div.bar", null, el("i", { style: `width:${s.part}%` })), el("p.soft.numbers", null, s.detail),
-        el("div.buttons", null, el("button.pill", { onclick: act("close") }, "Hide"), el("button.pill", { onclick: act("cancel") }, "Cancel"))],
-      done: () => [el("h2", null, `Received from ${s.phone}`), el("p.soft.cut", { title: s.detail }, s.detail),
-        el("div.buttons", null, el("button.pill", { onclick: act("reveal") }, "Show in folder"), el("button.pill.main", { onclick: act("close") }, "Done"))],
-      stopped: () => [el("h2", null, `The transfer from ${s.phone} stopped`), el("p.soft", null, s.detail), el("div.buttons", null, el("button.pill", { onclick: act("close") }, "Done"))],
+      receiving: () => ["files", "green", el("h2", null, `Receiving from ${s.phone}`), el("div.bar", null, el("i", { style: `width:${s.part}%` })), el("p.soft.numbers", null, s.detail),
+        el("div.buttons", null, button("Hide", "close"), button("Cancel", "cancel"))],
+      done: () => ["check", "green", el("h2", null, `Received from ${s.phone}`), el("p.soft.cut", { title: s.detail }, s.detail),
+        el("div.buttons", null, button("Show in folder", "reveal"), button("Done", "close", true))],
+      stopped: () => ["close", "orange", el("h2", null, `The transfer from ${s.phone} stopped`), el("p.soft", null, s.detail), el("div.buttons", null, button("Done", "close"))],
     };
-    body.replaceChildren(...parts[s.phase]());
+    const [name, hue, ...rest] = parts[s.phase]();
+    root.querySelector(".at").replaceChildren(circle(name, hue));
+    body.replaceChildren(...rest);
   },
 };
 
@@ -370,6 +460,7 @@ views.send = {
       f.button.setAttribute("aria-label", `${d.name}, ${{ connecting: "Connecting", moving: d.part + "%", sent: "Sent" }[d.state] || detail}`);
       f.fill.style.transform = d.state === "moving" ? `translateY(${100 - d.part}%)` : "";
       const mark = d.state === "moving" ? d.part + "%" : d.state === "sent" ? "tick" : d.state === "failed" ? "!" : "";
+      f.mark.classList.toggle("over", d.state === "moving" && d.part >= 50);
       if (f.shown !== mark) { f.shown = mark; f.mark.replaceChildren(mark === "tick" ? svg(21, 18, stroke("M1.5 9.5l6 6L19.5 2.5", 3, "tick")) : mark); }
       if (d.state === "moving" && d.part !== p.moved[d.id]) { p.moved[d.id] = d.part; this.fly(f.button); }
     });
@@ -379,11 +470,11 @@ views.send = {
     const foot = this.p.foot, kind = !d ? "hint" : d.state === "comparing" ? "code" + d.code : "state" + d.over;
     if (foot.dataset.kind !== kind) {
       foot.dataset.kind = kind;
-      const cancel = () => el("button.pill", { onclick: () => say({ do: "cancel", id: s.shown }) }, "Cancel");
+      const cancel = () => el("button.pill.press", { onclick: () => say({ do: "cancel", id: s.shown }) }, "Cancel");
       if (!d) foot.replaceChildren(el("div.soft.words"));
       else if (d.state === "comparing") {
         foot.replaceChildren(el("h2", null, `Does ${d.name} show this code?`), codeBox(d.code), el("div.soft", null, "Only send if it’s the same. The phone has to accept, too."),
-          el("div.buttons", null, cancel(), el("button.pill.main", { onclick: () => say({ do: "confirm", id: s.shown }), "data-first": true }, "Send")));
+          el("div.buttons", null, cancel(), el("button.pill.press.main", { onclick: () => say({ do: "confirm", id: s.shown }), "data-first": true }, "Send")));
         foot.querySelector("[data-first]").focus({ focusVisible: false });
       } else foot.replaceChildren(...[el("div.row", null, el("div.words.numbers"), !d.over && cancel()), el("div.soft.small.tip")].map(e => e));
     }
@@ -442,7 +533,7 @@ views.guide = {
       if (w[0] === "def" || w[0] === "scene") now = all[w[1]] = []; else now.push(w);
     }
     const steps = s.steps.split("\n").filter(l => l.startsWith("windows|")).map(l => l.trim().split("|"));
-    return el("div", null, steps.map(([, name, title, text], i) => el("section.card.step", null, scene(all, name), el("div.grow", null, el("h2", null, `${i + 1}. ${title}`), el("p.soft", null, text)))));
+    return el("div", null, steps.map(([, name, title, text], i) => el("section.step", null, scene(all, name), el("div.grow", null, el("h2", null, `${i + 1}. ${title}`), el("p.soft", null, text)))));
   },
 };
 

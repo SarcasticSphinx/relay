@@ -452,7 +452,7 @@ func (u *ui) showHome() {
 		u.home.toFront()
 		return
 	}
-	w := &pageWindow{view: "home", width: 400, height: 480, corner: true}
+	w := &pageWindow{view: "home", width: 400, height: 560, corner: true}
 	w.state = func() any {
 		v := u.app.homeView()
 		v.Login, v.Blocked = opensAtLogin(), u.blocked
@@ -508,7 +508,7 @@ func (u *ui) showPairing() {
 		u.pair.toFront()
 		return
 	}
-	w := &pageWindow{view: "pair", width: 420, height: 280}
+	w := &pageWindow{view: "pair", width: 420, height: 300}
 	w.state = func() any { return u.app.pairView() }
 	w.onClose = func() { u.pair = nil; u.app.pairingClosed() }
 	w.onMessage = func(m pageMessage) {
