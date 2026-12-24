@@ -588,13 +588,20 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     private long newestScreenshot;
     private final Runnable lookForScreenshot = () -> worker.execute(this::sendNewScreenshot);
 
-    /** Reads a picture and sends it; `done` runs on the main thread with whether that worked. */
-    void sendPicture(Uri uri, Consumer<Boolean> done) {
-        bluetooth.hurry();
+    /** Reads a picture and sends it; `done` runs on the main thread with whether that worked.
+     * With `file`, only once that is over. */
+    void sendPicture(Uri uri, Files.Item file, Consumer<Boolean> done) {
+        long from = System.currentTimeMillis();
+        if (file == null) bluetooth.hurry();
         worker.execute(() -> {
             byte[] picture = Pictures.shrink(getContentResolver(), uri);
             main.post(() -> {
-                if (picture != null) link.share(null, picture);
+                Runnable share = () -> {
+                    // Unless something else was copied since.
+                    if (file == null || link.age() > System.currentTimeMillis() - from) link.share(null, picture);
+                };
+                if (picture != null && file != null && !file.over) file.then = share;
+                else if (picture != null && (file == null || !file.cancelled)) share.run();
                 done.accept(picture != null);
             });
         });
@@ -656,6 +663,18 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         });
     }
 
+    /** Nothing on the phone shows that something shared is on the computer's clipboard, so say so, if that is soon. */
+    void tellWhenCopied() {
+        tellUntil = SystemClock.elapsedRealtime() + 30_000;
+    }
+
+    private long tellUntil;
+
+    @Override public void copyDelivered() {
+        if (SystemClock.elapsedRealtime() < tellUntil) android.widget.Toast.makeText(this, "Copied to " + macName() + ". Paste it there.", android.widget.Toast.LENGTH_LONG).show();
+        tellUntil = 0;
+    }
+
     @Override public void pictureDelivered(int bytes, long millis) {
         Log.i(TAG, "picture delivered: " + bytes / 1024 + " KB in " + millis + " ms");
     }
@@ -663,7 +682,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     // ---- Link.Host and PhoneLink.Listener
 
     @Override public void onRoom() {
-        if (!link.sendMore()) files.sendMore();
+        link.sendMore();
     }
 
     @Override public void onFileMessage(byte type, byte[] body) {

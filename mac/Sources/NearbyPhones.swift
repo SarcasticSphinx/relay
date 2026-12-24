@@ -59,6 +59,9 @@ final class NearbyPhones {
         }
     }
 
+    /// While Android looks for this Mac to link the two, nothing else may be sent out.
+    func hold(_ on: Bool) { air.paused = on }
+
     private func restart() {
         if !isOn { air.hide() }
         if let service { DNSServiceRefDeallocate(service) }

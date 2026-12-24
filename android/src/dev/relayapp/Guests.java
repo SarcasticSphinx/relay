@@ -225,6 +225,7 @@ final class Guests {
     /** True once `Files` has the connection. */
     private boolean meet(Socket s, String from, Mux air) {
         GuestWire w = null;
+        byte[][] own = {{Direct.MADE}};
         try {
             SharedPreferences prefs = service.prefs();
             w = new GuestWire(s, id -> Nearby.keptKey(prefs, Nearby.SENDERS, HexFormat.of().formatHex(id)));
@@ -235,7 +236,8 @@ final class Guests {
             if (answer == 0) return false; // the Mac is gone
             w.answer(answer);
             if (answer > NearbySession.ALWAYS) return false;
-            List<NearbySession.Item> files = w.files(air == null ? null : service.direct::forVisitor);
+            List<NearbySession.Item> files = w.files(air == null ? null : () -> own[0] = service.direct.forVisitor());
+            if (air != null && w.addresses.length == 0) throw new IOException("no network for the files");
             if (answer == NearbySession.ALWAYS) Nearby.keep(prefs, Nearby.SENDERS, HexFormat.of().formatHex(NearbySession.id(w.keep)), w.mac, w.keep);
             main.post(() -> service.files.receive(mac, files, air == null ? new String[] {from} : mac.addresses, air));
             return true;
@@ -243,7 +245,10 @@ final class Guests {
             Log.i(TAG, "another Mac: " + e);
             if (w != null) {
                 GuestWire gone = w;
-                main.post(() -> service.files.forget(gone));
+                main.post(() -> {
+                    service.files.forget(gone);
+                    if (own[0][0] != Direct.MADE) service.files.problem(service.direct.advice(own[0][0]));
+                });
             }
             if (air != null) main.post(service.direct::endVisit);
             return false;

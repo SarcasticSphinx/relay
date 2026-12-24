@@ -58,13 +58,11 @@ import java.util.function.IntConsumer;
 /**
  * Sends files to the paired Mac, or one nearby that has accepted them, and saves in Downloads what comes from the paired
  * Mac, without asking, or from another one the user has accepted. Files go straight over the network. Without
- * a shared one, this phone makes one for the Mac (see Direct), and what is left goes over Bluetooth. The paired Mac's wait until this phone is unlocked. Everything here runs on the
+ * a shared one, this phone makes one for the Mac (see Direct). Never over Bluetooth, which is far too slow for them. The paired Mac's wait until this phone is unlocked. Everything here runs on the
  * main thread except the work.
  */
 final class Files {
     private static final String TAG = PhoneLink.TAG;
-    /** Smaller files are there sooner over Bluetooth than a network of their own would be. */
-    private static final int SMALL = 128 << 10;
     private static final byte RECEIVED = 1, FAILED = 2, NO_NETWORK = 3, LOCKED = 4, FULL = 5, CANCELLED = 6, WAITING = 7;
     /** Left free on the phone after a file has arrived. */
     private static final long SPARE = 200 << 20;
@@ -75,9 +73,8 @@ final class Files {
         String name;
         long size, started = System.currentTimeMillis();
         ParcelFileDescriptor source;
-        /** Sending over Bluetooth: how much has gone. */
-        boolean slow;
-        long at;
+        /** What waits until this file is over. */
+        Runnable then;
         /** Receiving. */
         Uri row;
         OutputStream out;
@@ -91,7 +88,7 @@ final class Files {
         /** It has been on the screen for long enough, and goes on where nobody sees it. Until when it may be there. */
         boolean late;
         long until;
-        /** Moves it directly; null over Bluetooth. */
+        /** Moves it. */
         volatile FileWire wire;
         volatile long moved;
         /** For the speed: how much had moved when, as of the last notification. */
@@ -117,9 +114,6 @@ final class Files {
         private final NearbySession wire;
         /** Null if the two talk over a network. */
         private final Mux air;
-        /** Since when the phone's own network has not worked, and whether to do without it. */
-        private long failing;
-        private boolean slow;
         /** One word after the other, because the Mac counts them. */
         private final ExecutorService talk = Executors.newSingleThreadExecutor();
         private int left;
@@ -130,7 +124,6 @@ final class Files {
 
         Batch(String mac, String[] addresses, int port, NearbySession wire, Mux air) {
             this.air = air;
-            slow = addresses.length == 0;
             this.mac = mac;
             this.addresses = addresses;
             this.port = port;
@@ -180,13 +173,15 @@ final class Files {
         if (outgoing != null && !outgoing.busy) finishSending(outgoing, "Your computer didn’t answer. Try again.");
     };
     /** The Mac could not join a network of this phone's own, or doesn't know how to. */
-    private final Runnable noDirect = () -> {
-        if (outgoing != null && !outgoing.busy) overBluetooth(outgoing);
-    };
+    private final Runnable noDirect = this::noWay;
 
     Files(ClipService service) {
         this.service = service;
         notices = new Notices(service);
+    }
+
+    private void noWay() {
+        if (outgoing != null && !outgoing.busy) finishSending(outgoing, service.direct.advice());
     }
 
     /** Removes what is left of a file if Relay was closed while receiving it. */
@@ -296,6 +291,7 @@ final class Files {
         if (outgoing != null || queue.isEmpty()) return;
         Item f = outgoing = queue.remove();
         f.started = System.currentTimeMillis();
+        service.direct.last = Direct.MADE;
         if (f.batch != null) {
             show(f);
             send(f, f.batch.port, f.batch.addresses);
@@ -315,8 +311,8 @@ final class Files {
         f.busy = true;
         f.port = port;
         f.addresses = addresses;
-        f.wire = new FileWire(f.id, f.key, f.size, () -> reach(f), n -> moved(f, n));
-        if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no Bluetooth to fall back on
+        f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
+        if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no other way
         else if (service.direct.has(f.addresses)) f.wire.eager = 8_000; // the Mac has only just joined
         sending.execute(() -> {
             boolean connected;
@@ -341,44 +337,11 @@ final class Files {
             main.post(() -> {
                 if (f.over) return;
                 f.busy = false;
-                if (f.size <= SMALL) {
-                    overBluetooth(f);
-                    return;
-                }
                 // The Mac now asks this phone for a network and then says again where it listens.
                 service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, NO_NETWORK));
                 main.postDelayed(noDirect, 50_000);
             });
         });
-    }
-
-    private void overBluetooth(Item f) {
-        if (f.over || f.slow) return;
-        main.removeCallbacks(noDirect);
-        f.busy = f.slow = true;
-        sendMore();
-    }
-
-    /** Over Bluetooth: the next part. Called whenever there is room. */
-    void sendMore() {
-        Item f = outgoing;
-        if (f == null || !f.slow || f.over) return;
-        if (f.at > f.moved) moved(f, f.at); // there is room because it has left
-        int n = (int) Math.min(Link.PART_BYTES, f.size - f.at);
-        if (n == 0 && f.size > 0 || f.at < 0) return;
-        byte[] part = Arrays.copyOf(f.id, 4 + n);
-        try {
-            for (int got = 0, more; got < n; got += more) {
-                more = Os.pread(f.source.getFileDescriptor(), part, 4 + got, n - got, f.at + got);
-                if (more <= 0) throw new IOException("the file is shorter than it was");
-            }
-        } catch (IOException | ErrnoException e) {
-            finishSending(f, "Couldn’t send " + f.name + ". Try again.");
-            return;
-        }
-        f.at += n;
-        if (n == 0) f.at = -1; // an empty file is one empty part
-        if (!service.link.sendFileMessage(Link.IN_FILE_PART, part)) finishSending(f, "Couldn’t send " + f.name + ". Try again.");
     }
 
     private void finishSending(Item f, String problem) {
@@ -390,14 +353,14 @@ final class Files {
         // Not before the work on it has ended, or its number could already belong to another file.
         sending.execute(() -> close(f));
         long ms = System.currentTimeMillis() - f.started;
-        Log.i(TAG, "file to the Mac: " + (problem == null ? "sent" : "not sent") + ", " + f.size / 1024 + " KB in " + ms + " ms"
-                + (f.slow ? " over Bluetooth" : ""));
+        Log.i(TAG, "file to the Mac: " + (problem == null ? "sent" : "not sent") + ", " + f.size / 1024 + " KB in " + ms + " ms");
         if (problem != null && f.batch == null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : FAILED));
         if (problem == null && f.ring) service.ring.fileDone(f, null, null);
         else if (problem == null) popup().finish(f, "Sent to " + mac(f), null, null);
         else if (!f.cancelled) problem(problem);
         if (problem != null) service.ring.fileGone(f);
         notMoving(f);
+        if (f.then != null && !f.cancelled) f.then.run();
         if (outgoing == f) outgoing = null;
         if (f.batch != null) {
             if (problem != null) queue.removeIf(other -> {
@@ -429,6 +392,7 @@ final class Files {
         }
         if (incoming != null) finishReceiving(incoming, false);
         incoming = f;
+        if (outgoing == null) service.direct.last = Direct.MADE;
         if (!unlocked()) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, LOCKED));
     }
 
@@ -446,8 +410,8 @@ final class Files {
     private void receive(Item f) {
         f.busy = true;
         f.started = System.currentTimeMillis();
-        f.wire = new FileWire(f.id, f.key, f.size, () -> reach(f), n -> moved(f, n));
-        if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no Bluetooth to fall back on
+        f.wire = new FileWire(f.id, f.key, f.size, () -> connect(f.addresses, f.port), n -> moved(f, n));
+        if (f.batch != null) f.wire.eager = 30_000; // the two have just talked, and there is no other way
         else if (service.direct.has(f.addresses)) f.wire.eager = 8_000; // the Mac has only just joined
         show(f);
         receiving.execute(() -> {
@@ -481,6 +445,7 @@ final class Files {
         return new StatFs(Environment.getExternalStorageDirectory().getPath()).getAvailableBytes() - SPARE >= size;
     }
 
+    /** Only from a computer with Relay 2.8 or older. */
     private void part(Item f, byte[] bytes) {
         receiving.execute(() -> {
             try {
@@ -559,7 +524,7 @@ final class Files {
         boolean shown = f.showing;
         service.ring.fileGone(f);
         notMoving(f);
-        if (shown && !f.cancelled) problem(f.full ? "There isn’t enough space on this phone for " + f.name : "Couldn’t receive " + f.name + ". Try again.");
+        if (shown && !f.cancelled) problem(f.full ? "There isn’t enough space on this phone for " + f.name : service.direct.last != Direct.MADE ? service.direct.advice() : "Couldn’t receive " + f.name + ". Try again.");
         if (f.batch == null) service.link.sendFileMessage(Link.IN_FILE_RESULT, result(f, f.cancelled ? CANCELLED : f.full ? FULL : FAILED));
         receiving.execute(() -> {
             try {
@@ -679,8 +644,12 @@ final class Files {
         b.position(4);
         if (type == Link.IN_NETWORK) {
             if (b.get() == 0) service.direct.end();
-            else if (out != null || in != null) service.direct.make(false, (result, name, password) -> service.link.sendFileMessage(Link.IN_NETWORK_IS,
-                    Crypto.concat(id, new byte[] {result}, name == null ? new byte[0] : (name + "\n" + password).getBytes(StandardCharsets.UTF_8))));
+            else if (out != null || in != null) service.direct.make(false, (result, name, password) -> {
+                // So that the next time files are shared, the phone asks for what was missing.
+                if (result == Direct.NOT_ALLOWED) service.prefs().edit().putBoolean("directMissed", true).apply();
+                service.link.sendFileMessage(Link.IN_NETWORK_IS,
+                        Crypto.concat(id, new byte[] {result}, name == null ? new byte[0] : (name + "\n" + password).getBytes(StandardCharsets.UTF_8)));
+            });
             return;
         }
         if (type == Link.IN_WHERE) {
@@ -713,7 +682,7 @@ final class Files {
                 return;
             }
             if (r == NO_NETWORK) {
-                if (out != null && !out.busy) overBluetooth(out);
+                if (out != null) noWay();
                 return;
             }
             if (out != null) finishSending(out, r == RECEIVED ? null : r == FULL ? "There isn’t enough space on your computer for " + out.name : "Your computer couldn’t save " + out.name);
@@ -729,7 +698,7 @@ final class Files {
     /** Bluetooth is gone. A direct transfer that has started carries on without it. */
     void disconnected() {
         later = null;
-        if (outgoing != null && (!outgoing.busy || outgoing.slow)) finishSending(outgoing, "Couldn’t send " + outgoing.name + ". Try again.");
+        if (outgoing != null && !outgoing.busy) finishSending(outgoing, "Couldn’t send " + outgoing.name + ". Try again.");
         if (incoming != null && !incoming.busy) finishReceiving(incoming, false);
     }
 
@@ -887,7 +856,7 @@ final class Files {
         if (p != null) p.progress(f, bytes);
     }
 
-    private void problem(String s) {
+    void problem(String s) {
         if (unlocked()) popup().problem(s);
         else notices.problem(s);
     }
@@ -906,33 +875,6 @@ final class Files {
     }
 
     // ---- Reaching the Mac
-
-    /** The fastest way that works at the moment. */
-    private Socket reach(Item f) throws IOException {
-        Batch b = f.batch;
-        if (b == null || b.air == null) return connect(f.addresses, f.port);
-        if (!b.slow) {
-            ConnectException refused = null;
-            try {
-                Socket s = connect(b.addresses, b.port);
-                if (s != null) {
-                    b.failing = 0;
-                    return s;
-                }
-            } catch (ConnectException e) {
-                refused = e;
-            }
-            long now = android.os.SystemClock.elapsedRealtime();
-            if (b.failing == 0) b.failing = now;
-            if (now - b.failing < 10_000) {
-                if (refused != null) throw refused;
-                return null;
-            }
-            b.slow = true;
-            Log.i(TAG, "over Bluetooth from here");
-        }
-        return b.air.open();
-    }
 
     /** Null when no address of the Mac answers, for example on different networks. */
     Socket connect(String[] addresses, int port) throws ConnectException {

@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -168,6 +169,8 @@ type talk struct {
 	once    sync.Once
 	// open: the device can still be asked. Windows's objects must not be used after they are given back.
 	open bool
+	// heard is when something last came from the phone, in Unix seconds.
+	heard atomic.Int64
 }
 
 func (t *talk) end() { t.once.Do(func() { close(t.over) }) }
@@ -193,13 +196,32 @@ func (t *talk) close() {
 	}
 }
 
-// within gives up on a connection where something takes too long.
+// within gives up on a connection where something takes too long. While a lot comes from the phone, its answer can be late.
 func (t *talk) within(most time.Duration) (done func()) {
-	timer := time.AfterFunc(most, func() {
+	var timer *time.Timer
+	var mu sync.Mutex
+	over := false
+	mu.Lock()
+	defer mu.Unlock()
+	timer = time.AfterFunc(most, func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if over {
+			return
+		}
+		if time.Now().Unix()-t.heard.Load() < 5 {
+			timer.Reset(5 * time.Second)
+			return
+		}
 		note("the phone doesn't respond")
 		t.close()
 	})
-	return func() { timer.Stop() }
+	return func() {
+		mu.Lock()
+		defer mu.Unlock()
+		over = true
+		timer.Stop()
+	}
 }
 
 // characteristics are what the phone is written to and heard through. For a moment after an earlier connection Windows denies them
@@ -241,6 +263,7 @@ func (b *bluetooth) connect(address ble.Address, stop func() error) error {
 	var frames joiner
 	announced := make(chan struct{})
 	if err := tx.EnableNotifications(func(p []byte) {
+		t.heard.Store(time.Now().Unix())
 		<-announced
 		onMain(func() {
 			if b.talk == t {

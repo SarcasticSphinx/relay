@@ -140,7 +140,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         bluetooth.onReady = { [weak self] in self?.connected() }
         bluetooth.onMessage = { [weak self] in self?.link.onMessage($0) }
         bluetooth.onDisconnected = { [weak self] in self?.link.disconnected(); self?.files.disconnected() }
-        bluetooth.onRoom = { [weak self] in if self?.link.sendMore() == false { self?.files.sendMore() } }
+        bluetooth.onRoom = { [weak self] in _ = self?.link.sendMore() }
         files.send = { [weak self] type, body in self?.link.sendFileMessage(type, body) ?? false }
         files.phoneName = { [weak self] in self?.savedPhoneName ?? "your phone" }
         sender.ownPhone = { [weak self] in
@@ -149,6 +149,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         }
         sender.sendToOwnPhone = { [weak self] in self?.files.send($0) }
         _ = cardPanel
+        beacon.alone = { [weak self] in self?.nearby.hold($0) }
         nearby.cards = cards
         files.onArriving = { [cards] in cards.start($0, $1, $2) }
         files.onMoved = { [cards] in cards.move($0, $1, $2, lost: $3) }
