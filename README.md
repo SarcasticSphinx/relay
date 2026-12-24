@@ -20,6 +20,8 @@ an account or a server.
   - What is new shows itself for a moment; then what matters most stays: codes and a timer that has ended, directions,
     the timer, deliveries, files, the flashlight, music. A swipe to the right along the top bar goes to the next one and
     past the last hides them all; one to the left goes back.
+  - Directions stay out beside the camera until they end or you close them. While Android itself shows their arrow next to
+    the clock, Relay only shows how far it is.
   - Timers need Google’s Clock on Android 17. For timers, music, directions and deliveries, Relay reads the
     notifications of only those apps and WhatsApp. The ring can move with the music; Android asks for the microphone
     permission for that, but Relay never listens to the microphone.

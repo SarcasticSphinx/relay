@@ -273,6 +273,18 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         return root != null && app.contentEquals(String.valueOf(root.getPackageName()));
     }
 
+    /** Whether the notifications or the quick settings are over the screen. */
+    boolean notificationsOpen() {
+        for (AccessibilityWindowInfo w : getWindows()) {
+            Rect r = new Rect();
+            w.getBoundsInScreen(r);
+            if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || r.top != 0 || r.height() < r.width() / 2) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root != null && SYSTEM_UI.contentEquals(String.valueOf(root.getPackageName()))) return true;
+        }
+        return false;
+    }
+
     /** Where the clock and the icons after it end at the top of the screen, and where the ones on the right start; null if it is not known. */
     int[] barRoom() {
         for (AccessibilityWindowInfo w : getWindows()) {

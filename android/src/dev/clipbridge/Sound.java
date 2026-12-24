@@ -22,9 +22,13 @@ final class Sound {
     /** In dB: below this it is silence, and this far below the loudest it no longer counts. */
     private static final float SILENCE = -62, QUIET = -38, RANGE = 26;
     static final int GROUPS = UP_TO.length;
+    /** The same in small steps, each about a third of an octave, for what shows every note by itself. */
+    private static final int[] FINE = {1, 2, 3, 4, 5, 7, 9, 12, 15, 19, 24, 31, 39, 50, 63, 80, 100, 128, 165, 215};
+    static final int NOTES = FINE.length;
 
     private final Context context;
     private final float[] level = new float[GROUPS], most = new float[GROUPS];
+    private final float[] note = new float[NOTES], mostOf = new float[NOTES], leastOf = new float[NOTES];
     private byte[] notes, before;
     private final Visualizer.MeasurementPeakRms measured = new Visualizer.MeasurementPeakRms();
     /** How loud the loudest of the last while was, in dB; and for how long nothing new has been heard. */
@@ -112,17 +116,32 @@ final class Sound {
         else stop();
         boolean heard = reader != null && reader.getFft(notes) == Visualizer.SUCCESS;
         float loudness = loudness(heard, dt);
-        for (int g = 0, i = 1; g < GROUPS; g++) {
+        follow(level, most, null, UP_TO, 12, heard, loudness, dt);
+        follow(note, mostOf, leastOf, FINE, 5, heard, loudness, dt);
+        return level;
+    }
+
+    /** Each note by itself, from the lowest to the highest, as `levels` has just heard them. */
+    float[] notes() {
+        return note;
+    }
+
+    /** With `least`, what goes on evenly counts less and less, so that what is new stands out. */
+    private void follow(float[] level, float[] most, float[] least, int[] upTo, float floor, boolean heard, float loudness, float dt) {
+        for (int g = 0, i = 1; g < level.length; g++) {
             float loud = 0;
-            for (; i <= UP_TO[g]; i++) if (heard) loud = Math.max(loud, (float) Math.hypot(notes[2 * i], notes[2 * i + 1]));
-            most[g] = Math.max(Math.max(loud, 12), most[g] * (float) Math.exp(-dt / 6));
+            for (; i <= upTo[g]; i++) if (heard) loud = Math.max(loud, (float) Math.hypot(notes[2 * i], notes[2 * i + 1]));
+            most[g] = Math.max(Math.max(loud, floor), most[g] * (float) Math.exp(-dt / 6));
             float to = loud / most[g];
-            to *= to * loudness; // so that a beat stands out
+            if (least != null) {
+                least[g] += (loud - least[g]) * (1 - (float) Math.exp(-dt * (loud < least[g] ? 12 : 0.9f)));
+                to = Math.max(0, loud - 0.8f * least[g]) / Math.max(floor, most[g] - 0.8f * least[g]);
+            }
+            to *= (least == null ? to : (float) Math.sqrt(to)) * loudness; // so that a beat stands out
             if (to < 0.01f) to = 0;
             // Up at once, down more slowly.
-            level[g] += (to - level[g]) * (1 - (float) Math.exp(-dt * (to > level[g] ? 38 : 9)));
+            level[g] += (to - level[g]) * (1 - (float) Math.exp(-dt * (to > level[g] ? 38 : least == null ? 9 : 11)));
             if (to == 0 && level[g] < 0.004f) level[g] = 0;
         }
-        return level;
     }
 }

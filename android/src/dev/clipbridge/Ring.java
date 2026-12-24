@@ -176,7 +176,7 @@ final class Ring {
         now = t;
         gone = false;
         update();
-        if (millis > 0 && !service.inFront(t.app())) {
+        if (millis > 0 && (stays(t) || !service.inFront(t.app()))) {
             shrink(); // the card of something else
             open(true, millis);
         } else if (!urgent(t)) open(false, 0);
@@ -213,8 +213,17 @@ final class Ring {
         things.sort((a, b) -> rank(b) - rank(a));
     }
 
+    /** Directions stay out beside the camera until the user closes them, or pulls the notifications over them. */
+    private static boolean stays(Thing t) {
+        return t instanceof Route r && !r.closed;
+    }
+
+    /** Since when the notifications may be over the top of the screen; 0 if they are not. */
+    private long covered;
+
     private Thing first() {
         sort();
+        for (Thing t : things) if (stays(t) && !urgent(things.get(0))) return t;
         return chosen != null && !quiet(chosen) && things.contains(chosen) && !(!things.isEmpty() && urgent(things.get(0))) ? chosen
                 : things.isEmpty() ? null : things.get(0);
     }
@@ -231,10 +240,15 @@ final class Ring {
         if (!open && large == null) {
             Thing was = now;
             now = first();
+            if (was == now && now instanceof Code) for (Thing t : things) if (stays(t)) now = t; // the code has been seen
             if (was instanceof Brief b && b.hidden) gone = true; // as it was before
             if (now != was && urgent(now) && !gone) { // it had to wait
                 open = true;
                 millis = now instanceof Code ? 8000 : 0;
+            } else if (stays(now) && !gone && covered == 0) {
+                room = service.barRoom();
+                open = true;
+                millis = 0;
             }
         }
         if (open && millis > 0) main.postDelayed(shut, millis);
@@ -268,6 +282,7 @@ final class Ring {
             bar = new Bar();
             windows.addView(bar, bar.place());
         } else if (!show) hide();
+        if (bar != null && stays(now) && !open && !gone && large == null && covered == 0) open(true, 0);
         if (bar != null) bar.changed();
     }
 
@@ -312,6 +327,7 @@ final class Ring {
         Bar b = bar;
         bar = null;
         open = false;
+        covered = 0;
         windows.removeViewImmediate(b);
     }
 
@@ -370,9 +386,19 @@ final class Ring {
             return 0;
         }
 
+        /** Whether small lines move with the sound on the right, where others have a button. */
+        boolean dances() {
+            return false;
+        }
+
         /** On the left, without being a button; 0 for none. */
         int sign() {
             return 0;
+        }
+
+        /** Whether the words may go to either side of the camera. */
+        boolean loose() {
+            return sign() != 0;
         }
 
         /** A picture from the app itself instead of that icon, or null. */
@@ -986,8 +1012,8 @@ final class Ring {
             return on() ? R.drawable.ic_ring_pause : R.drawable.ic_ring_play;
         }
 
-        @Override int right() {
-            return can(PlaybackState.ACTION_SKIP_TO_NEXT) ? R.drawable.ic_ring_next : 0;
+        @Override boolean dances() {
+            return moves();
         }
 
         @Override String leftSays() {
@@ -1076,11 +1102,13 @@ final class Ring {
         }
 
         @Override public float[] notes(float dt) {
-            return moves() ? sound.levels(on(), dt) : null;
+            if (!moves()) return null;
+            sound.levels(on(), dt);
+            return sound.notes();
         }
 
         @Override public int[] buttons() {
-            return new int[] {can(PlaybackState.ACTION_SKIP_TO_PREVIOUS) ? R.drawable.ic_ring_previous : 0, left(), right()};
+            return new int[] {can(PlaybackState.ACTION_SKIP_TO_PREVIOUS) ? R.drawable.ic_ring_previous : 0, left(), can(PlaybackState.ACTION_SKIP_TO_NEXT) ? R.drawable.ic_ring_next : 0};
         }
 
         @Override public int mainButton() {
@@ -1585,7 +1613,17 @@ final class Ring {
         }
 
         @Override int sign() {
-            return icon();
+            return onBar() && after() != null ? 0 : icon();
+        }
+
+        /** Android shows its icon next to the clock already, as it does with what goes on live. */
+        boolean onBar() {
+            return (notice.flags & Notification.FLAG_PROMOTED_ONGOING) != 0;
+        }
+
+        /** Its words go where they fit, also without the icon. */
+        @Override boolean loose() {
+            return true;
         }
 
         @Override public void follow() {
@@ -1635,6 +1673,8 @@ final class Ring {
         private float from;
         /** It has come out for the turn that is near. */
         private boolean told;
+        /** The user has closed it; then it only comes out for the turns. */
+        private boolean closed;
         private String arrive;
         private Drawable arrow;
 
@@ -1670,8 +1710,18 @@ final class Ring {
             return metres < 0 || from <= 0 ? Math.max(0.06f, part) : Math.max(0.06f, 1 - metres / from);
         }
 
+        /** Before the first turn Maps names no distance. Without the arrow there would be nothing then. */
         @Override String after() {
-            return far;
+            if (far != null || !onBar()) return far;
+            int minutes = minutes();
+            return minutes < 0 ? null : minutes < 60 ? minutes + " min" : Math.round(minutes / 60f) + " h";
+        }
+
+        /** Until it arrives, or -1. */
+        private int minutes() {
+            java.time.LocalTime t = java.time.LocalTime.now();
+            int minutes = Trip.until(Trip.clock(arrive), t.getHour() * 60 + t.getMinute());
+            return minutes > 20 * 60 ? -1 : minutes;
         }
 
         @Override String says() {
@@ -1703,10 +1753,9 @@ final class Ring {
         }
 
         @Override public String[] foot() {
-            java.time.LocalTime t = java.time.LocalTime.now();
-            int minutes = Trip.until(Trip.clock(arrive), t.getHour() * 60 + t.getMinute());
+            int minutes = minutes();
             String way = Trip.length(left) + " left";
-            return new String[] {arrive, minutes < 0 || minutes > 20 * 60 ? way : Trip.time(minutes) + ", " + way};
+            return new String[] {arrive, minutes < 0 ? way : Trip.time(minutes) + ", " + way};
         }
 
         /** Maps has a single button there, which ends the directions. */
@@ -2001,6 +2050,8 @@ final class Ring {
         /** Where the words start, and how far a finger may be from the camera to mean it. */
         private static final float WORDS = 25, REACH = 26, SIGN = 34;
         /** For each group of notes, how many waves it makes around the ring, how fast they turn, and how high they can get. */
+        /** Where a button is; and the lines that move with the sound in its place: from one to the next, how thick, and how long at rest and at most. */
+        private static final float PLACE = 42.5f, NEXT = 3.2f, THICK = 1.8f, SHORT = 3, LONG = 17;
         private static final int[] WAVES = {7, 9, 11, 14, 18};
         private static final float[] TURN = {0.9f, -1.3f, 1.7f, -2.1f, 2.6f}, HIGH = {1.7f, 1, 0.7f, 0.45f, 0.3f};
 
@@ -2012,7 +2063,7 @@ final class Ring {
             /** Where the end belongs for these contents. */
             void fit(float words, boolean button, boolean sign) {
                 end = button ? AROUND : NARROW;
-                to = sign && !button ? SIGN : button ? words > 0 ? WORDS + words + 7 + BUTTON : 42.5f : words > 0 ? WORDS + words + 7.5f - NARROW : 0;
+                to = sign && !button ? SIGN : button ? words > 0 ? WORDS + words + 7 + BUTTON : PLACE : words > 0 ? WORDS + words + 7.5f - NARROW : 0;
             }
 
             /** Out with a small bounce, and back in as softly. Returns whether it has just run into the camera. */
@@ -2047,6 +2098,8 @@ final class Ring {
         private float body, turns, small = 1;
         /** The words are on the left of the camera, and the sign on its right. */
         private boolean turned, flipped;
+        /** How high each of the lines is, from 0 to 1. */
+        private final float[] line = new float[7];
         private final Side a = new Side(), b = new Side();
         /** What is drawn: the thing before, until it has gone back into the camera. */
         private Thing shown;
@@ -2132,7 +2185,19 @@ final class Ring {
                 barThere = i.isVisible(WindowInsets.Type.statusBars());
                 barHeight = i.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top;
                 looking = true;
-                postDelayed(this, 1500);
+                if (covered != 0 && SystemClock.uptimeMillis() - covered > 700 && !service.notificationsOpen()) {
+                    covered = 0;
+                    main.post(Ring.this::update);
+                }
+                // What stays there makes room for new icons.
+                if (open && stays(now)) {
+                    int[] free = service.barRoom();
+                    if (free != null && !java.util.Arrays.equals(free, room)) {
+                        room = free;
+                        changed();
+                    }
+                }
+                postDelayed(this, covered != 0 ? 400 : 1500);
                 if (was != barThere) changed();
             }
         };
@@ -2176,13 +2241,16 @@ final class Ring {
         /** Makes room for what `shown` has on its two sides. */
         private void measure() {
             if (shown == null || shown != now) return;
-            if (shown.sign() != 0) {
+            if (shown.loose()) {
+                boolean sign = shown.sign() != 0;
                 // The words go where they fit, and get a little smaller where they do not.
                 float words = wide(shown.after()), need = WORDS + words + 7.5f + 3;
                 float left = room == null ? 100 : (x - room[0]) / dp, right = room == null ? 100 : (room[1] - x) / dp;
-                if (a.out < 3 && b.out < 3) turned = need > right && left > right && right > SIGN + NARROW + 3;
+                if (a.out < 3 && b.out < 3) turned = need > right && left > right && (!sign || right > SIGN + NARROW + 3);
                 small = words == 0 ? 1 : Math.max(0.75f, Math.min(1, 1 - (need - (turned ? left : right)) / words));
-                (turned ? b : a).fit(0, false, true);
+                // What stays there must not cover an icon.
+                if (stays(shown) && WORDS + words * small + 7.5f > (turned ? left : right) + 1) words = 0;
+                (turned ? b : a).fit(0, false, sign);
                 (turned ? a : b).fit(words * small, false, false);
                 return;
             }
@@ -2192,7 +2260,13 @@ final class Ring {
             if (a.out < 3 && b.out < 3) flipped = room != null && shown.left() == 0 && shown.right() != 0 && shown.after() != null
                     && second + button > (room[1] - x) / dp && first + button <= (x - room[0]) / dp;
             a.fit(wide(shown.before()), left() != 0, false);
-            b.fit(wide(shown.after()), right() != 0, false);
+            if (shown.dances()) {
+                // The place of a button; where the icons begin before its end, all there is up to them, or nothing.
+                float from = ring + 2.2f, free = room == null ? 100 : (room[1] - x) / dp - 0.5f, middle = Math.min(PLACE, (from + free) / 2);
+                b.end = Math.min(AROUND, free - middle);
+                b.to = middle;
+                if (b.end < 10.5f) b.fit(0, false, false);
+            } else b.fit(wide(shown.after()), right() != 0, false);
         }
 
         // ---- Drawing
@@ -2246,9 +2320,16 @@ final class Ring {
             }
             if (!sounds && !(onCard instanceof Music)) sound.stop();
 
-            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || old != null || calm != null && calm[0] > 0.01f || full != part;
+            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || old != null || calm != null && calm[0] > 0.01f || full != part || sounds && dancing();
             if (moving || there > 0 && shown.next() == 1) postInvalidateOnAnimation();
             else if (there > 0) postInvalidateDelayed(shown.next());
+        }
+
+        /** Whether the lines have not come to rest yet. */
+        private boolean dancing() {
+            for (float n : sound.notes()) if (n > 0) return true;
+            for (float n : line) if (n > 0 && b.out > 0) return true;
+            return false;
         }
 
         /** The ring springs out of the camera. On its way back it stretches a little first, and is then pulled in. */
@@ -2314,9 +2395,9 @@ final class Ring {
             c.save();
             c.scale(size, size);
             c.drawPath(shape, paint);
-            if (shown.sign() != 0) {
+            if (shown.loose()) {
                 Side sign = turned ? b : a, words = turned ? a : b;
-                if (sign.seen() > 0) {
+                if (shown.sign() != 0 && sign.seen() > 0) {
                     Drawable d = shown.drawing() != null ? shown.drawing() : service.getDrawable(shown.sign()).mutate();
                     d.setTint(shown.color());
                     d.setAlpha(Math.round(255 * sign.seen()));
@@ -2331,6 +2412,7 @@ final class Ring {
             } else {
                 if (a.seen() > 0) side(c, a, shown.before(), left(), -1, flipped ? 2 : 1);
                 if (b.seen() > 0) side(c, b, shown.after(), right(), 1, 2);
+                if (b.seen() > 0 && shown.dances()) lines(c, b, dt);
             }
 
             paint.setStyle(Paint.Style.STROKE);
@@ -2441,6 +2523,31 @@ final class Ring {
             return (float) Math.sqrt(Math.max(0, (r + CURVE) * (r + CURVE) - (h + CURVE) * (h + CURVE)));
         }
 
+        /** Every line is a part of the sound, the lowest in the middle, and glides to how loud that is. */
+        private void lines(Canvas c, Side s, float dt) {
+            float[] notes = sound.notes();
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            float size = s.end / AROUND;
+            paint.setStrokeWidth(THICK * size);
+            paint.setColor(shown.color());
+            paint.setAlpha(Math.round(255 * s.seen()));
+            for (int i = 0; i < line.length; i++) {
+                int from = i - 3, part = from == 0 ? 0 : 2 * Math.abs(from) - (from < 0 ? 1 : 0), first = part * notes.length / 7, end = (part + 1) * notes.length / 7;
+                float loud = 0;
+                for (int n = first; n < end; n++) loud += notes[n] / (end - first);
+                loud = Math.min(1, 1.6f * loud);
+                line[i] += (loud - line[i]) * (1 - (float) Math.exp(-dt * (loud > line[i] ? 16 : 7)));
+                if (loud == 0 && line[i] < 0.01f) line[i] = 0;
+            }
+            for (int i = 0; i < line.length; i++) {
+                // Each takes a little of the ones beside it, so that they move like one wave.
+                float high = 0.6f * line[i] + 0.2f * (line[Math.max(0, i - 1)] + line[Math.min(6, i + 1)]);
+                float half = size * (SHORT + (LONG - SHORT) * high - THICK) / 2, at = s.out + (i - 3) * NEXT * size;
+                c.drawLine(at, -half, at, half, paint);
+            }
+        }
+
         private void side(Canvas c, Side s, String words, int icon, int way, int number) {
             int alpha = Math.round(255 * s.seen());
             if (words != null) {
@@ -2522,7 +2629,7 @@ final class Ring {
                     if (!swiped) tap(button);
                     else if (Math.abs(dx) > Math.abs(dy)) {
                         if (Math.abs(dx) > 20 * dp) turn(dx > 0 ? 1 : -1);
-                    } else if (dy < -14 * dp) open(false, 0);
+                    } else if (dy < -14 * dp) byHand(false);
                 }
             }
             invalidate();
@@ -2532,7 +2639,9 @@ final class Ring {
         private void pull() {
             if (pulled) return;
             pulled = true;
+            covered = SystemClock.uptimeMillis();
             open(false, 0);
+            postDelayed(lookAtBar, 900);
             service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
         }
 
@@ -2548,8 +2657,13 @@ final class Ring {
                 now.pressRight();
             } else {
                 gone = false;
-                open(!open, 6000);
+                byHand(!open);
             }
+        }
+
+        private void byHand(boolean on) {
+            if (now instanceof Route r) r.closed = !on;
+            open(on, 6000);
         }
 
         /** 1 goes on, 1 more after the last thing hides it, and -1 comes back. */
@@ -2559,9 +2673,12 @@ final class Ring {
             if (hidden ? way > 0 : i < 0) return;
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
             gone = i >= things.size();
-            if (gone) open(false, 0);
-            else {
+            if (gone) {
+                for (Thing t : things) if (t instanceof Route r) r.closed = true;
+                open(false, 0);
+            } else {
                 now = chosen = things.get(i);
+                if (now instanceof Route r) r.closed = false;
                 open(true, 4000);
             }
             changed();
@@ -2586,7 +2703,7 @@ final class Ring {
             if (now == null) return false;
             if (action == AccessibilityNodeInfo.ACTION_CLICK) {
                 gone = false;
-                open(!open, 6000);
+                byHand(!open);
             } else if (action == LEFT && now.left() != 0) now.pressLeft();
             else if (action == RIGHT && now.right() != 0) now.pressRight();
             else if (action == MORE) {
