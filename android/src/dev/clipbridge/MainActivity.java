@@ -288,20 +288,20 @@ public class MainActivity extends Activity {
         if (s.ringBuds) ring.add("earbuds");
         if (ring.size() > 4) ring = List.of(ring.get(0), ring.get(1), ring.get(2) + " and " + (ring.size() - 3) + " more");
         String codes = s.smsCodes && s.whatsAppCodes ? "SMS and WhatsApp" : s.smsCodes ? "SMS" : s.whatsAppCodes ? "WhatsApp" : "Off";
-        String copies = s.copiesOut && s.copiesIn ? "Both ways" : s.copiesOut ? "Phone to Mac" : s.copiesIn ? "Mac to phone" : "Off";
+        String copies = s.copiesOut && s.copiesIn ? "Both ways" : s.copiesOut ? "Phone to computer" : s.copiesIn ? "Computer to phone" : "Off";
         return List.of(
                 new Ui.Tile(R.drawable.ic_mac, Ui.Hue.CYAN, mac.name(), macSays(s, mac)).strong(mac.connected()).onClick(v -> go("mac")),
                 new Ui.Tile(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", !s.ring ? "Off" : ring.isEmpty() ? "Nothing chosen" : sentence(ring))
                         .toggle(s.ring, v -> toggleRing(v, s)).onClick(v -> go("camera")),
-                new Ui.Tile(R.drawable.ic_files, Ui.Hue.GREEN, "Files", s.guests ? "From Macs nearby" : "From your Mac").onClick(v -> go("files")),
+                new Ui.Tile(R.drawable.ic_files, Ui.Hue.GREEN, "Files", s.guests ? "From computers nearby" : "From your computer").onClick(v -> go("files")),
                 new Ui.Tile(R.drawable.ic_codes, Ui.Hue.BLUE, "Login codes", codes).onClick(v -> go("codes")),
                 new Ui.Tile(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "Clipboard", copies).onClick(v -> go("clipboard")),
-                new Ui.Tile(R.drawable.ic_screenshot, Ui.Hue.YELLOW, "Screenshots", photosRefused && !s.screenshots ? "Allow photos in Permissions first" : "Copy to your Mac")
+                new Ui.Tile(R.drawable.ic_screenshot, Ui.Hue.YELLOW, "Screenshots", photosRefused && !s.screenshots ? "Allow photos in Permissions first" : "Copy to your computer")
                         .toggle(s.screenshots, null).onClick(v -> {
                             tick(v, !s.screenshots);
                             toggleScreenshots();
                         }),
-                new Ui.Tile(R.drawable.ic_add, null, "Pair a Mac", null).onClick(v -> go("pair")),
+                new Ui.Tile(R.drawable.ic_add, null, "Pair a computer", null).onClick(v -> go("pair")),
                 new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help")));
     }
 
@@ -344,16 +344,16 @@ public class MainActivity extends Activity {
     /** Null for any other page. */
     private Group group(String place, State s) {
         return switch (place) {
-            case "mac" -> new Group("Your Mac", List.of(new Part(null, deviceRows(s)), new Part(null, List.of(
-                    choice(R.drawable.ic_ringing, Ui.Hue.ORANGE, "Ring this phone", "Your Mac can find it, even on silent", s.mayRing, ClipService.MAY_RING))),
-                    new Part(null, List.of(row(R.drawable.ic_add, Ui.Hue.ORANGE, "Pair with a different Mac", null).onClick(v -> go("pair"))))), null);
+            case "mac" -> new Group("Your computer", List.of(new Part(null, deviceRows(s)), new Part(null, List.of(
+                    choice(R.drawable.ic_ringing, Ui.Hue.ORANGE, "Ring this phone", "Your computer can find it, even on silent", s.mayRing, ClipService.MAY_RING))),
+                    new Part(null, List.of(row(R.drawable.ic_add, Ui.Hue.ORANGE, "Pair with a different computer", null).onClick(v -> go("pair"))))), null);
             case "camera" -> new Group("Hungry Void", ringParts(s), "Tap the camera to open what it shows, or hold it for a card. Swipe the top bar right to hide it and left to bring it back.");
-            case "files" -> new Group("Files", List.of(new Part(null, fileRows(s))), "Files and photos you share to Relay go to your Mac’s Downloads.");
-            case "codes" -> new Group("Login codes", List.of(new Part(null, codeRows(s))), "Relay copies only the code to your Mac. It never keeps the message.");
+            case "files" -> new Group("Files", List.of(new Part(null, fileRows(s))), "Files and photos you share to Relay go to your computer’s Downloads.");
+            case "codes" -> new Group("Login codes", List.of(new Part(null, codeRows(s))), "Relay copies only the code to your computer. It never keeps the message.");
             case "clipboard" -> new Group("Clipboard", List.of(new Part(null, List.of(
-                    choice(R.drawable.ic_to_mac, Ui.Hue.BLUE, "Phone to Mac", "Copy here, paste on your Mac", s.copiesOut, ClipService.COPIES_OUT),
-                    choice(R.drawable.ic_from_mac, Ui.Hue.VIOLET, "Mac to phone", "Copy on your Mac, paste here", s.copiesIn, ClipService.COPIES_IN)))),
-                    "To send one screenshot, choose Share, then Relay. It replaces what’s on your Mac’s clipboard.");
+                    choice(R.drawable.ic_to_mac, Ui.Hue.BLUE, "Phone to computer", "Copy here, paste on your computer", s.copiesOut, ClipService.COPIES_OUT),
+                    choice(R.drawable.ic_from_mac, Ui.Hue.VIOLET, "Computer to phone", "Copy on your computer, paste here", s.copiesIn, ClipService.COPIES_IN)))),
+                    "To send one screenshot, choose Share, then Relay. It replaces what’s on your computer’s clipboard.");
             case "help" -> new Group("Help", List.of(new Part(null, List.of(
                     row(R.drawable.ic_help, Ui.Hue.BLUE, "How to connect", "Step by step, with pictures").onClick(v -> go("guide")),
                     row(R.drawable.ic_shield, Ui.Hue.GREEN, "Permissions", "What Android lets Relay use").onClick(v -> openAppSettings()),
@@ -416,7 +416,7 @@ public class MainActivity extends Activity {
                             .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
                 }));
         rows.add(row(R.drawable.ic_direct, Ui.Hue.CYAN, "Fast without shared Wi-Fi",
-                s.direct ? "Your phone and Mac connect directly" : s.directPermitted ? "Turn on location to use this"
+                s.direct ? "Your phone and computer connect directly" : s.directPermitted ? "Turn on location to use this"
                         : directRefused ? "Allow precise location in Permissions first" : "Android asks for location, which Relay never uses")
                 .toggle(s.direct).onClick(v -> {
                     // Android takes a permission back only in its own settings.
@@ -424,13 +424,13 @@ public class MainActivity extends Activity {
                     else if (s.directPermitted) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
                     else requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 5);
                 }));
-        rows.add(row(R.drawable.ic_mac_in, Ui.Hue.VIOLET, "Receive from other Macs", "Macs nearby can ask to send files")
+        rows.add(row(R.drawable.ic_mac_in, Ui.Hue.VIOLET, "Receive from other computers", "Computers nearby can ask to send files")
                 .toggle(s.guests).onClick(v -> {
                     tick(v, !s.guests);
                     if (ClipService.instance != null) ClipService.instance.guests.setOn(!s.guests);
                     show();
                 }));
-        if (s.remembersGuests) rows.add(row(R.drawable.ic_forget, Ui.Hue.ORANGE, "Forget always accepted Macs", "They have to ask again").onClick(v -> {
+        if (s.remembersGuests) rows.add(row(R.drawable.ic_forget, Ui.Hue.ORANGE, "Forget always accepted computers", "They have to ask again").onClick(v -> {
             if (ClipService.instance != null) ClipService.instance.guests.forgetAll();
             show();
         }));
@@ -460,14 +460,14 @@ public class MainActivity extends Activity {
         // Linking needs the Mac, but only the first time.
         boolean canToggle = s.whatsAppCodes || s.whatsAppLinked || s.connected;
         return List.of(
-                row(R.drawable.ic_sms, Ui.Hue.BLUE, "Text messages", smsRefused && !s.smsCodes ? "Allow SMS in Permissions first" : "Copy codes to your Mac")
+                row(R.drawable.ic_sms, Ui.Hue.BLUE, "Text messages", smsRefused && !s.smsCodes ? "Allow SMS in Permissions first" : "Copy codes to your computer")
                         .toggle(s.smsCodes).onClick(v -> {
                             tick(v, !s.smsCodes);
                             toggleSms();
                         }),
                 row(R.drawable.ic_whatsapp, Ui.Hue.GREEN, "WhatsApp",
-                        whatsAppNote != null ? whatsAppNote : s.whatsAppCodes || s.whatsAppLinked ? "Copy codes to your Mac"
-                                : s.connected ? "Needs notification access. " + (s.ring ? "Only WhatsApp, Clock, Maps and delivery apps are read." : "Only WhatsApp is read.") : "Connect to your Mac first")
+                        whatsAppNote != null ? whatsAppNote : s.whatsAppCodes || s.whatsAppLinked ? "Copy codes to your computer"
+                                : s.connected ? "Needs notification access. " + (s.ring ? "Only WhatsApp, Clock, Maps and delivery apps are read." : "Only WhatsApp is read.") : "Connect to your computer first")
                         .toggle(s.whatsAppCodes).enabled(canToggle).onClick(v -> {
                             tick(v, !s.whatsAppCodes);
                             toggleWhatsApp();
@@ -527,7 +527,7 @@ public class MainActivity extends Activity {
     private void allowNotifications(State s) {
         CompanionDeviceManager companions = getSystemService(CompanionDeviceManager.class);
         if (s.connected || companions != null && !companions.getMyAssociations().isEmpty()) setUpWhatsApp();
-        else whatsAppNote = "Connect to your Mac first";
+        else whatsAppNote = "Connect to your computer first";
     }
 
     private static void tick(View v, boolean on) {
@@ -552,8 +552,8 @@ public class MainActivity extends Activity {
                 step(step, 1, R.drawable.ic_bluetooth, "Allow Bluetooth", "Android calls this “Nearby devices”", v -> allowBluetooth()),
                 step(step, 2, R.drawable.ic_accessibility, "Turn on Relay",
                         "In Accessibility, choose Relay. This lets it run in the background and notice when you copy text.", v -> openAccessibility()),
-                step(step, 3, R.drawable.ic_mac, "Pair with your Mac", s.running && !s.bluetoothOn ? "Turn on Bluetooth first"
-                        : "Open Relay on your Mac and keep this screen open. A code will appear on both.", s.bluetoothOn ? null : v -> openBluetooth()));
+                step(step, 3, R.drawable.ic_mac, "Connect to your computer", s.running && !s.bluetoothOn ? "Turn on Bluetooth first"
+                        : "Open Relay on your computer and keep this screen open. A code will appear on both.", s.bluetoothOn ? null : v -> openBluetooth()));
     }
 
     private Ui.Row step(int current, int number, int icon, String title, String summary, View.OnClickListener action) {
@@ -581,8 +581,8 @@ public class MainActivity extends Activity {
     }
 
     private void showPairAgain(State s) {
-        header("Pair with a different Mac", true);
-        intro("Open Relay on the other Mac and keep this screen open. A code will appear on both.");
+        header("Pair with a different computer", true);
+        intro("Open Relay on the other computer and keep this screen open. A code will appear on both.");
         add(ui.group(pairAgainRows(s), rowViews), 32);
         addGuideRow(24);
     }
@@ -609,13 +609,13 @@ public class MainActivity extends Activity {
 
     private List<Ui.Row> pairAgainRows(State s) {
         if (!s.bluetoothOn) return List.of(quiet(R.drawable.ic_mac, "Bluetooth is off", "Turn it on to continue").onClick(v -> openBluetooth()));
-        return List.of(row(R.drawable.ic_mac, Ui.Hue.CYAN, "Waiting for the other Mac",
+        return List.of(row(R.drawable.ic_mac, Ui.Hue.CYAN, "Waiting for the other computer",
                 s.devices.isEmpty() ? null : "This replaces " + s.devices.get(0).name()));
     }
 
     private void showCode(String code) {
         header("Compare codes", false);
-        intro("Does your Mac show the same code? If it does, confirm here and on your Mac.");
+        intro("Does your computer show the same code? If it does, confirm here and on your computer.");
         LinearLayout card = ui.card();
         TextView number = ui.text(code.substring(0, 3) + " " + code.substring(3), 48, "variable-display-medium-emphasized", R.color.title);
         number.setGravity(Gravity.CENTER);
@@ -816,7 +816,7 @@ public class MainActivity extends Activity {
             show();
             return;
         }
-        whatsAppNote = "Looking for your Mac…";
+        whatsAppNote = "Looking for your computer…";
         show();
         s.link.setMacFindable(true);
         AssociationRequest request = new AssociationRequest.Builder().setSingleDevice(true)
@@ -841,7 +841,7 @@ public class MainActivity extends Activity {
             @Override public void onFailure(CharSequence error) {
                 Log.w(PhoneLink.TAG, "linking failed: " + error);
                 if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
-                whatsAppNote = "Your Mac wasn’t linked. Keep it nearby and try again.";
+                whatsAppNote = "Your computer wasn’t linked. Keep it nearby and try again.";
                 show();
             }
         });

@@ -346,7 +346,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     /** The paired Mac's name; kept so it also shows while the Mac is away. */
     String macName() {
-        return prefs.getString("macName", "Mac");
+        return prefs.getString("macName", "Your computer");
     }
 
     boolean sendsWhatsAppCodes() {

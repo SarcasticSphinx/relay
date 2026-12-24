@@ -177,7 +177,7 @@ final class Files {
     private GuestWire asking;
     private IntConsumer onAnswer;
     private final Runnable noAnswer = () -> {
-        if (outgoing != null && !outgoing.busy) finishSending(outgoing, "Your Mac didn’t answer. Try again.");
+        if (outgoing != null && !outgoing.busy) finishSending(outgoing, "Your computer didn’t answer. Try again.");
     };
     /** The Mac could not join a network of this phone's own, or doesn't know how to. */
     private final Runnable noDirect = () -> {
@@ -716,7 +716,7 @@ final class Files {
                 if (out != null && !out.busy) overBluetooth(out);
                 return;
             }
-            if (out != null) finishSending(out, r == RECEIVED ? null : r == FULL ? "There isn’t enough space on your Mac for " + out.name : "Your Mac couldn’t save " + out.name);
+            if (out != null) finishSending(out, r == RECEIVED ? null : r == FULL ? "There isn’t enough space on your computer for " + out.name : "Your computer couldn’t save " + out.name);
             if (in != null && r == FAILED) finishReceiving(in, false);
         }
     }

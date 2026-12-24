@@ -63,7 +63,7 @@ abstract class NearbySession implements Closeable {
     /** Anyone on the network can choose a name. */
     static String clean(String name) {
         name = name.replaceAll("[\\p{Cntrl}\\u202A-\\u202E\\u2066-\\u2069]", " ").trim();
-        return name.isEmpty() ? "Mac" : name.length() > 60 ? name.substring(0, 60) : name;
+        return name.isEmpty() ? "Computer" : name.length() > 60 ? name.substring(0, 60) : name;
     }
 
     /** Waits, and is true when the Mac's user stopped it. False when the connection ends, which says nothing about the files. */

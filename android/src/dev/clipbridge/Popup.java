@@ -200,7 +200,7 @@ final class Popup {
         private IntConsumer answer;
         private long askedAt;
         private final CheckBox always = new CheckBox(service);
-        private final TextView code = line("", 32, "variable-display-small", TITLE), compare = line("Accept only if the Mac shows the same code.", 14, "variable-body-medium", DETAIL);
+        private final TextView code = line("", 32, "variable-display-small", TITLE), compare = line("Accept only if the computer shows the same code.", 14, "variable-body-medium", DETAIL);
         private final LinearLayout question = question();
         private final TextView openButton = button("Open", Ui.BLUE, Ui.ON_BLUE, () -> openFile), folderButton = button("Show in folder", TRACK, TITLE, () -> openFolder);
         private StaticLayout message;
@@ -236,7 +236,7 @@ final class Popup {
             code.setFontFeatureSettings("tnum");
             all.addView(code, new LinearLayout.LayoutParams(-1, -2));
             all.addView(compare, new LinearLayout.LayoutParams(-1, -2));
-            always.setText("Always accept from this Mac");
+            always.setText("Always accept from this computer");
             always.setTextSize(15);
             always.setTextColor(TITLE);
             always.setTypeface(Typeface.create("variable-body-large", Typeface.NORMAL));
@@ -463,7 +463,7 @@ final class Popup {
             answer = null;
             if (a != NearbySession.DECLINE) {
                 state = State.WAITING;
-                detail = "Now choose Send on the Mac";
+                detail = "Now choose Send on the computer";
                 setContentDescription(detail);
                 grow(grown, 0, 0, () -> {
                     extra = 0;

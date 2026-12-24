@@ -87,7 +87,7 @@ public class ShareActivity extends Activity implements Visit.Screen {
         for (Nearby.Kept k : Nearby.kept(service.prefs(), Nearby.RECEIVERS)) {
             if (!k.id.equals(target)) continue;
             wanted = k.id;
-            showWaiting("Looking for " + k.name, "Without a shared Wi-Fi, open the Relay menu there.");
+            showWaiting("Looking for " + k.name, "Without a shared Wi-Fi, open Relay there.");
             main.postDelayed(() -> {
                 if (wanted == null) return;
                 wanted = null;
@@ -370,7 +370,7 @@ public class ShareActivity extends Activity implements Visit.Screen {
         List<Ui.Row> rows = new ArrayList<>();
         StringBuilder now = new StringBuilder();
         if (key != null) {
-            String state = service.link.isSecure() ? "Your Mac · Connected" : "Your Mac · Not connected";
+            String state = service.link.isSecure() ? "Your computer · Connected" : "Your computer · Not connected";
             rows.add(new Ui.Row(R.drawable.ic_mac, Ui.BLUE, Ui.ON_BLUE, service.macName(), state).onClick(v -> toPaired()));
             now.append(state);
         }
@@ -382,9 +382,9 @@ public class ShareActivity extends Activity implements Visit.Screen {
             now.append('\n').append(m.id).append(m.name).append(known);
             others++;
         }
-        hint.setText(others > 0 ? "Another Mac asks its user before anything arrives." : !lookedLong ? "Looking for other Macs nearby…"
-                : Direct.allowed(this) ? "To send to another Mac, open the Relay menu there. No shared Wi-Fi is needed."
-                : "To send to another Mac, connect it to the same Wi-Fi. To do without, turn on “Fast without shared Wi-Fi” in Relay on this phone.");
+        hint.setText(others > 0 ? "Another computer asks its user before anything arrives." : !lookedLong ? "Looking for other computers nearby…"
+                : Direct.allowed(this) ? "To send to another computer, open Relay there. No shared Wi-Fi is needed."
+                : "To send to another computer, connect it to the same Wi-Fi. To do without, turn on “Fast without shared Wi-Fi” in Relay on this phone.");
         if (now.toString().equals(listed)) return;
         listed = now.toString();
         list.removeAllViews();

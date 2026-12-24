@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -714,7 +715,9 @@ func TestSettings(t *testing.T) {
 	b, _ := os.ReadFile(filepath.Join(d, "settings.json"))
 	again := openSettings(d)
 	check(t, "keys are kept", bytes.Equal(again.pairingKey(), key) && bytes.Equal(again.phone(senders, "a"), key) && again.phone(senders, "b") == nil && again.get().ID == id && len(id) == 16)
-	check(t, "but not readable", len(b) > 0 && !bytes.Contains(b, []byte(base64Of(key))))
+	if runtime.GOOS == "windows" { // the encryption of the saved keys is Windows's own
+		check(t, "but not readable", len(b) > 0 && !bytes.Contains(b, []byte(base64Of(key))))
+	}
 	again.keepPhone(receivers, "b", nil, "")
 	again.setPairingKey(nil)
 	third := openSettings(d)

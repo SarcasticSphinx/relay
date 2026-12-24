@@ -1396,7 +1396,7 @@ final class Ring {
         }
 
         @Override String says() {
-            return (what.kind() == Copied.Kind.LINK ? "Link" : what.kind() == Copied.Kind.NUMBER ? "Phone number" : "Address") + (onMac ? " copied on your Mac, " : " copied, ") + title();
+            return (what.kind() == Copied.Kind.LINK ? "Link" : what.kind() == Copied.Kind.NUMBER ? "Phone number" : "Address") + (onMac ? " copied on your computer, " : " copied, ") + title();
         }
 
         @Override public String title() {
@@ -1404,7 +1404,7 @@ final class Ring {
         }
 
         @Override public String second() {
-            return onMac ? "Copied on your Mac" : "Copied just now";
+            return onMac ? "Copied on your computer" : "Copied just now";
         }
 
         @Override public String value() {
