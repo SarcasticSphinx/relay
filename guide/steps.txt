@@ -16,7 +16,7 @@ mac|open|Open the pairing window|Click Relay’s icon in the menu bar and choose
 mac|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on the phone and the pairing window open here.
 mac|code|Compare the codes|The same six digits appear on both. If they match, confirm on each one.
 mac|copy|Copy and paste|Copy text on one and paste it on the other. They reconnect by themselves when both are on and nearby.
-mac|sharemenu|Add Relay to the Share menu|Open Relay and click Add to Share menu. Relay then appears in the list with AirDrop.
+mac|sharemenu|Add Relay to the Share menu|Open Relay and choose Add to Share Menu in the ··· menu. Relay then appears in the list with AirDrop.
 mac|files|Send files|Drop files on Relay’s window or its icon in the menu bar, or right-click a file and choose Share, then Relay. Click your phone. The file goes to its Downloads once it’s unlocked. If macOS asks about Downloads, the local network or incoming connections, click Allow.
 mac|choose|Send to another phone|Open Relay on that phone, and it appears in the same window. Click it, compare the codes and choose Send. The phone’s user has to accept, too.
 mac|nearby|Receive from other phones|Open Relay. Phones nearby can then find this Mac for 10 minutes, and on the same Wi-Fi at any time. Nothing arrives until you accept. You can turn this off in Relay’s window.
