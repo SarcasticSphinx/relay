@@ -30,14 +30,18 @@ Relay is a pair of apps: **one for your phone, and one for your computer.** Get 
 | | *or* Windows PC | [**Relay-for-Windows.exe**](https://github.com/SarcasticSphinx/relay/releases/latest/download/Relay-for-Windows.exe) | Windows 10 or 11, 64-bit |
 
 Both need Bluetooth. [**Relay-Guide.pdf**](https://github.com/SarcasticSphinx/relay/releases/latest/download/Relay-Guide.pdf) shows every
-step with pictures. Older versions are under [Releases](https://github.com/SarcasticSphinx/relay/releases).
+step with pictures. Every version is under [Releases](https://github.com/SarcasticSphinx/relay/releases).
 
 ## Set up
 
-| 1. Computer | 2. Phone | 3. Access | 4. Pair |
-|:-:|:-:|:-:|:-:|
-| <img src="docs/images/step-drag.png" alt="Dragging Relay onto Applications"> | <img src="docs/images/step-cable.png" alt="A phone connected to a computer with a cable"> | <img src="docs/images/step-access.png" alt="Relay turned on under Accessibility"> | <img src="docs/images/step-code.png" alt="The same six digits on both"> |
-| Install Relay and open it | Install the APK with a cable | Turn Relay on under Accessibility | Compare the code on both |
+<table>
+<tr>
+<td width="25%" align="center" valign="top"><img src="docs/images/step-drag.png" width="100%" alt="Dragging Relay onto Applications"><br><b>1. Computer</b><br>Install Relay and open it</td>
+<td width="25%" align="center" valign="top"><img src="docs/images/step-cable.png" width="100%" alt="A phone connected to a computer with a cable"><br><b>2. Phone</b><br>Install the APK with a cable</td>
+<td width="25%" align="center" valign="top"><img src="docs/images/step-access.png" width="100%" alt="Relay turned on under Accessibility"><br><b>3. Access</b><br>Turn Relay on under Accessibility</td>
+<td width="25%" align="center" valign="top"><img src="docs/images/step-code.png" width="100%" alt="The same six digits on both"><br><b>4. Pair</b><br>Compare the code on both</td>
+</tr>
+</table>
 
 **1. On the computer**
 - **Mac:** open the DMG and drag Relay onto Applications. If macOS blocks it the first time, go to System Settings > Privacy & Security
@@ -67,7 +71,7 @@ Keep Relay open on both. The same six digits appear. Confirm on each one, and yo
 
 ## What it does
 
-| | |
+| Feature | What you get |
 |---|---|
 | **Clipboard** | Copy on one, paste on the other. Both ways, or only the one you choose. |
 | **Files** | Choose Share > Relay on the phone or the Mac, or Send with Relay on Windows. Or drop files on Relay’s icon (Mac) or its window (Windows). They arrive in Downloads, and carry on by themselves if the connection drops. |
