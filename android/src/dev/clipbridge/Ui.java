@@ -12,6 +12,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.Interpolator;
@@ -105,6 +106,30 @@ final class Ui {
         v.setBackground(pressable(v.getBackground(), v.getBackground().getConstantState().newDrawable(), R.color.title));
         v.setContentDescription("Back");
         v.setOnClickListener(action);
+        return v;
+    }
+
+    /** A round button that does it again and again while it is held. */
+    ImageView roundButton(int drawable, String says, Runnable action) {
+        ImageView v = circleIcon(drawable, color(R.color.secondary_container), color(R.color.on_secondary_container));
+        v.setBackground(pressable(v.getBackground(), v.getBackground().getConstantState().newDrawable(), R.color.on_secondary_container));
+        v.setContentDescription(says);
+        v.setAccessibilityDelegate(role(android.widget.Button.class, false, () -> false));
+        v.setOnClickListener(x -> {
+            x.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            action.run();
+        });
+        v.setOnLongClickListener(x -> {
+            x.post(new Runnable() {
+                @Override public void run() {
+                    if (!x.isPressed() || !x.isAttachedToWindow()) return;
+                    x.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK);
+                    action.run();
+                    x.postDelayed(this, 60);
+                }
+            });
+            return true;
+        });
         return v;
     }
 

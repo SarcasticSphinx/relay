@@ -154,7 +154,7 @@ final class Large extends FrameLayout {
     private Bitmap picture;
     private float seen, valueWide;
     private LinearGradient shade;
-    private int margin, top, height, corner, camera;
+    private int margin, top, height, corner, camera, middle;
     private float open;
     /** 1 while a finger holds the bar. */
     private float thick;
@@ -164,11 +164,13 @@ final class Large extends FrameLayout {
     private VelocityTracker speed;
     private ValueAnimator moving;
     private final int stay;
+    private final Hole at;
     private final Runnable leave = this::leave;
 
     /** `gone` runs once it is back in the camera, and `stay` is how long it stays without a touch. */
-    Large(AccessibilityService service, Content content, int stay, Runnable gone) {
+    Large(AccessibilityService service, Hole at, Content content, int stay, Runnable gone) {
         super(service);
+        this.at = at;
         this.content = content;
         this.stay = stay;
         this.gone = gone;
@@ -283,7 +285,8 @@ final class Large extends FrameLayout {
         DisplayCutout cut = d.getCutout();
         Rect hole = cut == null ? new Rect() : cut.getBoundingRectTop();
         RoundedCorner c = d.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
-        camera = hole.isEmpty() ? ui.dp(26) : hole.centerY();
+        camera = Math.round(at.y());
+        middle = Math.round(at.x());
         top = Math.max(ui.dp(18), hole.isEmpty() ? 0 : cut.getSafeInsetTop() - margin);
         corner = Math.max(ui.dp(28), c == null ? 0 : c.getRadius() - margin);
         height = top + ui.dp(bare ? 94 : 40 + (bar ? 32 : 6) + 10 + BUTTON + 18);
@@ -507,7 +510,8 @@ final class Large extends FrameLayout {
             lowest = Math.max(camera + ring / 2, y + h + drag);
             drag = Math.max(drag, dragY);
         }
-        float x = (getWidth() - w) / 2, r = Math.min(h / 2, ring / 2 + (corner - ring / 2) * part), visible = Math.max(0, Math.min(1, (open - 0.6f) / 0.35f));
+        // Out of the camera, wherever that is, and to the middle of the screen.
+        float x = middle + (getWidth() / 2f - middle) * part - w / 2, r = Math.min(h / 2, ring / 2 + (corner - ring / 2) * part), visible = Math.max(0, Math.min(1, (open - 0.6f) / 0.35f));
         c.save();
         c.translate(0, drag);
         paint.setStyle(Paint.Style.FILL);

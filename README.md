@@ -26,6 +26,9 @@ an account or a server.
     showing. In what you copy on the phone, it also finds them inside a longer message. Relay recognizes these on the
     phone itself, and leaves all other text alone. It reads a copy from Android’s own preview of it, so Android’s “Relay pasted from
     your clipboard” only appears for text of 500 characters or more, or when that preview does not show the text.
+  - It finds the camera by itself, in the middle or in a corner, from what the phone says about it and a small list of phones. Beside a camera in
+    a corner there is no room, so there it opens into the free part of the top bar. Where a phone says something wrong, you can align
+    the ring by hand in its settings.
   - Directions stay out beside the camera until they end or you close them. While Android itself shows their arrow next to
     the clock, Relay only shows how far it is.
   - Timers need Google’s Clock on Android 17. For timers, music, directions and deliveries, Relay reads the
@@ -37,7 +40,8 @@ Everything is encrypted with keys that only the two devices have. [PROTOCOL.md](
 ## What you need
 
 A Mac with macOS 14 or later and an Android phone with Android 14 or later. Relay was made and tested on a Pixel 8a with Android 17
-and an Apple silicon Mac. Copying from the phone relies on Android’s own “copied” pop-up, so other brands may not work.
+and an Apple silicon Mac. Copying from the phone relies on Android’s own “copied” pop-up, so other brands may not work. Where the camera
+is was checked against what is published about some 400 phones, but only seen on that Pixel.
 
 ## Building
 

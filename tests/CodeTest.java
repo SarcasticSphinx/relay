@@ -108,6 +108,50 @@ public class CodeTest {
     }
 
     /** What was copied, and what it should open; null for ordinary text. */
+    /** What phones say about their camera, at 411 dp: the place, the other place, the name; and where the ring must go, in pixels. */
+    private static int cameras() {
+        String[][] all = {
+            // The camera itself: Pixel 8a, 9 Pro Fold inside, 5a, OnePlus 13, and an emulated corner.
+            {"1080", "m 573.22,68.71 a 33.72,33.72 0 0 0 -67.43,0 33.72,33.72 0 0 0 67.43,0 z", "m 586.22,68.71 a 46.72,46.22 0 0 0 -93.43,0 46.22,46.22 0 0 0 93.43,0 z", "akita", "540 69 34"},
+            {"2076", "m 2027,80 a 39.5,39.5 0 0 0 -79,0 39.5,39.5 0 0 0 79,0 z", null, "comet", "1988 80 40"},
+            {"1080", "M 41.5,73 a 32,32 0 1 0 64,0 a 32,32 0 1 0 -64,0 Z", null, "barbet", "74 73 32"},
+            {"1080", "M 128,83 A 44,44 0 0 1 84,127 44,44 0 0 1 40,83 44,44 0 0 1 84,39 44,44 0 0 1 128,83 Z", null, "", "84 83 44"},
+            // A box around it: from its end, with the help of the list, and with the help of the other place.
+            {"1080", "M 503,0 L 503,111 L 577,111 L 577,0 Z", null, "", "540 74 37"},
+            {"1264", "M 592,0 L 592,115 L 672,115 L 672,0 Z", null, "nobody knows", "632 75 40"},
+            {"1264", "M 592,0 L 592,115 L 672,115 L 672,0 Z", null, "astonc", "632 79 35"},
+            {"1080", "M 507,0 L 507,93 L 573,93 L 573,0 Z", "M 499,52 a 41,41 0 1 0 82,0 41,41 0 1 0 -82,0 Z", "", "540 52 33"},
+            // Another phone's camera in the other place, which would not fit into the box.
+            {"1080", "M 505,0 L 505,90 L 575,90 L 575,0 Z", "M 483,72 a 57,57 0 1 0 114,0 57,57 0 1 0 -114,0 Z", "", "540 55 35"},
+            // A box in a corner, on either side.
+            {"1080", "M 0,0 L 0,102 L 132,102 L 132,0 Z", null, "", "99 69 33"},
+            {"1080", "M 948,0 L 948,102 L 1080,102 L 1080,0 Z", null, "", "981 69 33"},
+            // A drop at the edge; a wide notch, which the ring goes under; two cameras; and nothing at all.
+            {"1080", "M 440,0 C 480,0 490,80 540,80 C 590,80 600,0 640,0 Z", null, "", "540 40 40"},
+            {"1080", "M 270,0 L 270,88 L 810,88 L 810,0 Z", null, "", "540 128 33 below"},
+            {"1080", "M 103.5 33 L 220.5 33 A 38.5 38.5 0 0 1 220.5 110 L 103.5 110 A 38.5 38.5 0 0 1 103.5 33 Z", null, "", "540 68 37"},
+            {"1080", "M 0,0 L 0,108 L 257,108 L 257,0 Z", null, "", "540 68 37"},
+            {"1080", "", null, "", "540 68 37"},
+        };
+        int failed = 0;
+        for (String[] t : all) {
+            float width = Float.parseFloat(t[0]), dp = Math.min(width, 1280) / 411;
+            Hole h = Hole.find(Hole.outlines(t[1]), width, width, dp, t[2], t[3]);
+            String is = Math.round(h.x()) + " " + Math.round(h.y()) + " " + Math.round(h.r()) + (h.below() ? " below" : "");
+            if (is.equals(t[4])) continue;
+            failed++;
+            System.out.println("FAIL camera: " + t[1] + " -> " + is + ", not " + t[4]);
+        }
+        // The same phone at a lower resolution, where the other place still has the full one.
+        Hole h = Hole.find(Hole.outlines("M 338,0 L 338,62 L 382,62 L 382,0 Z"), 720, 1080, 720 / 411f, "M 499,52 a 41,41 0 1 0 82,0 41,41 0 1 0 -82,0 Z");
+        if (Math.round(h.x()) != 360 || Math.round(h.y()) != 35) {
+            failed++;
+            System.out.println("FAIL camera at a lower resolution: " + h);
+        }
+        System.out.println((failed == 0 ? "ok" : failed + " FAILED") + "  where the camera is, on " + (all.length + 1) + " phones");
+        return failed;
+    }
+
     private static int copies() {
         String[][] all = {
             {"https://www.youtube.com/watch?v=abc&t=5", "LINK|youtube.com/watch|https://www.youtube.com/watch?v=abc&t=5"},
@@ -222,6 +266,7 @@ public class CodeTest {
         failed += trips();
         failed += timers();
         failed += copies();
+        failed += cameras();
         System.exit(failed == 0 ? 0 : 1);
     }
 }
