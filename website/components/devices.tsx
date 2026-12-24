@@ -103,7 +103,8 @@ export function Devices() {
   // Which part is on show depends only on how far the page has moved.
   useEffect(() => {
     const scroll = () => {
-      const r = box.current!.getBoundingClientRect(), far = Math.max(0, Math.min(1, -r.top / (r.height - innerHeight)));
+      if (!box.current) return;
+      const r = box.current.getBoundingClientRect(), far = Math.max(0, Math.min(1, -r.top / (r.height - innerHeight)));
       setStep(Math.round(far * (STEPS - 1)));
       if (r.bottom > 0) { drift.page = far; catchUp(); }
     };
