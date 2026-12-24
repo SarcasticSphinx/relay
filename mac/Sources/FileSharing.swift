@@ -390,9 +390,10 @@ final class FileSharing {
 
     /// Bluetooth is gone. A direct transfer that has started carries on without it.
     func disconnected() {
-        if let o = outgoing, o.server?.started != true { finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false) }
+        if let o = outgoing, o.server?.started != true { finish(o, problem: "The connection to \(phoneName()) was lost, so “\(o.name)” wasn’t sent. Try again.", ok: false) }
         if let i = incoming, i.server?.started != true {
             log.notice("Bluetooth ended after \(i.got / 1024) KB of a file")
+            i.problem = "The connection to \(phoneName()) was lost, so “\(i.name)” didn’t arrive. Try again."
             finish(i, ok: false)
         }
     }

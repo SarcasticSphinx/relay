@@ -115,6 +115,8 @@ final class Ring {
     }
 
     /** What it shows, and whether it moves with the music. All are on until the user turns them off. */
+    /** Only since Android 17 does Clock say in its notification when a timer ends. */
+    static final boolean TIMES = android.os.Build.VERSION.SDK_INT >= 37;
     static final String CODES = "ringCodes", TIMERS = "ringTimers", MUSIC = "ringMusic", FILES = "ringFiles", MOVES = "ringMoves",
             ROUTES = "ringRoutes", TORCH = "ringTorch", RIDES = "ringRides", POWER = "ringPower", BUDS = "ringBuds", COPIED = "ringCopied";
 
@@ -428,6 +430,8 @@ final class Ring {
         } else if (!show) hide();
         if (bar != null && stays(now) && !open && !gone && large == null && covered == 0) open(true, 0);
         if (bar != null) bar.changed();
+        // Also when the phone was locked as the song began, or something else was there first.
+        if (introduces() && !main.hasCallbacks(introduce)) main.postDelayed(introduce, 1200);
     }
 
     /** Shows what there is on a card, which grows out of the camera. */
@@ -1013,6 +1017,19 @@ final class Ring {
         }
     }
 
+    /** The first time a song plays, its card opens by itself, because nobody would know about the offer that comes with it. */
+    private final Runnable introduce = this::introduce;
+
+    private boolean introduces() {
+        return music != null && now == music && music.on && large == null && !gone && visible() && !service.prefs().getBoolean("soundShown", false) && music.offer() != null;
+    }
+
+    private void introduce() {
+        if (!introduces()) return;
+        service.prefs().edit().putBoolean("soundShown", true).apply();
+        expand();
+    }
+
     private final class Music extends Thing {
         private MediaController player;
         /** Paused, and so not shown until the camera is tapped. */
@@ -1248,6 +1265,17 @@ final class Ring {
             if (!moves()) return null;
             sound.levels(on(), dt);
             return sound.notes();
+        }
+
+        /** Until the user has answered once. After that, there is the switch in Relay. */
+        @Override public String[] offer() {
+            if (!on() || Sound.permitted(service) || !service.wants(MOVES) || service.prefs().getBoolean("soundAsked", false)) return null;
+            return new String[] {"Move with the music", "See your song in the ring"};
+        }
+
+        @Override public void offer(boolean taken) {
+            if (taken) service.startActivity(SoundActivity.intent(service)); // which remembers the answer
+            else service.prefs().edit().putBoolean("soundAsked", true).apply();
         }
 
         @Override public int[] buttons() {
@@ -2356,6 +2384,35 @@ final class Ring {
     }
 
     // ---- What it looks like. All distances are in dp, seen from the middle of the camera.
+
+    /** A small ring with music that isn't there, for the card that offers it. `t` is in seconds. */
+    static void demo(Canvas c, Paint paint, Path path, float t, int color) {
+        float[] notes = new float[Bar.WAVES.length];
+        for (int g = 0; g < notes.length; g++) {
+            // A beat every half second: the low notes on it, the high ones between two.
+            float since = (t * 2 + g * 0.37f) % 1;
+            notes[g] = Math.min(1, since / 0.12f) * (float) Math.exp(-2.6f * since) * (0.75f + 0.25f * (float) Math.sin(t * 1.9f + g));
+        }
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeJoin(Paint.Join.ROUND);
+        // As with a song: its colour as far as it has played, and grey for the rest.
+        int played = Math.round(180 * (0.55f + t / 60 % 0.4f));
+        for (int half = 0; half < 2; half++) {
+            path.rewind();
+            for (int i = half == 0 ? played : 0; i <= (half == 0 ? 180 : played); i++) {
+                double at = Math.PI * 2 * i / 180, r = 14 + 0.8f * notes[0];
+                for (int g = 0; g < notes.length; g++) r += notes[g] * Bar.HIGH[g] * Math.sin(Bar.WAVES[g] * at + t * Bar.TURN[g]);
+                float x = (float) (r * Math.sin(at)), y = (float) (-r * Math.cos(at));
+                if (path.isEmpty()) path.moveTo(x, y);
+                else path.lineTo(x, y);
+            }
+            paint.setStrokeWidth(half == 0 ? 2.4f : 2.7f);
+            paint.setColor(half == 0 ? TRACK : color);
+            c.drawPath(path, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+    }
 
     private final class Bar extends View {
         /** Half as high as the narrow part; the radius of the curves into it; of a button, and of the black around it. */

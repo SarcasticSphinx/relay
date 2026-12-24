@@ -95,7 +95,9 @@ type incoming struct {
 	got, moved uint64
 	lost       bool
 	// cancelled on the phone
-	cancelled         bool
+	cancelled bool
+	// problem is why it won't come, if there is more to say than that it failed.
+	problem           string
 	rescues, searches int
 	again             func()
 	saved             string
@@ -606,6 +608,9 @@ func (f *fileSharing) onMessage(kind byte, p []byte) {
 				f.unreachableIn(i)
 			case fileFailed, fileCancelled:
 				i.cancelled = p[4] == fileCancelled
+				if i.rescues > 0 && i.moved == 0 {
+					i.problem = f.hint
+				}
 				f.finishIn(i, false, fileFailed)
 			}
 		}
@@ -619,10 +624,11 @@ func (f *fileSharing) disconnected() {
 		q.then(false)
 	}
 	if o := f.outgoing; o != nil && !o.server.started() {
-		f.finishOut(o, "“"+o.name+"” wasn’t sent. Try again.", false, fileFailed)
+		f.finishOut(o, "The connection to "+f.phoneName()+" was lost, so “"+o.name+"” wasn’t sent. Try again.", false, fileFailed)
 	}
 	if i := f.incoming; i != nil && (i.server == nil || !i.server.started()) {
 		note("Bluetooth ended after %d KB of a file", i.got>>10)
+		i.problem = "The connection to " + f.phoneName() + " was lost, so “" + i.name + "” didn’t arrive. Try again."
 		f.finishIn(i, false, fileFailed)
 	}
 }

@@ -163,7 +163,7 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func peripheralIsReady(toSendWriteWithoutResponse peripheral: CBPeripheral) { pump() }
 
     /// Opening Relay on the phone adds a service for other people's devices, which leaves this connection as it is.
-    /// If this one is the last in the phone's list, macOS still counts it as changed, because its end is open.
+    /// If this one is the last in the phone's list, macOS still counts it as changed, because its end is open. Since 2.8.1 it never is.
     func peripheral(_ peripheral: CBPeripheral, didModifyServices invalidated: [CBService]) {
         if invalidated.contains(where: { $0.uuid == Bluetooth.service }) { drop() }
     }

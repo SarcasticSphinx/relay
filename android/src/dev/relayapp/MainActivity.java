@@ -75,7 +75,7 @@ public class MainActivity extends Activity {
             s.copiesIn = service.wants(ClipService.COPIES_IN);
             s.mayRing = service.wants(ClipService.MAY_RING);
             s.ringCodes = service.wants(Ring.CODES);
-            s.ringTimers = service.wants(Ring.TIMERS);
+            s.ringTimers = Ring.TIMES && service.wants(Ring.TIMERS);
             s.ringMusic = service.wants(Ring.MUSIC);
             s.ringFiles = service.wants(Ring.FILES);
             s.ringMoves = service.wants(Ring.MOVES);
@@ -111,7 +111,7 @@ public class MainActivity extends Activity {
     private final java.util.HashMap<String, Integer> places = new java.util.HashMap<>();
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
-    private boolean permissionRefused, noticesRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
+    private boolean permissionRefused, noticesRefused, smsRefused, photosRefused, directRefused, directAsked, resumed, soundRefused;
     /** Shown while linking for WhatsApp codes, or when it failed. */
     private String whatsAppNote;
 
@@ -146,6 +146,11 @@ public class MainActivity extends Activity {
         if (ClipService.instance != null) {
             ClipService.instance.watchScreenshots();
             ClipService.instance.guests.opened();
+        }
+        // For those who allowed Bluetooth before the direct connection was part of it. Android gives the rest without a question.
+        if (Edition.play(this) && PhoneLink.permitted(this) && !Direct.permitted(this) && !directRefused && !directAsked) {
+            directAsked = true;
+            requestPermissions(Edition.nearby(this), 5);
         }
         show();
     }
@@ -516,7 +521,7 @@ public class MainActivity extends Activity {
         return List.of(
                 new Part(null, List.of(row(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", "Around the camera")
                         .toggle(s.ring).onClick(v -> toggleRing(v, s)))),
-                new Part("What it shows", List.of(
+                new Part("What it shows", without(Ring.TIMES ? -1 : 1, List.of(
                         shows(R.drawable.ic_codes, Ui.Hue.BLUE, "Login codes", "For 30 seconds", s, s.ringCodes, Ring.CODES),
                         shows(R.drawable.ic_timer, Ui.Hue.YELLOW, "Timers", s.whatsAppLinked ? "From the Clock app" : access, s, s.ringTimers && s.whatsAppLinked, Ring.TIMERS),
                         shows(R.drawable.ic_music, Ui.Hue.GREEN, "Spotify", s.whatsAppLinked ? "While it plays" : access, s, s.ringMusic && s.whatsAppLinked, Ring.MUSIC),
@@ -526,7 +531,7 @@ public class MainActivity extends Activity {
                         shows(R.drawable.ic_link, Ui.Hue.VIOLET, "What you copy", "Links, numbers, addresses", s, s.ringCopied, Ring.COPIED),
                         shows(R.drawable.ic_torch, Ui.Hue.YELLOW, "Flashlight", "While it is on", s, s.ringTorch, Ring.TORCH),
                         shows(R.drawable.ic_power, Ui.Hue.GREEN, "Charging", "When you plug in", s, s.ringPower, Ring.POWER),
-                        shows(R.drawable.ic_buds, Ui.Hue.VIOLET, "Earbuds", "When they connect", s, s.ringBuds, Ring.BUDS))),
+                        shows(R.drawable.ic_buds, Ui.Hue.VIOLET, "Earbuds", "When they connect", s, s.ringBuds, Ring.BUDS)))),
                 new Part("Movement", List.of(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Move with the music",
                         s.sound ? "Follows the real sound" : soundRefused ? "Allow Microphone in Permissions first" : "Android asks for the microphone. Relay never listens to it.")
                         .toggle(s.sound && s.ringMoves).enabled(s.ring && s.ringMusic && s.whatsAppLinked).onClick(v -> {
@@ -536,6 +541,12 @@ public class MainActivity extends Activity {
                         }))),
                 new Part("Place", List.of(row(R.drawable.ic_align, Ui.Hue.BLUE, "Align with the camera", s.ringMoved ? "Moved by you" : "Placed automatically")
                         .enabled(s.ring).onClick(v -> go("align")))));
+    }
+
+    private static List<Ui.Row> without(int which, List<Ui.Row> all) {
+        List<Ui.Row> rows = new ArrayList<>(all);
+        if (which >= 0) rows.remove(which);
+        return rows;
     }
 
     private Ui.Row shows(int icon, Ui.Hue hue, String title, String summary, State s, boolean on, String key) {
@@ -556,9 +567,9 @@ public class MainActivity extends Activity {
         tick(v, !s.ring);
         if (ClipService.instance == null) return;
         ClipService.instance.ring.setOn(!s.ring);
-        // The first time, everything it needs is asked for together, with the reasons. After that, its switches ask.
+        // The first time, it says what notification access is for. After that, its switches ask.
         android.content.SharedPreferences prefs = ClipService.instance.prefs();
-        if (!s.ring && !(s.sound && s.whatsAppLinked) && !prefs.getBoolean("voidAsked", false)) {
+        if (!s.ring && !s.whatsAppLinked && !prefs.getBoolean("voidAsked", false)) {
             prefs.edit().putBoolean("voidAsked", true).apply();
             path.clear();
             path.add("camera");
@@ -569,18 +580,16 @@ public class MainActivity extends Activity {
 
     private void showNeeds(State s) {
         header("Hungry Void is on", true);
-        intro("Android asks for " + (s.sound || s.whatsAppLinked ? "one more thing" : "two more things") + " so it can show everything.");
+        intro("Android asks for one more thing so it can show everything.");
         List<Ui.Row> rows = new ArrayList<>();
-        if (!s.sound) rows.add(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Microphone", "To move with the music. Relay never listens or records."));
-        if (!s.whatsAppLinked) rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Notifications", "To show Spotify, timers, directions, deliveries and rides. Relay reads only those apps and WhatsApp."));
+        rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Notifications", "To show Spotify, " + (Ring.TIMES ? "timers, " : "") + "directions, deliveries and rides. Relay reads only those apps and WhatsApp."));
         add(ui.group(rows, new ArrayList<>()), 24);
         LinearLayout row = new LinearLayout(this);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.setMarginEnd(ui.dp(8));
         row.addView(ui.button("Continue", true, v -> {
             path.remove("needs");
-            if (!s.sound) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 8);
-            else allowNotifications(s);
+            allowNotifications(s);
             show();
         }), p);
         row.addView(ui.button("Not now", false, v -> goBack()));
@@ -834,7 +843,7 @@ public class MainActivity extends Activity {
 
     private void allowBluetooth() {
         if (permissionRefused) openAppSettings();
-        else requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE}, 1);
+        else requestPermissions(Edition.setup(this), 1);
     }
 
     private void askForNotices() {

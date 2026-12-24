@@ -3,18 +3,44 @@
 What changed for the people who use Relay. All apps share one version number. Older versions work with newer ones, but update both sides
 for everything new.
 
+## 2.9 (2026-12-25)
+
+### New
+- Relay runs on Android 13, too.
+
+### Changed
+- The switch for timers in Hungry Void only shows up on Android 17, because older versions don’t say when a timer ends.
+
+## 2.8.2 (2026-12-25)
+
+### Changed
+- “Fast without shared Wi-Fi” is on from the start in Relay from Google Play. Allowing Bluetooth covers it, so there is nothing else to
+  turn on.
+- “Move with the music” says why Android asks for the permission before it does.
+
+### Fixed
+- If the phone was locked when the first song began, the offer to move with the music did not appear.
+
 ## 2.8.1 (2026-12-25)
+
+**Coming from 2.8 or older?** On the phone, this counts as a new app and can’t update the old one. Uninstall the old Relay there, install
+this one, turn it on under Accessibility, and pair it with the computer again. On the computer, install it over the old one.
 
 ### Changed
 - Files only take the fast way: a Wi-Fi both are on, or a direct connection between the two. They no longer go over Bluetooth. If there
   is no fast way, Relay says what to turn on.
 - The phone asks for what a direct connection needs when you first send a file.
-- Turning on Hungry Void asks for everything it needs at once, and it moves with the music from the start.
+- Turning on Hungry Void says why it needs notification access. The first time Spotify plays, its card opens by
+  itself and offers below it to move with the music, with a small moving ring that shows how.
 - Sharing a photo sends the file first, and then puts the picture on the computer’s clipboard.
 - After sharing a screenshot or text to the computer, the phone says that it was copied.
 
 ### Fixed
 - Larger files sent from the phone without a shared Wi-Fi failed after about 20 seconds.
+- For the cover of the song, Relay now asks Android only for Spotify’s notification, no longer for all of them.
+- Opening Relay on the phone could interrupt the Bluetooth connection for a few seconds.
+- Large pictures reach the computer’s clipboard faster.
+- When the connection breaks in the middle of a file, Relay says so.
 - Linking the phone with a Mac could search forever.
 
 ## 2.8 (2026-12-24)

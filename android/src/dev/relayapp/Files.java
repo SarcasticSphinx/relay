@@ -698,7 +698,7 @@ final class Files {
     /** Bluetooth is gone. A direct transfer that has started carries on without it. */
     void disconnected() {
         later = null;
-        if (outgoing != null && !outgoing.busy) finishSending(outgoing, "Couldn’t send " + outgoing.name + ". Try again.");
+        if (outgoing != null && !outgoing.busy) finishSending(outgoing, "The connection to your computer was lost, so " + outgoing.name + " wasn’t sent. Try again.");
         if (incoming != null && !incoming.busy) finishReceiving(incoming, false);
     }
 

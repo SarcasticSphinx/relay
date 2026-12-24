@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 
 /**
  * Finds login codes in new WhatsApp messages and, for the ring around the camera, the Clock app's timer, directions from
@@ -36,25 +37,29 @@ public class CodeListener extends NotificationListenerService {
         instance = null;
     }
 
-    /** A timer or directions that were already running. Asks Android only for the notifications of the apps that the ring follows. */
-    void lookAround(Ring ring) {
+    /** The notifications of some apps. Android hands over only those, so nothing of any other app is even looked at. */
+    private StatusBarNotification[] from(Predicate<String> apps) {
         List<String> keys = new ArrayList<>();
         for (String k : getCurrentRanking().getOrderedKeys()) {
             String[] parts = k.split("\\|"); // the user, the app, and which one
-            if (parts.length > 1 && Ring.reads(parts[1])) keys.add(k);
+            if (parts.length > 1 && apps.test(parts[1])) keys.add(k);
         }
-        if (keys.isEmpty()) return;
-        StatusBarNotification[] all = getActiveNotifications(keys.toArray(new String[0]));
-        if (all != null) for (StatusBarNotification n : all) ring.noticed(n);
+        StatusBarNotification[] all = keys.isEmpty() ? null : getActiveNotifications(keys.toArray(new String[0]));
+        return all == null ? new StatusBarNotification[0] : all;
+    }
+
+    /** A timer or directions that were already running. */
+    void lookAround(Ring ring) {
+        for (StatusBarNotification n : from(Ring::reads)) ring.noticed(n);
     }
 
     /** The picture of the song in the notification of a player, if it is for this song. */
     android.graphics.Bitmap picture(String app, String title) {
         try {
-            for (StatusBarNotification n : getActiveNotifications()) {
+            for (StatusBarNotification n : from(app::equals)) {
                 CharSequence t = n.getNotification().extras.getCharSequence(Notification.EXTRA_TITLE);
                 android.graphics.drawable.Icon i = n.getNotification().getLargeIcon();
-                if (!app.equals(n.getPackageName()) || i == null || t == null || !t.toString().equals(title)) continue;
+                if (i == null || t == null || !t.toString().equals(title)) continue;
                 if (i.loadDrawable(this) instanceof android.graphics.drawable.BitmapDrawable d) return d.getBitmap();
             }
         } catch (RuntimeException e) {
@@ -66,9 +71,9 @@ public class CodeListener extends NotificationListenerService {
     /** What a tap on the notification of a player opens, or null. */
     android.app.PendingIntent link(String app) {
         try {
-            for (StatusBarNotification n : getActiveNotifications()) {
+            for (StatusBarNotification n : from(app::equals)) {
                 boolean player = n.getNotification().extras.containsKey(Notification.EXTRA_MEDIA_SESSION);
-                if (player && app.equals(n.getPackageName()) && n.getNotification().contentIntent != null) return n.getNotification().contentIntent;
+                if (player && n.getNotification().contentIntent != null) return n.getNotification().contentIntent;
             }
         } catch (RuntimeException e) {
             android.util.Log.i(PhoneLink.TAG, "no link from the notification: " + e);

@@ -6,7 +6,7 @@ cd "${0:A:h}"
 ROOT=../..; BT=$ROOT/android-sdk/build-tools; JAR=$ROOT/android-sdk/platform/android.jar; OUT=../build/phone; KEY=../build/test.keystore
 rm -rf $OUT; mkdir -p $OUT/src $OUT/classes
 cp src/dev/relayapp/TestActivity.java $ROOT/android/src/dev/relayapp/{Link,Frames,Crypto}.java $OUT/src/
-sed 's/7B1E000\([123]\)-/7B1E010\1-/' $ROOT/android/src/dev/relayapp/PhoneLink.java > $OUT/src/PhoneLink.java
+sed 's/7B1E000\([1238]\)-/7B1E010\1-/' $ROOT/android/src/dev/relayapp/PhoneLink.java > $OUT/src/PhoneLink.java
 [ $(grep -c '7B1E010[123]-' $OUT/src/PhoneLink.java) = 3 ]
 $BT/aapt2 link -I $JAR --manifest AndroidManifest.xml --rename-manifest-package dev.relayapp.test -o $OUT/base.apk
 javac -nowarn -Xlint:-options -source 17 -target 17 -classpath $JAR -d $OUT/classes $OUT/src/*.java

@@ -109,7 +109,7 @@ It also shows the Clock app’s timer, what Spotify plays, files on their way, e
   only shows how far it is.
 - Deliveries and rides work with Pathao, Uber, foodpanda and Foodi, and timers with Google’s Clock on Android 17. For timers, music, directions
   and deliveries, Relay reads the notifications of only those apps and WhatsApp.
-- The ring can move with the music. Android asks for the microphone permission for that, but Relay never listens to the microphone.
+- The ring can move with the music. It offers that the first time Spotify plays. Android asks for the microphone permission for that, but Relay never listens to the microphone.
 
 </details>
 
