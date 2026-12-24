@@ -16,7 +16,7 @@ concurrency:
 jobs:
   mac-android:
     name: Mac and Android
-    runs-on: macos-latest
+    runs-on: macos-26-intel # GitHub often has no Apple silicon ones free, and gives up after 15 minutes
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
