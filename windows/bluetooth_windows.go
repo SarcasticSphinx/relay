@@ -202,6 +202,26 @@ func (t *talk) within(most time.Duration) (done func()) {
 	return func() { timer.Stop() }
 }
 
+// characteristics are what the phone is written to and heard through. For a moment after an earlier connection Windows denies them
+// (code 3). Asking again is much faster than connecting again.
+func (t *talk) characteristics() ([]ble.DeviceCharacteristic, error) {
+	for tries := 1; ; tries++ {
+		services, err := t.device.DiscoverServices([]ble.UUID{serviceUUID})
+		if err != nil {
+			return nil, err
+		}
+		both, err := services[0].DiscoverCharacteristics([]ble.UUID{rxUUID, txUUID})
+		if err == nil || tries == 12 || !strings.HasSuffix(err.Error(), "code 3") {
+			return both, err
+		}
+		select {
+		case <-t.over:
+			return nil, err
+		case <-time.After(400 * time.Millisecond):
+		}
+	}
+}
+
 // connect returns when the connection is over. It ends the search as soon as there is one.
 func (b *bluetooth) connect(address ble.Address, stop func() error) error {
 	device, err := ble.DefaultAdapter.Connect(address, ble.ConnectionParams{ConnectionTimeout: ble.NewDuration(15 * time.Second)})
@@ -213,11 +233,7 @@ func (b *bluetooth) connect(address ble.Address, stop func() error) error {
 	defer t.close()
 	started := t.within(20 * time.Second)
 	defer started()
-	services, err := device.DiscoverServices([]ble.UUID{serviceUUID})
-	if err != nil {
-		return err
-	}
-	both, err := services[0].DiscoverCharacteristics([]ble.UUID{rxUUID, txUUID})
+	both, err := t.characteristics()
 	if err != nil {
 		return err
 	}
