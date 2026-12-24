@@ -105,6 +105,8 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private let dropTarget = DropTarget()
     private let nearby = NearbyPhones()
     private let sender = Sender()
+    private let cards = Cards()
+    private lazy var cardPanel = CardPanel(cards)
     private let bluetooth = Bluetooth()
     private let clipboard = Clipboard()
     private let screenshots = Screenshots()
@@ -146,6 +148,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             return (self.savedPhoneName, key, self.link.secure)
         }
         sender.sendToOwnPhone = { [weak self] in self?.files.send($0) }
+        _ = cardPanel
+        nearby.cards = cards
+        files.onArriving = { [cards] in cards.start($0, $1, $2) }
+        files.onMoved = { [cards] in cards.move($0, $1, $2, lost: $3) }
+        files.onSaved = { [cards] in cards.arrived($0, $1, [$2]) }
+        files.onFailed = { [cards] in if let problem = $1 { cards.fail($0, problem) } else { cards.drop($0) } }
+        sender.follow = { [cards] in cards.follow($0) }
         sender.macName = { [weak self] in self?.deviceName ?? "Mac" }
         sender.tell = { [weak self] in self?.tell($0) }
         dropTarget.onDrop = { [weak self] in self?.sender.send($0) }

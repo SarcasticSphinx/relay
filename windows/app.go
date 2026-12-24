@@ -36,7 +36,7 @@ type screens interface {
 	showSending(*sendJob)
 	// alert tells the user about a problem.
 	alert(problem string)
-	// showCard: there is another card for files that arrive, or something else happened to it.
+	// showCard: there is another card for files on their way, or something else happened to it.
 	showCard()
 }
 
@@ -138,7 +138,7 @@ func newApp(s *settings, direct directNet) *app {
 	a.server.onRequest = a.ask
 	a.server.onArriving = a.followKnown
 
-	a.sender = &sender{settings: s, blocked: func() bool { return false }, patience: 8 * time.Second, pcName: a.deviceName, tell: func(p string) { a.screens.alert(p) }, show: func(j *sendJob) { a.screens.showSending(j) },
+	a.sender = &sender{settings: s, blocked: func() bool { return false }, patience: 8 * time.Second, pcName: a.deviceName, tell: func(p string) { a.screens.alert(p) }, follow: a.followDelivery, show: func(j *sendJob) { a.screens.showSending(j) },
 		sendToOwnPhone: a.files.deliver, ownPhone: func() (string, []byte, bool) { return a.phoneLabel(), s.pairingKey(), a.link.secure }}
 	return a
 }

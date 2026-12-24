@@ -8,6 +8,7 @@ final class NearbyPhones {
     private let server = NearbyServer(), air = AirHost()
     private var name = "Mac", paired: Data?, service: DNSServiceRef?
     private var panel: NSPanel?
+    var cards = Cards()
     private var arriving: [(request: NearbyServer.Request, line: String)] = []
 
     var isOn: Bool {
@@ -37,7 +38,7 @@ final class NearbyPhones {
         air.onVisitor = { [weak self] mux, from in self?.server.welcome(mux, from) }
         server.onRequest = { [weak self] in self?.ask($0) }
         server.onArriving = { [weak self] request in
-            self?.follow(request) { files, complete in log.notice("files from a known phone: \(files.count), all: \(complete)") }
+            self?.followKnown(request)
         }
     }
 
@@ -89,16 +90,30 @@ final class NearbyPhones {
 
     /// For the menu.
     var activity: [String] { arriving.map(\.line) }
-    func cancelAll() { arriving.forEach { $0.request.cancel() } }
+    func cancelAll() { arriving.forEach { cards.drop($0.request); $0.request.cancel() } }
 
-    private func follow(_ request: NearbyServer.Request, progress: @escaping (Double) -> Void = { _ in }, end: @escaping ([URL], Bool) -> Void) {
+    /// Files from a phone that is always accepted have a card.
+    private func followKnown(_ r: NearbyServer.Request) {
+        let name = r.count == 1 ? "A file from \(r.phone)" : "\(r.count) files from \(r.phone)"
+        cards.start(r, name, r.size)
+        follow(r) { [weak self] file, part in
+            self?.cards.move(r, r.count == 1 && !file.isEmpty ? file : name, UInt64(part * Double(r.size)), lost: false)
+        } end: { [weak self] files, complete in
+            log.notice("files from a known phone: \(files.count), all: \(complete)")
+            if complete, !files.isEmpty { self?.cards.arrived(r, r.size, files) } else {
+                self?.cards.fail(r, "The transfer from \(r.phone) stopped." + (files.isEmpty ? "" : " \(files.count) of \(r.count) files are in your Downloads."))
+            }
+        }
+    }
+
+    private func follow(_ request: NearbyServer.Request, progress: @escaping (String, Double) -> Void, end: @escaping ([URL], Bool) -> Void) {
         arriving.append((request, "Receiving from \(request.phone)"))
         request.onProgress = { [weak self] name, moved in
             let part = request.size == 0 ? 1 : Double(moved) / Double(request.size)
             if let self, let i = self.arriving.firstIndex(where: { $0.request === request }) {
                 self.arriving[i].line = "Receiving \(name) from \(request.phone): \(Int(part * 100))%"
             }
-            progress(part)
+            progress(name, part)
         }
         request.onEnd = { [weak self] files, complete in
             self?.arriving.removeAll { $0.request === request }
@@ -118,9 +133,10 @@ final class NearbyPhones {
                 return
             }
             model.phase = .receiving(0)
-            self?.follow(request) { model.phase = .receiving($0) } end: { files, complete in
+            self?.follow(request) { model.phase = .receiving($1) } end: { files, complete in
                 log.notice("files from another phone: \(files.count), all: \(complete)")
                 model.phase = complete ? .done(files) : .stopped(files)
+                if self?.model !== model { self?.cards.arrived(request, request.size, files) } // its window was put away
                 if complete { DispatchQueue.main.asyncAfter(deadline: .now() + 20) { if self?.model === model { self?.hide() } } }
             }
             request.answer(model.always ? .always : .accept)

@@ -16,8 +16,8 @@ const (
 	cardGone
 )
 
-// card is the pop-up for files that arrive, like the one of the Android app. Putting it away doesn't stop the files; it comes
-// back once they are there.
+// card is the pop-up for files on their way, like the one of the Android app and the Mac's. Putting it away doesn't stop the
+// files; it comes back once they are there.
 type card struct {
 	id int
 	// key stands for the files.
@@ -27,6 +27,8 @@ type card struct {
 	size, moved uint64
 	lost, aside bool
 	files       []string
+	// to is the phone that gets the files; empty for files that arrive.
+	to string
 }
 
 func (a *app) newCard(key any, phase cardPhase, name string, size uint64) *card {
@@ -141,6 +143,37 @@ func (a *app) followKnown(r *request) {
 	})
 }
 
+// followDelivery does the same for files that go to a phone. False if it failed and no card says so.
+func (a *app) followDelivery(d *delivery) bool {
+	switch d.state {
+	case moving:
+		if !d.carded {
+			d.carded = true
+			a.newCard(d, cardMoving, d.what(), d.size).to = d.phone
+			a.screens.showCard()
+		}
+		a.moveCard(d, d.what(), d.moved, d.lost)
+	case sent:
+		c := a.cardOf(d)
+		if c == nil && a.card != nil && a.card.phase == cardMoving && !a.card.aside {
+			return true // other files are on their way there
+		}
+		if c == nil || c.aside {
+			c = a.newCard(d, cardArrived, d.what(), d.size)
+			c.to = d.phone
+		}
+		c.phase, c.moved, c.lost = cardArrived, d.size, false
+		a.screens.showCard()
+	case cancelled:
+		a.dropCard(d)
+	case failed:
+		told := a.cardOf(d) != nil
+		a.failCard(d, d.words)
+		return told
+	}
+	return true
+}
+
 type cardView struct {
 	ID    string `json:"id"`
 	Phase string `json:"phase"`
@@ -149,6 +182,7 @@ type cardView struct {
 	Moved uint64 `json:"moved"`
 	Lost  bool   `json:"lost"`
 	Files int    `json:"files"`
+	To    string `json:"to"`
 }
 
 func (a *app) cardView() cardView {
@@ -156,5 +190,5 @@ func (a *app) cardView() cardView {
 	if c == nil {
 		return cardView{Phase: "gone"}
 	}
-	return cardView{ID: strconv.Itoa(c.id), Phase: [...]string{"moving", "arrived", "problem", "gone"}[c.phase], Name: c.name, Size: c.size, Moved: c.moved, Lost: c.lost, Files: len(c.files)}
+	return cardView{ID: strconv.Itoa(c.id), Phase: [...]string{"moving", "arrived", "problem", "gone"}[c.phase], Name: c.name, Size: c.size, Moved: c.moved, Lost: c.lost, Files: len(c.files), To: c.to}
 }

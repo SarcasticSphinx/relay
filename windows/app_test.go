@@ -366,3 +366,60 @@ func TestCard(t *testing.T) {
 		check(t, "accepted files whose window was put away end with a card", a.cardView().Phase == "arrived" && a.cardView().Files == 2)
 	})
 }
+
+// The same pop-up for files that go to a phone.
+func TestCardSending(t *testing.T) {
+	s := newStage(t)
+	a := s.a
+	mainly(func() {
+		closed := &sendJob{onChange: func() {}}
+		offer := func() *delivery {
+			d := newDelivery([]string{"C:/x/film.mp4"}, []uint64{200}, "Pixel 8a")
+			d.onChange = func() { a.sender.changed(d, closed) }
+			return d
+		}
+		d := offer()
+		d.become(waiting, "Unlock Pixel 8a to start.")
+		check(t, "files that wait have no card yet", a.card == nil)
+		d.progress(50, false)
+		v := a.cardView()
+		check(t, "files that go have a card", s.screens.cards == 1 && v.Phase == "moving" && v.Name == "film.mp4" && v.To == "Pixel 8a" && v.Moved == 50)
+		d.progress(120, true)
+		check(t, "which shows how far they are", s.screens.cards == 1 && a.cardView().Moved == 120 && a.cardView().Lost)
+		d.become(sent, "")
+		check(t, "and that they are there", a.cardView().Phase == "arrived" && a.cardView().ID == v.ID && a.cardView().Files == 0)
+		a.cardLeft()
+
+		d = offer()
+		d.progress(50, false)
+		a.cardLeft()
+		n := s.screens.cards
+		d.progress(100, false)
+		check(t, "one that was put away stays away", s.screens.cards == n && a.card.aside)
+		d.become(sent, "")
+		check(t, "until they are there", s.screens.cards == n+1 && a.cardView().Phase == "arrived" && a.cardView().To == "Pixel 8a")
+		a.cardLeft()
+
+		alerts := len(s.screens.alerts)
+		d = offer()
+		d.progress(50, false)
+		d.become(failed, "Pixel 8a stopped the transfer.")
+		check(t, "it says what went wrong, once", a.cardView().Phase == "problem" && a.cardView().Name == "Pixel 8a stopped the transfer." && len(s.screens.alerts) == alerts)
+		a.cardLeft()
+		d = offer()
+		d.become(failed, "Pixel 8a didn’t accept.")
+		check(t, "and what never started is told as before", a.card == nil && len(s.screens.alerts) == alerts+1)
+		d = offer()
+		d.progress(50, false)
+		d.become(cancelled, "")
+		check(t, "nothing is said about cancelled ones", a.cardView().Phase == "gone")
+		a.cardLeft()
+
+		d = offer()
+		d.progress(50, false)
+		a.files.incoming = &incoming{name: "a.jpg", size: 10}
+		a.files.onChange()
+		d.become(sent, "")
+		check(t, "files that arrive keep their card when others have gone", a.cardView().Phase == "moving" && a.cardView().Name == "a.jpg")
+	})
+}

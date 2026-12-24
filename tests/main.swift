@@ -475,6 +475,45 @@ check("phone saying “different” cancels pairing on the Mac", r.ended == fals
 let one = Data((0..<1000).map { UInt8($0 % 251) }); var f = Frames(); var joined: Data?
 for p in Frames.split(one, packetSize: 20) { joined = f.add(p) ?? joined }
 check("splitting and joining packets", joined == one)
+
+// The pop-up for files on their way.
+let cards = Cards(), film = NSObject(), photo = NSObject(), here = URL(fileURLWithPath: "/x/film.mp4")
+var shown = 0
+cards.onChange = { shown += 1 }
+cards.start(film, "film.mp4", 200)
+let first = cards.card?.id
+cards.move(film, "film.mp4", 50, lost: true)
+check("a file that arrives has a card", cards.card?.phase == .moving && cards.card?.moved == 50 && cards.card?.lost == true && cards.card?.to == nil)
+cards.arrived(film, 200, [here])
+check("which says that it is there", cards.card?.phase == .arrived && cards.card?.id == first && cards.card?.files == [here] && cards.card?.moved == 200)
+cards.left()
+check("and goes", cards.card == nil)
+cards.start(film, "film.mp4", 200); cards.left()
+let put = cards.card?.id
+check("one that was put away stays away", cards.card?.aside == true)
+cards.arrived(film, 200, [here, here])
+check("until the files are there", cards.card?.phase == .arrived && cards.card?.id != put && cards.card?.aside == false && cards.card?.name == "2 files")
+cards.start(film, "a", 1); check("it says what went wrong", cards.fail(film, "No room") && cards.card?.phase == .problem && cards.card?.name == "No room")
+cards.start(film, "a", 1); cards.drop(film)
+check("but nothing about cancelled files", cards.card?.phase == .gone)
+cards.left()
+
+func delivery() -> Delivery {
+    let d = Delivery(files: [here], size: 200, phone: "Pixel 8a")
+    d.onMove = { [unowned d] in _ = cards.follow(d) }
+    return d
+}
+var d = delivery(); d.become(.waiting("Unlock")); _ = cards.follow(d)
+check("files that wait to be sent have no card yet", cards.card == nil)
+d.progress(50); d.progress(120, lost: true)
+check("files that go have one", cards.card?.phase == .moving && cards.card?.to == "Pixel 8a" && cards.card?.moved == 120 && cards.card?.lost == true)
+d.become(.sent); check("which says that they are there", cards.follow(d) && cards.card?.phase == .arrived && cards.card?.files == [])
+cards.left()
+d = delivery(); d.progress(5); d.become(.failed("Stopped")); check("or what went wrong", cards.follow(d) && cards.card?.name == "Stopped")
+cards.left()
+d = delivery(); d.become(.failed("Declined")); check("what never started is told elsewhere", !cards.follow(d) && cards.card == nil)
+d = delivery(); d.progress(5); cards.start(photo, "a.jpg", 10); d.become(.sent)
+check("files that arrive keep their card when others have gone", cards.follow(d) && cards.card?.name == "a.jpg" && cards.card?.phase == .moving)
 }
 r.java.terminate()
 print(failures == 0 ? "ALL PASSED" : "\(failures) FAILED"); exit(failures == 0 ? 0 : 1)

@@ -34,6 +34,8 @@ final class FileSharing {
     private final class Incoming {
         let id: Data, name: String, size: UInt64, started = Date()
         var server: FileServer?, temporary: URL?, file: FileHandle?, got: UInt64 = 0, moved: UInt64 = 0, lost = false, rescues = 0, searches = 0
+        /// Where it is now, and whether it was cancelled on the phone.
+        var saved: URL?, cancelled = false
         /// Tells the phone again where this Mac listens.
         var again: () -> Void = {}
         init(id: Data, name: String, size: UInt64) { self.id = id; self.name = name; self.size = size }
@@ -53,6 +55,14 @@ final class FileSharing {
     var activity: [String] {
         incoming.map { ["Receiving \($0.name): \($0.size == 0 ? 0 : $0.moved * 100 / $0.size)%\($0.lost ? ", reconnecting" : "")"] } ?? []
     }
+
+    /// For the card. The first value stands for the file.
+    var onArriving: (_ file: AnyObject, _ name: String, _ size: UInt64) -> Void = { _, _, _ in }
+    var onMoved: (_ file: AnyObject, _ name: String, _ moved: UInt64, _ lost: Bool) -> Void = { _, _, _, _ in }
+    var onSaved: (_ file: AnyObject, _ size: UInt64, _ url: URL) -> Void = { _, _, _ in }
+    /// Without a problem to tell if it was cancelled.
+    var onFailed: (_ file: AnyObject, _ problem: String?) -> Void = { _, _ in }
+    private func tell(_ i: Incoming) { if incoming === i { onMoved(i, i.name, i.moved, i.lost) } }
 
     func cancelReceiving() {
         if let i = incoming { finish(i, ok: false, result: Result.cancelled) }
@@ -238,6 +248,7 @@ final class FileSharing {
         if let old = incoming { finish(old, ok: false) }
         let i = Incoming(id: id, name: FileServer.safeName(String(decoding: p.dropFirst(44), as: UTF8.self)), size: size)
         incoming = i
+        onArriving(i, i.name, i.size)
         // macOS may ask about the Downloads folder here, and waits for the answer.
         disk.async { [weak self] in
             let folder = FileSharing.folder
@@ -267,10 +278,16 @@ final class FileSharing {
         guard let file = i.file, let temporary = i.temporary else { return }
         let server = FileServer(id: i.id, key: key, size: i.size, job: .receive(file, save: {
             try file.close()
-            try FileSharing.keep(temporary, as: i.name)
+            i.saved = try FileSharing.keep(temporary, as: i.name)
         }))
         i.server = server
-        server.onProgress = { [weak i] n in DispatchQueue.main.async { i?.moved = n; i?.lost = false; i?.searches = 0 } }
+        server.onProgress = { [weak self, weak i] n in DispatchQueue.main.async {
+            guard let i else { return }
+            i.moved = n
+            i.lost = false
+            i.searches = 0
+            self?.tell(i)
+        } }
         server.onEnd = { [weak self] problem in
             DispatchQueue.main.async { if i.got == 0 { self?.finish(i, ok: problem == nil) } }
         }
@@ -278,6 +295,7 @@ final class FileSharing {
             func tell() { if self?.incoming === i { _ = self?.send(Link.Inner.place, i.id + FileSharing.place(port)) } }
             server.onLost = { DispatchQueue.main.async {
                 i.lost = true
+                self?.tell(i)
                 tell()
                 i.searches += 1
                 guard let self, self.incoming === i, i.searches == 3, i.rescues < 3 else { return }
@@ -304,12 +322,13 @@ final class FileSharing {
         guard let file = i.file, let temporary = i.temporary else { return }
         i.got += UInt64(bytes.count)
         i.moved = i.got
+        tell(i)
         do {
             guard i.got <= i.size else { throw FileServer.Problem.badData }
             try file.write(contentsOf: bytes)
             guard i.got == i.size else { return }
             try file.close()
-            try FileSharing.keep(temporary, as: i.name)
+            i.saved = try FileSharing.keep(temporary, as: i.name)
             _ = send(Link.Inner.fileResult, i.id + [Result.received])
             finish(i, ok: true)
         } catch { finish(i, ok: false) }
@@ -326,6 +345,10 @@ final class FileSharing {
         if !ok {
             try? i.file?.close()
             if let t = i.temporary { try? FileManager.default.removeItem(at: t) }
+        }
+        if ok, let saved = i.saved { onSaved(i, i.size, saved) } else {
+            onFailed(i, i.cancelled || result == Result.cancelled ? nil : result == Result.full
+                ? "There isn’t enough space on this Mac for “\(i.name)”." : "Couldn’t receive “\(i.name)”. Try again.")
         }
     }
 
@@ -386,7 +409,7 @@ final class FileSharing {
                 }
             }
             if let i = incoming, i.id == id, p[4] == Result.noNetwork { unreachable(i) }
-            if let i = incoming, i.id == id, [Result.failed, Result.cancelled].contains(p[4]) { finish(i, ok: false) }
+            if let i = incoming, i.id == id, [Result.failed, Result.cancelled].contains(p[4]) { i.cancelled = p[4] == Result.cancelled; finish(i, ok: false) }
         default: break
         }
     }

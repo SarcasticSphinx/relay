@@ -28,6 +28,8 @@ final class Delivery: ObservableObject {
     /// What would make it faster.
     @Published var hint: String?
     var onChange: () -> Void = {}
+    /// It has come further.
+    var onMove: () -> Void = {}
     /// The user says that the phone shows the same code.
     var confirm: () -> Void = {}
     var cancel: () -> Void = {}
@@ -42,15 +44,17 @@ final class Delivery: ObservableObject {
         moved = min(bytes, size)
         self.lost = lost
         if bytes > 0 { become(.moving) }
+        onMove()
     }
 
     var part: Double { size == 0 ? state == .sent ? 1 : 0 : Double(moved) / Double(size) }
 
     var isOver: Bool { state.isOver }
 
+    var what: String { files.count == 1 ? files[0].lastPathComponent : "\(files.count) files" }
+
     /// For the menu, for example “Sending film.mp4 to Pixel 8a: 40%”.
     var line: String {
-        let what = files.count == 1 ? files[0].lastPathComponent : "\(files.count) files"
         if case .waiting(let why) = state { return why }
         return "Sending \(what) to \(phone)" + (state == .moving ? ": \(Int(part * 100))%\(lost ? ", reconnecting" : "")" : "")
     }

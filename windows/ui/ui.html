@@ -152,7 +152,7 @@ button { font: inherit; color: inherit; border: 0; background: none; padding: 0;
 .flight { position: absolute; pointer-events: none; z-index: 5; width: 88px; height: 108px; display: grid; place-items: center; }
 .flight img { max-width: 88px; max-height: 108px; }
 
-/* The card for files that arrive. Always dark, as on the phone; around it one sees through the window. */
+/* The card for files on their way. Always dark, as on the phone; around it one sees through the window. */
 html:has(#card), body:has(#card) { background: transparent; overflow: hidden; }
 #card .icon { width: 40px; height: 40px; border-radius: 50%; background: var(--hue); color: var(--on-hue); display: grid; place-items: center; }
 #card .blue { --hue: #60cdff; --on-hue: #000; } #card .green { --hue: #6ccb5f; --on-hue: #000; } #card .orange { --hue: #ff99a4; --on-hue: #000; }
@@ -532,7 +532,7 @@ views.guide = {
   },
 };
 
-// ---- The card for files that arrive. Its shape and movements are those of android/src/dev/relayapp/Popup.java.
+// ---- The card for files on their way. Its shape and movements are those of android/src/dev/relayapp/Popup.java.
 
 const sizeText = n => n < 1e3 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1e3)} KB` : n < 1e9 ? `${n < 1e7 ? (n / 1e6).toFixed(1) : Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(2)} GB`;
 // “84 / 200 MB”; both in the unit of the whole file.
@@ -554,7 +554,7 @@ views.card = {
     const choice = (words, what, cls) => el("button" + cls, { onclick: () => { if (c.closing) return; say({ do: what, id: c.id }); this.leave(); } }, words);
     c.openIt = choice("Open", "open", ".openit");
     c.buttons = el("div.two", null, c.openIt, choice("Show in folder", "folder", ""));
-    c.inside = el("div.inside", null, el("div.at", null, circle("phone", "blue"), circle("check", "green.tickmark"), circle("info", "orange.bad")),
+    c.inside = el("div.inside", null, el("div.at", null, c.from = circle("phone", "blue"), circle("check", "green.tickmark"), circle("info", "orange.bad")),
       el("div.first", null, c.start, c.end), c.second, c.percent, c.words, c.full, c.rest, c.buttons, c.away);
     c.shell = el("div.shell", { role: "status", "aria-live": "polite" }, c.inside);
     this.touch(c);
@@ -574,6 +574,9 @@ views.card = {
       this.more(false);
       // One that is there already has nothing left to tell with its bar.
       if (s.phase === "arrived") c.shown = 1;
+      const picture = circle(s.to ? "sending" : "phone", "blue");
+      c.from.replaceWith(picture);
+      c.from = picture;
     }
     const was = c.phase;
     c.phase = s.phase;
@@ -588,7 +591,7 @@ views.card = {
       set(c.start, s.name.slice(0, ending));
       set(c.end, s.name.slice(ending));
       c.start.title = s.name;
-      if (s.phase === "moving") c.shell.setAttribute("aria-label", `Receiving ${s.name}, ${sizeText(s.size)}`);
+      if (s.phase === "moving") c.shell.setAttribute("aria-label", `${s.to ? "Sending" : "Receiving"} ${s.name}, ${sizeText(s.size)}`);
       c.target = s.phase === "arrived" ? 1 : s.size ? part(s.moved / s.size) : 0;
     }
     c.shell.classList.toggle("done", c.done);
@@ -599,12 +602,14 @@ views.card = {
     const c = this.c;
     c.done = true;
     c.shell.classList.add("done");
-    c.shell.setAttribute("aria-label", `${c.s.name}. Saved to Downloads`);
+    c.shell.setAttribute("aria-label", `${c.s.name}. ${this.where(c.s)}`);
+    if (c.s.to) { this.stay(3500); return; } // there is nothing to do with files that were sent
     c.openIt.hidden = c.s.files > 1;
     this.more(true);
     this.move("grown", 1, 600, opening, 120);
     this.stay(10000);
   },
+  where: s => s.to ? `Sent to ${s.to}` : "Saved to Downloads",
   more(on) { if (root?.id === "card" || this.c) { this.c.high = on; const r = this.c.shell.parentElement; if (r) { r.style.height = 8 + this.LOW + (on ? this.MORE : 0) + 8 + "px"; if (root === r) measure(); } } },
   stay(ms) {
     const c = this.c;
@@ -664,7 +669,7 @@ views.card = {
     Object.assign(c.buttons.style, { opacity: buttons, transform: `translateY(${10 * (1 - grown)}px)`, visibility: buttons ? "visible" : "hidden" });
     if (c.s && c.phase !== "problem") {
       set(c.percent, Math.floor(c.shown * 100) + "%");
-      set(c.second, c.done ? `${sizeText(c.s.size)} · Saved to Downloads` : (c.s.lost ? "Reconnecting…" : "Receiving") + " · " + sizesText(c.shown * c.s.size, c.s.size));
+      set(c.second, c.done ? `${sizeText(c.s.size)} · ${this.where(c.s)}` : (c.s.lost ? "Reconnecting…" : c.s.to ? "Sending" : "Receiving") + " · " + sizesText(c.shown * c.s.size, c.s.size));
     }
   },
   // Pulling the card up puts it away, as on the phone.

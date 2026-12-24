@@ -10,6 +10,8 @@ final class Sender {
     var ownPhone: () -> (name: String, key: Data, connected: Bool)? = { nil }
     var sendToOwnPhone: (Delivery) -> Void = { _ in }
     var macName: () -> String = { "Mac" }
+    /// Keeps the card up to date. False if it failed and no card says so.
+    var follow: (Delivery) -> Bool = { _ in false }
     /// A problem after the window was closed.
     var tell: (String) -> Void = { _ in }
 
@@ -122,6 +124,7 @@ final class Sender {
     private func choose(_ device: SendModel.Device, _ model: SendModel) {
         let delivery = Delivery(files: model.files, size: model.size, phone: device.name)
         delivery.onChange = { [weak self, weak delivery, weak model] in if let delivery { self?.changed(delivery, model) } }
+        delivery.onMove = { [weak self, weak delivery] in if let self, let delivery { _ = self.follow(delivery) } }
         model.deliveries[device.id] = delivery
         model.shown = device.id
         deliveries.append(delivery)
@@ -191,11 +194,12 @@ final class Sender {
 
     private func changed(_ d: Delivery, _ model: SendModel?) {
         model?.update(d)
+        let told = follow(d)
         guard d.isOver else { return }
         // Not yet, because the list is being looked through while it is cancelled as a whole.
         DispatchQueue.main.async { self.deliveries.removeAll { $0 === d } }
         let o = open.first { $0.model === model }
-        if case .failed(let why) = d.state, o == nil { tell(why) }
+        if case .failed(let why) = d.state, o == nil, !told { tell(why) }
         if d.state == .sent, let o { closeSoon(o) }
     }
 

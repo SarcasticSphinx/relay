@@ -100,6 +100,8 @@ type sender struct {
 	tell func(string)
 	// show opens a window.
 	show func(*sendJob)
+	// follow keeps the card up to date. False if it failed and no card says so.
+	follow func(*delivery) bool
 
 	open       []*sendJob
 	deliveries []*delivery
@@ -370,12 +372,13 @@ func visitProblem(p error, phone string, began bool) string {
 
 func (s *sender) changed(d *delivery, j *sendJob) {
 	j.onChange()
+	told := s.follow(d)
 	if !d.state.isOver() {
 		return
 	}
 	s.deliveries = slices.DeleteFunc(slices.Clone(s.deliveries), func(o *delivery) bool { return o == d })
 	open := slices.Contains(s.open, j)
-	if d.state == failed && !open {
+	if d.state == failed && !open && !told {
 		s.tell(d.words)
 	}
 	if d.state == sent && open {

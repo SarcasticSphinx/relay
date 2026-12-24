@@ -630,7 +630,7 @@ func (u *ui) showSending(j *sendJob) {
 
 func (u *ui) alert(problem string) { alert(problem) }
 
-// showCard shows the card for files that arrive, or what is new on it.
+// showCard shows the card for files on their way, or what is new on it.
 func (u *ui) showCard() {
 	c := u.app.card
 	if u.card != nil {
@@ -641,8 +641,11 @@ func (u *ui) showCard() {
 		return
 	}
 	if undisturbed() {
-		if c.phase == cardArrived {
+		switch {
+		case c.phase == cardArrived && c.to == "":
 			u.tray.notice(c.name, "Saved to Downloads", func() { reveal(c.files[0]) })
+		case c.phase == cardProblem:
+			u.tray.notice("Relay", c.name, func() {})
 		}
 		return
 	}

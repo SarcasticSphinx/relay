@@ -33,6 +33,8 @@ type delivery struct {
 	done uint64
 	// lost: the connection is gone, and the phone is looking for this PC again.
 	lost bool
+	// carded: it has had a card.
+	carded bool
 	// hint is what would make it faster.
 	hint     string
 	onChange func()
