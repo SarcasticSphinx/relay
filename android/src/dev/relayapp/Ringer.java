@@ -109,11 +109,16 @@ final class Ringer {
     private void showScreen() {
         screen = view(service, macName.get(), this::stop);
         // Not focusable, so typing or a clipboard read in progress is not disturbed.
-        windows.addView(screen, new WindowManager.LayoutParams(-1, -1,
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
-                        | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED, PixelFormat.OPAQUE));
+                        | WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED, PixelFormat.OPAQUE);
+        // Over the phone's own bars and around the camera, too.
+        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        p.setFitInsetsTypes(0);
+        windows.addView(screen, p);
     }
 
     static LinearLayout view(Context context, String mac, Runnable found) {
