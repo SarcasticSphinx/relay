@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -146,12 +147,12 @@ type ui struct {
 	tray      tray
 	main      uintptr
 
-	home, pair, ask, guide *pageWindow
-	announced              *announcement
-	addresses              string
-	blocked                bool
-	started                time.Time
-	restarted, unable      bool
+	home, pair, ask, guide, card *pageWindow
+	announced                    *announcement
+	addresses                    string
+	blocked                      bool
+	started                      time.Time
+	restarted, unable            bool
 	// Files that Explorer hands over one by one
 	pending  []string
 	collects *time.Timer
@@ -162,8 +163,11 @@ var relayUI *ui
 func (u *ui) run(name string, files []string, quiet bool) {
 	relayUI = u
 	taskbarAgain, _, _ := registerMessage.Call(uintptr(unsafe.Pointer(text16("TaskbarCreated"))))
-	newClass(windowClass, pageWindowProc)
-	newClass(mainClass, func(h uintptr, id uint32, w, l uintptr) uintptr {
+	const black = 4 // which is transparent where Windows looks at that
+	seen, _, _ := getStockObject.Call(black)
+	newClass(windowClass, brush(), pageWindowProc)
+	newClass(cardClass, seen, pageWindowProc)
+	newClass(mainClass, 0, func(h uintptr, id uint32, w, l uintptr) uintptr {
 		switch {
 		case id == wmApp:
 			runQueue()
@@ -606,6 +610,45 @@ func (u *ui) showSending(j *sendJob) {
 
 func (u *ui) alert(problem string) { alert(problem) }
 
-func (u *ui) arrived(path string) {
-	u.tray.notice("“"+filepath.Base(path)+"” arrived", "It’s in your Downloads.", func() { reveal(path) })
+// showCard shows the card for files that arrive, or what is new on it.
+func (u *ui) showCard() {
+	c := u.app.card
+	if u.card != nil {
+		u.card.refresh()
+		return
+	}
+	if c == nil || c.aside || c.phase == cardGone {
+		return
+	}
+	if undisturbed() {
+		if c.phase == cardArrived {
+			u.tray.notice(c.name, "Saved to Downloads", func() { reveal(c.files[0]) })
+		}
+		return
+	}
+	w := &pageWindow{view: "card", width: 416, height: 116, quiet: true, card: true}
+	w.state = func() any { return u.app.cardView() }
+	w.onClose = func() { u.card = nil; u.app.cardLeft() }
+	w.onMessage = func(m pageMessage) {
+		c := u.app.card
+		if c == nil || m.ID != strconv.Itoa(c.id) {
+			return // from the one before
+		}
+		switch m.Do {
+		case "gone":
+			w.close()
+		case "open", "folder":
+			if len(c.files) == 0 {
+			} else if m.Do == "open" {
+				openLink(c.files[0])
+			} else {
+				reveal(c.files[0])
+			}
+		}
+	}
+	u.card = w
+	if !w.open("Relay") {
+		u.card = nil
+		u.app.cardLeft()
+	}
 }

@@ -49,13 +49,16 @@ var (
 	getModuleHandle    = kernel32.NewProc("GetModuleHandleW")
 	setClassLong       = user32.NewProc("SetClassLongPtrW")
 	dpiForMonitor      = windows.NewLazySystemDLL("shcore.dll").NewProc("GetDpiForMonitor")
-	createSolidBrush   = windows.NewLazySystemDLL("gdi32.dll").NewProc("CreateSolidBrush")
+	createSolidBrush   = gdi32.NewProc("CreateSolidBrush")
+	createRegion       = gdi32.NewProc("CreateRectRgn")
+	getStockObject     = gdi32.NewProc("GetStockObject")
+	blurBehind         = dwmapi.NewProc("DwmEnableBlurBehindWindow")
 )
 
 const (
 	wmDestroy, wmSize, wmClose, wmMove, wmActivate = 0x02, 0x05, 0x10, 0x03, 0x06
 	wmSettingChange, wmDPIChanged, wmApp           = 0x1A, 0x02E0, 0x8000
-	windowClass, mainClass                         = "RelayWindow", "RelayMain"
+	windowClass, cardClass, mainClass              = "RelayWindow", "RelayCard", "RelayMain"
 )
 
 // mainQueue is what waits for the main thread, which is the one that owns the windows.
@@ -138,11 +141,11 @@ type classInfo struct {
 	smallIcon                          uintptr
 }
 
-func newClass(name string, proc func(window uintptr, id uint32, w, l uintptr) uintptr) {
+func newClass(name string, background uintptr, proc func(window uintptr, id uint32, w, l uintptr) uintptr) {
 	instance, _, _ := getModuleHandle.Call(0)
 	icon, _, _ := loadIcon.Call(instance, 1)
 	cursor, _, _ := loadCursor.Call(0, 32512)
-	c := classInfo{proc: syscall.NewCallback(proc), instance: instance, icon: icon, smallIcon: icon, cursor: cursor, background: brush(), name: text16(name)}
+	c := classInfo{proc: syscall.NewCallback(proc), instance: instance, icon: icon, smallIcon: icon, cursor: cursor, background: background, name: text16(name)}
 	c.size = uint32(unsafe.Sizeof(c))
 	registerClass.Call(uintptr(unsafe.Pointer(&c)))
 }
@@ -218,6 +221,7 @@ type pageWindow struct {
 	resizable     bool
 	quiet         bool // comes up without taking the keyboard, above other windows
 	corner        bool // comes up at the end of the taskbar and not in the middle
+	card          bool // only what the page draws, at the top of the screen: no title bar, and one can see through the rest
 	ready, shown  bool
 	state         func() any
 	last          string
@@ -246,6 +250,10 @@ type rect struct{ left, top, right, bottom int32 }
 
 func (w *pageWindow) style() (style, more uintptr) {
 	const caption, systemMenu, minimizeBox, maximizeBox, thickFrame, topmost, clipChildren = 0x00C00000, 0x00080000, 0x00020000, 0x00010000, 0x00040000, 0x00000008, 0x02000000
+	if w.card {
+		const popup, noTaskbarButton, neverActive = 0x80000000, 0x00000080, 0x08000000
+		return popup | clipChildren, topmost | noTaskbarButton | neverActive
+	}
 	style = caption | systemMenu | clipChildren
 	if !w.quiet {
 		style |= minimizeBox
@@ -271,13 +279,20 @@ func (w *pageWindow) open(title string) bool {
 	style, more := w.style()
 	instance, _, _ := getModuleHandle.Call(0)
 	area, dpi := w.workArea()
-	h, _, err := createWindow.Call(more, uintptr(unsafe.Pointer(text16(windowClass))), uintptr(unsafe.Pointer(text16(title))), style, uintptr(area.left), uintptr(area.top), 100, 100, 0, 0, instance, 0)
+	class := windowClass
+	if w.card {
+		class = cardClass
+	}
+	h, _, err := createWindow.Call(more, uintptr(unsafe.Pointer(text16(class))), uintptr(unsafe.Pointer(text16(title))), style, uintptr(area.left), uintptr(area.top), 100, 100, 0, 0, instance, 0)
 	if h == 0 {
 		note("no window: %v", err)
 		return false
 	}
 	w.handle = h
 	pageWindows[h] = w
+	if w.card {
+		seeThrough(h)
+	}
 	w.darken()
 	w.place(area, dpi)
 
@@ -326,13 +341,39 @@ func (w *pageWindow) open(title string) bool {
 	if c3 := c.GetController().GetICoreWebView2Controller3(); c3 != nil {
 		c3.PutShouldDetectMonitorScaleChanges(true)
 	}
-	r, g, b := ground()
-	c.SetBackgroundColour(r, g, b, 255)
+	w.paint()
 	c.Resize()
 	c.NavigateToString(pageWithFonts())
 	// If the page never says how tall it is, something is better than nothing.
 	after(4*time.Second, w.show)
 	return true
+}
+
+// paint gives the page's empty parts their colour.
+func (w *pageWindow) paint() {
+	if w.web == nil {
+		return
+	}
+	r, g, b := ground()
+	if w.card {
+		w.web.SetBackgroundColour(0, 0, 0, 0)
+	} else {
+		w.web.SetBackgroundColour(r, g, b, 255)
+	}
+}
+
+// seeThrough lets Windows respect how transparent each point of a window is. Asked to blur nothing, it does just that.
+func seeThrough(h uintptr) {
+	const enable, region = 0x1, 0x2
+	minusOne := ^uintptr(0)
+	nothing, _, _ := createRegion.Call(0, 0, minusOne, minusOne)
+	b := struct {
+		flags, on uint32
+		region    uintptr
+		maximized uint32
+	}{enable | region, 1, nothing, 0}
+	blurBehind.Call(h, uintptr(unsafe.Pointer(&b)))
+	deleteObject.Call(nothing)
 }
 
 // embed puts the browser component into a window. The library stops the program for some errors, and panics after others.
@@ -485,6 +526,8 @@ func (w *pageWindow) place(area rect, dpi int) {
 		x = max(area.left, min(x, area.right-width))
 	} else if w.corner {
 		x, y = area.right-width-px(12), area.bottom-height-px(12)
+	} else if w.card {
+		y = area.top
 	}
 	y = max(area.top, min(y, area.bottom-height))
 	const noZOrder, noActivate = 0x4, 0x10
@@ -587,10 +630,7 @@ func pageWindowProc(h uintptr, id uint32, wp, lp uintptr) uintptr {
 						area, dpi := w.workArea()
 						w.place(area, dpi)
 					}
-					if w.web != nil {
-						r, g, b := ground()
-						w.web.SetBackgroundColour(r, g, b, 255)
-					}
+					w.paint()
 				}
 			})
 		case wmClose:

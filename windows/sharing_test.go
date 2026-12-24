@@ -42,7 +42,7 @@ func newPocket(t *testing.T) *pocket {
 	}
 	p.f.phoneName = func() string { return "Sam's Pixel" }
 	p.f.addresses = func() []string { return []string{"127.0.0.1"} }
-	p.f.onSaved = func(path string) { p.saved = append(p.saved, path) }
+	p.f.onSaved = func(i *incoming) { p.saved = append(p.saved, i.saved) }
 	p.f.send = func(kind byte, body []byte) bool {
 		if p.offline || !p.r.link.sendFileMessage(kind, body) {
 			return false

@@ -42,7 +42,9 @@ type fileSharing struct {
 	// onChange: what the menu says about files that arrive is different now.
 	onChange func()
 	// onSaved: a file from the phone is in Downloads.
-	onSaved   func(path string)
+	onSaved func(*incoming)
+	// onFailed: a file from the phone won't come. The result says why.
+	onFailed  func(i *incoming, result byte)
 	addresses func() []string
 	direct    directNet
 
@@ -89,14 +91,16 @@ type outgoing struct {
 }
 
 type incoming struct {
-	id                []byte
-	name              string
-	size              uint64
-	started           time.Time
-	server            *fileServer
-	file              *os.File
-	got, moved        uint64
-	lost              bool
+	id         []byte
+	name       string
+	size       uint64
+	started    time.Time
+	server     *fileServer
+	file       *os.File
+	got, moved uint64
+	lost       bool
+	// cancelled on the phone
+	cancelled         bool
 	rescues, searches int
 	again             func()
 	saved             string
@@ -104,7 +108,7 @@ type incoming struct {
 
 func newFileSharing() *fileSharing {
 	return &fileSharing{send: func(byte, []byte) bool { return false }, phoneName: func() string { return "your phone" },
-		onChange: func() {}, onSaved: func(string) {}, addresses: func() []string { return nil }}
+		onChange: func() {}, onSaved: func(*incoming) {}, onFailed: func(*incoming, byte) {}, addresses: func() []string { return nil }}
 }
 
 // activity is for the menu, for example “Receiving film.mp4: 40%”.
@@ -594,8 +598,13 @@ func (f *fileSharing) finishIn(i *incoming, ok bool, result byte) {
 	}
 	f.leaveSoon()
 	f.onChange()
-	if ok {
-		f.onSaved(i.saved)
+	switch {
+	case ok:
+		f.onSaved(i)
+	case i.cancelled:
+		f.onFailed(i, fileCancelled)
+	default:
+		f.onFailed(i, result)
 	}
 }
 
@@ -652,6 +661,7 @@ func (f *fileSharing) onMessage(kind byte, p []byte) {
 			case fileNoNetwork:
 				f.unreachableIn(i)
 			case fileFailed, fileCancelled:
+				i.cancelled = p[4] == fileCancelled
 				f.finishIn(i, false, fileFailed)
 			}
 		}

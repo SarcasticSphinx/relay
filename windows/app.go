@@ -36,8 +36,8 @@ type screens interface {
 	showSending(*sendJob)
 	// alert tells the user about a problem.
 	alert(problem string)
-	// arrived: a file from the paired phone is in Downloads.
-	arrived(path string)
+	// showCard: there is another card for files that arrive, or something else happened to it.
+	showCard()
 }
 
 type pairingPhase int
@@ -80,6 +80,11 @@ type app struct {
 	request  *requestView
 	arriving []*arriving
 	port     uint16
+
+	card  *card
+	cards int
+	// coming is the file from the paired phone that had a card last.
+	coming *incoming
 }
 
 type phoneState struct {
@@ -117,8 +122,9 @@ func newApp(s *settings, direct directNet) *app {
 	a.files.send = a.link.sendFileMessage
 	a.files.phoneName = a.phoneLabel
 	a.files.direct = direct
-	a.files.onChange = func() { a.screens.refresh() }
-	a.files.onSaved = func(path string) { a.screens.arrived(path) }
+	a.files.onChange = func() { a.followFile(); a.screens.refresh() }
+	a.files.onSaved = func(i *incoming) { a.finishCard(i, i.size, []string{i.saved}) }
+	a.files.onFailed = a.fileFailed
 
 	a.server.knownKey = func(id []byte) []byte { return s.phone(senders, hex.EncodeToString(id)) }
 	a.server.remember = func(id, key []byte, phone string) { s.keepPhone(senders, hex.EncodeToString(id), key, phone) }
@@ -130,14 +136,7 @@ func newApp(s *settings, direct directNet) *app {
 	}
 	a.server.keep = keepFile
 	a.server.onRequest = a.ask
-	a.server.onArriving = func(r *request) {
-		a.follow(r, func() {}, func(files []string, complete bool) {
-			note("files from a known phone: %d, all: %v", len(files), complete)
-			for _, f := range files {
-				a.screens.arrived(f)
-			}
-		})
-	}
+	a.server.onArriving = a.followKnown
 
 	a.sender = &sender{settings: s, blocked: func() bool { return false }, patience: 8 * time.Second, pcName: a.deviceName, tell: func(p string) { a.screens.alert(p) }, show: func(j *sendJob) { a.screens.showSending(j) },
 		sendToOwnPhone: a.files.deliver, ownPhone: func() (string, []byte, bool) { return a.phoneLabel(), s.pairingKey(), a.link.secure }}
@@ -458,6 +457,9 @@ func (a *app) answerRequest(yes, always bool) {
 	a.follow(v.request, func() { v.moved = a.movedOf(v.request) }, func(files []string, complete bool) {
 		note("files from another phone: %d, all: %v", len(files), complete)
 		v.saved, v.phase = files, stoppedReceiving
+		if a.request != v && len(files) > 0 { // its window was put away
+			a.finishCard(v.request, v.size, files)
+		}
 		if complete {
 			v.phase = received
 			after(20*time.Second, func() { a.closeRequest(v) })
@@ -494,6 +496,7 @@ func (a *app) closeRequest(v *requestView) {
 func (a *app) cancelReceiving() {
 	a.files.cancelReceiving()
 	for _, x := range a.arriving {
+		a.dropCard(x.request)
 		x.cancel()
 	}
 }

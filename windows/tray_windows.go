@@ -122,6 +122,17 @@ func (t *tray) remove() {
 	}
 }
 
+var notificationState = shell32.NewProc("SHQueryUserNotificationState")
+
+// undisturbed: a game has the whole screen, or a presentation is on, which nothing should cover. Other apps that fill the screen
+// don't count: Windows holds its own notifications back there, and nobody would hear of the file.
+func undisturbed() bool {
+	const game, presenting = 3, 4
+	state := uint32(0)
+	notificationState.Call(uintptr(unsafe.Pointer(&state)))
+	return state == game || state == presenting
+}
+
 // notice shows a message of Windows's own kind for a moment.
 func (t *tray) notice(title, text string, clicked func()) {
 	const respectQuietTime = 0x80

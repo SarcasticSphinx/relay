@@ -38,7 +38,8 @@ func (c *fakeClips) enable(on bool)              { c.enabled = on }
 type fakeScreens struct {
 	job                          *sendJob
 	pairings, requests, sendings int
-	alerts, arrivals             []string
+	cards                        int
+	alerts                       []string
 }
 
 func (s *fakeScreens) refresh()     {}
@@ -49,8 +50,8 @@ func (s *fakeScreens) showSending(j *sendJob) {
 	s.job = j
 	j.onChange, j.close, j.pointed = func() {}, func() {}, func() bool { return true }
 }
-func (s *fakeScreens) alert(p string)   { s.alerts = append(s.alerts, p) }
-func (s *fakeScreens) arrived(p string) { s.arrivals = append(s.arrivals, p) }
+func (s *fakeScreens) alert(p string) { s.alerts = append(s.alerts, p) }
+func (s *fakeScreens) showCard()      { s.cards++ }
 
 type stage struct {
 	a       *app
@@ -293,4 +294,75 @@ func TestSenderStuck(t *testing.T) {
 	check(t, "a phone that can't get through is no riddle", soon(5*time.Second, func() bool { return strings.Contains(d.hint, "Windows Firewall") }))
 	check(t, "and the hint goes when it can", soon(20*time.Second, func() bool { return d.state == sent && d.hint == "" }))
 	<-over
+}
+
+// The pop-up for files that arrive.
+func TestCard(t *testing.T) {
+	s := newStage(t)
+	a := s.a
+	mainly(func() {
+		offer := func(name string) *incoming {
+			i := &incoming{name: name, size: 200}
+			a.files.incoming = i
+			a.files.onChange()
+			return i
+		}
+		over := func(i *incoming, ok bool, result byte) {
+			i.saved = "C:/Downloads/" + i.name
+			a.files.finishIn(i, ok, result)
+		}
+		i := offer("film.mp4")
+		v := a.cardView()
+		check(t, "a file that starts to arrive has a card", s.screens.cards == 1 && v.Phase == "moving" && v.Name == "film.mp4" && v.Size == 200)
+		i.moved, i.lost = 50, true
+		a.files.onChange()
+		check(t, "which shows how far it is, and is the same one", s.screens.cards == 1 && a.cardView().Moved == 50 && a.cardView().Lost && a.cardView().ID == v.ID)
+		over(i, true, 0)
+		check(t, "and that it is there", s.screens.cards == 2 && a.cardView().Phase == "arrived" && a.cardView().ID == v.ID && a.card.files[0] == "C:/Downloads/film.mp4")
+		a.cardLeft()
+		check(t, "then it goes", a.card == nil && a.cardView().Phase == "gone")
+
+		i = offer("film.mp4")
+		was := a.cardView().ID
+		a.cardLeft()
+		check(t, "a card that was put away stays away", a.card.aside)
+		n := s.screens.cards
+		i.moved = 100
+		a.files.onChange()
+		check(t, "while the file carries on", s.screens.cards == n)
+		over(i, true, 0)
+		check(t, "but a new one says that it is there", s.screens.cards == n+1 && a.cardView().Phase == "arrived" && a.cardView().ID != was && !a.card.aside)
+
+		over(offer("big.iso"), false, fileFull)
+		check(t, "it says when there is no room", a.cardView().Phase == "problem" && strings.Contains(a.cardView().Name, "enough space"))
+		over(offer("a.txt"), false, fileFailed)
+		check(t, "or when it didn't work", a.cardView().Phase == "problem" && strings.Contains(a.cardView().Name, "receive"))
+		offer("a.txt")
+		a.cancelReceiving()
+		check(t, "but not when the user cancelled it here", a.cardView().Phase == "gone")
+		i = offer("a.txt")
+		i.cancelled = true
+		over(i, false, fileFailed)
+		check(t, "or on the phone", a.cardView().Phase == "gone")
+
+		r := &request{phone: "Sam", count: 2, size: 1000, answer: func(byte) {}, onEnd: func([]string, bool) {}}
+		r.cancel = func() { r.onEnd(nil, false) }
+		a.server.onArriving(r)
+		r.onProgress("a.jpg", 500)
+		check(t, "files from a phone that is always accepted have one, too", a.cardView().Phase == "moving" && a.cardView().Name == "2 files from Sam" && a.cardView().Moved == 500)
+		r.onEnd([]string{"C:/x/a.jpg", "C:/x/b.jpg"}, true)
+		check(t, "for all of them together", a.cardView().Phase == "arrived" && a.cardView().Name == "2 files" && a.cardView().Files == 2)
+		a.server.onArriving(r)
+		r.onEnd([]string{"C:/x/a.jpg"}, false)
+		check(t, "and it tells when some are missing", a.cardView().Phase == "problem" && strings.Contains(a.cardView().Name, "1 of 2"))
+		a.server.onArriving(r)
+		a.cancelReceiving()
+		check(t, "unless that was the user's wish", a.cardView().Phase == "gone")
+
+		a.server.onRequest(r)
+		a.answerRequest(true, false)
+		a.closeRequest(a.request)
+		r.onEnd([]string{"C:/x/a.jpg", "C:/x/b.jpg"}, true)
+		check(t, "accepted files whose window was put away end with a card", a.cardView().Phase == "arrived" && a.cardView().Files == 2)
+	})
 }
