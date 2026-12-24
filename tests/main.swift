@@ -19,7 +19,7 @@ final class Rig: LinkHost {
 
     init() throws {
         java.executableURL = URL(fileURLWithPath: "/usr/bin/java")
-        java.arguments = ["-cp", CommandLine.arguments[1], "dev.clipbridge.TestPeer"]
+        java.arguments = ["-cp", CommandLine.arguments[1], "dev.relayapp.TestPeer"]
         java.standardInput = toJava; java.standardOutput = fromJava
         try java.run()
     }

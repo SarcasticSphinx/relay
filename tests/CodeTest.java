@@ -1,4 +1,4 @@
-package dev.clipbridge;
+package dev.relayapp;
 
 /** Made-up messages in the style of real ones, with the code each should give (null = no code). */
 public class CodeTest {

@@ -1,4 +1,4 @@
-package dev.clipbridge;
+package dev.relayapp;
 
 import java.io.*;
 import java.nio.charset.StandardCharsets;

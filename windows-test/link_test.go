@@ -38,7 +38,7 @@ func (p *phone) picture(n int, _ time.Duration) { p.size = n }
 func (p *phone) broken(err error)               { p.errors = append(p.errors, err) }
 
 func start(t *testing.T) *phone {
-	c := exec.Command("java", "-cp", os.Getenv("PEER"), "dev.clipbridge.TestPeer")
+	c := exec.Command("java", "-cp", os.Getenv("PEER"), "dev.relayapp.TestPeer")
 	c.Stderr = os.Stderr
 	in, _ := c.StdinPipe()
 	out, _ := c.StdoutPipe()

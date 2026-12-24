@@ -4,7 +4,7 @@
 set -e
 cd "${0:A:h}"
 export GOPROXY=off GOTOOLCHAIN=local GOFLAGS=-mod=mod GONOSUMDB='*'
-A=../android/src/dev/clipbridge; M=$(go env GOMODCACHE)
+A=../android/src/dev/relayapp; M=$(go env GOMODCACHE)
 rm -rf build/peer build/try; mkdir -p build/peer build/try
 javac -d build/peer $A/{Frames,Crypto,Link,LoginCode,FileWire,NearbySession,NearbyWire,GuestWire,Mux,About}.java ../tests/TestPeer.java
 cp link.go link_test.go build/try/

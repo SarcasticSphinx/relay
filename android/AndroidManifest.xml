@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.clipbridge"
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.relayapp"
     android:versionCode="14" android:versionName="2.8">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
@@ -61,7 +61,7 @@
         </activity>
         <activity android:name=".OpenActivity" android:exported="false" android:theme="@style/Invisible"
             android:excludeFromRecents="true" android:taskAffinity="" />
-        <provider android:name=".Pictures" android:authorities="dev.clipbridge.pictures" android:exported="false"
+        <provider android:name=".Pictures" android:authorities="dev.relayapp.pictures" android:exported="false"
             android:grantUriPermissions="true" />
         <service android:name=".ClipService" android:exported="false" android:label="Relay"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

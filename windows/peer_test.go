@@ -49,7 +49,7 @@ func TestMain(m *testing.M) {
 	peerClasses = folder
 	args := []string{"-encoding", "UTF-8", "-d", folder}
 	for _, n := range strings.Fields("Frames Crypto Link LoginCode Copied FileWire NearbySession NearbyWire GuestWire Mux About Trip Lengths") {
-		args = append(args, filepath.Join("..", "android", "src", "dev", "clipbridge", n+".java"))
+		args = append(args, filepath.Join("..", "android", "src", "dev", "relayapp", n+".java"))
 	}
 	if out, err := exec.Command(javaTool("javac"), append(args, filepath.Join("..", "tests", "TestPeer.java"))...).CombinedOutput(); err != nil {
 		fmt.Printf("the phone's code can't be compiled: %v\n%s", err, out)
@@ -118,7 +118,7 @@ type rig struct {
 }
 
 func newRig(t *testing.T) *rig {
-	c := exec.Command(javaTool("java"), "-Dfile.encoding=UTF-8", "-cp", peerClasses, "dev.clipbridge.TestPeer")
+	c := exec.Command(javaTool("java"), "-Dfile.encoding=UTF-8", "-cp", peerClasses, "dev.relayapp.TestPeer")
 	in, _ := c.StdinPipe()
 	out, _ := c.StdoutPipe()
 	c.Stderr = os.Stderr
