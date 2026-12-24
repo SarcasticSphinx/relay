@@ -269,7 +269,7 @@ public class MainActivity extends Activity {
         if (s.ringFiles) ring.add("files");
         if (s.ringRoutes && s.whatsAppLinked) ring.add("Maps");
         if (s.ringRides && s.whatsAppLinked) ring.add("deliveries");
-        if (s.ringCopied && s.copiesIn) ring.add("copies");
+        if (s.ringCopied) ring.add("copies");
         if (s.ringTorch) ring.add("flashlight");
         if (s.ringPower) ring.add("charging");
         if (s.ringBuds) ring.add("earbuds");
@@ -473,8 +473,7 @@ public class MainActivity extends Activity {
                         shows(R.drawable.ic_files, Ui.Hue.CYAN, "Files", "While they are on their way", s, s.ringFiles, Ring.FILES),
                         shows(R.drawable.ic_maps, Ui.Hue.CYAN, "Google Maps", s.whatsAppLinked ? "While it gives directions" : access, s, s.ringRoutes && s.whatsAppLinked, Ring.ROUTES),
                         shows(R.drawable.ic_rides, Ui.Hue.ORANGE, "Deliveries and rides", s.whatsAppLinked ? "Pathao, Uber, foodpanda and Foodi" : access, s, s.ringRides && s.whatsAppLinked, Ring.RIDES),
-                        shows(R.drawable.ic_link, Ui.Hue.VIOLET, "Copied on your Mac", s.copiesIn ? "Links, numbers, addresses" : "Turn on “Mac to phone” in Clipboard first",
-                                s, s.ringCopied && s.copiesIn, Ring.COPIED).enabled(s.ring && s.copiesIn),
+                        shows(R.drawable.ic_link, Ui.Hue.VIOLET, "What you copy", "Links, numbers, addresses", s, s.ringCopied, Ring.COPIED),
                         shows(R.drawable.ic_torch, Ui.Hue.YELLOW, "Flashlight", "While it is on", s, s.ringTorch, Ring.TORCH),
                         shows(R.drawable.ic_power, Ui.Hue.GREEN, "Charging", "When you plug in", s, s.ringPower, Ring.POWER),
                         shows(R.drawable.ic_buds, Ui.Hue.VIOLET, "Earbuds", "When they connect", s, s.ringBuds, Ring.BUDS))),

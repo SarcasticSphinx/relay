@@ -43,6 +43,31 @@ record Copied(Kind kind, String title, String value) {
         return c == null ? address(s) : c;
     }
 
+    /** A number that can hardly be anything else, also in the middle of a sentence: a mobile number, or one with its country. */
+    private static final Pattern CALL = Pattern.compile("(?<![\\p{L}\\d/=#._+-])(?:\\+\\d{1,3}(?:[ ()-]{0,2}\\d){7,12}|(?:88)?01[3-9](?:[ -]?\\d){8}|09(?:[ -]?\\d){9}|\\(\\d{3}\\) ?\\d{3}[ -]\\d{4})(?![ -]?\\d|[\\p{L}/=_@])"),
+            WEB = Pattern.compile("https?://[^\\s<>\"“”]+", ANY), LABEL = Pattern.compile("^[^\\p{L}\\d]*(?:[\\p{L}\\p{M}]+ ?){1,3}: *");
+
+    /** The same, or the first of them in a longer text: a number, then a link, then an address on a line of its own. */
+    static Copied in(String text) {
+        Copied all = of(text);
+        if (all != null || text == null || text.length() > 4000) return all;
+        Matcher m = CALL.matcher(LoginCode.asciiDigits(text.replace('\u00a0', ' ')));
+        while (m.find()) {
+            Copied c = number(text.substring(m.start(), m.end()));
+            if (c != null) return c;
+        }
+        m = WEB.matcher(text);
+        while (m.find()) {
+            Copied c = link(m.group().replaceAll("[.,;:!?)\\]}'’*।]+$", ""));
+            if (c != null) return c;
+        }
+        for (String line : text.lines().toList()) {
+            Copied c = address(LABEL.matcher(line.strip()).replaceFirst(""));
+            if (c != null) return c;
+        }
+        return null;
+    }
+
     private static Copied link(String s) {
         Matcher m = LINK.matcher(s);
         if (s.length() > 2000 || !m.matches()) return null;

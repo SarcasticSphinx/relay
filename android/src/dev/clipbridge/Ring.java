@@ -1165,28 +1165,35 @@ final class Ring {
         return android.text.format.DateFormat.getTimeFormat(service).format(new java.util.Date(millis));
     }
 
-    // ---- A link, a phone number or an address that was copied on the Mac
+    // ---- A link, a phone number or an address that was copied, on the Mac or here
 
     /** How long it is there by itself, and how long a tap on the camera still brings it back. */
     private static final long COPY_LIFE = 8000, COPY_KEPT = 60_000;
 
-    void copied(String text) {
+    boolean wantsCopies() {
+        return isOn() && service.wants(COPIED);
+    }
+
+    /** Apps on the phone often copy a whole message, so there it can also be a part of the text. */
+    void copied(String text, boolean onMac) {
         Copy old = find(Copy.class);
         if (old != null && onCard != old) remove(old); // it is no longer what was copied last
-        Copied what = isOn() && service.wants(COPIED) ? Copied.of(text) : null;
+        Copied what = !wantsCopies() ? null : onMac ? Copied.of(text) : Copied.in(text);
         if (what == null || !mayInterrupt()) return;
-        Copy c = new Copy(what);
+        Copy c = new Copy(what, onMac);
         c.wake();
         add(c, COPY_LIFE);
     }
 
     private final class Copy extends Brief {
         private final Copied what;
+        private final boolean onMac;
         private boolean quiet;
         private long until;
 
-        Copy(Copied what) {
+        Copy(Copied what, boolean onMac) {
             this.what = what;
+            this.onMac = onMac;
         }
 
         /** It is there for a moment, from now on. */
@@ -1248,7 +1255,7 @@ final class Ring {
         }
 
         @Override String says() {
-            return (what.kind() == Copied.Kind.LINK ? "Link" : what.kind() == Copied.Kind.NUMBER ? "Phone number" : "Address") + " copied on your Mac, " + title();
+            return (what.kind() == Copied.Kind.LINK ? "Link" : what.kind() == Copied.Kind.NUMBER ? "Phone number" : "Address") + (onMac ? " copied on your Mac, " : " copied, ") + title();
         }
 
         @Override public String title() {
@@ -1256,7 +1263,7 @@ final class Ring {
         }
 
         @Override public String second() {
-            return "Copied on your Mac";
+            return onMac ? "Copied on your Mac" : "Copied just now";
         }
 
         @Override public String value() {

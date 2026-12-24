@@ -144,15 +144,33 @@ public class CodeTest {
             failed++;
             System.out.println("FAIL expected " + c[1] + ", got " + got + ": " + c[0]);
         }
+        String[][] inside = {
+            {"01700 000000", "01700000000"}, {"https://example.org/a", "https://example.org/a"},
+            {"Call me on 01812345678 after 5", "01812345678"}, {"Contact: +880 1700-000000 (Rafi)", "+8801700000000"},
+            {"যোগাযোগ করুন ০১৭০০০০০০০০।", "01700000000"}, {"বাসা ভাড়া ১৫,০০০ টাকা, ফোন: ০১৭০০-০০০০০০", "01700000000"},
+            {"Hotline 09610000000, 24/7", "09610000000"}, {"01700000000, 01800000000", "01700000000"}, {"New price Tk 12500\nInbox or 8801700000000", "+8801700000000"},
+            {"Look at this: https://example.org/a?b=1. Nice!", "https://example.org/a?b=1"}, {"(https://example.org)", "https://example.org"},
+            {"See you there!\nAddress: House 12, Road 5, Dhanmondi, Dhaka\nBring food", "House 12, Road 5, Dhanmondi, Dhaka"},
+            {"Your bKash verification code is 902817. Helpline 16247", null}, {"Order 20261224001700, thanks", null}, {"TrxID CLN8A7K2QX01712345678", null},
+            {"card 4111 0170 0000 0000 1111", null}, {"photo_01700000000_1.jpg", null}, {"Tk 1,204.10 on 24/12/2026", null}, {"See you at 5, bring 12 eggs", null},
+            {"id=01700000000", null}, {"", null}, {null, null},
+        };
+        for (String[] c : inside) {
+            Copied k = Copied.in(c[0]);
+            String got = k == null ? null : k.value();
+            if (java.util.Objects.equals(got, c[1])) continue;
+            failed++;
+            System.out.println("FAIL expected " + c[1] + ", got " + got + " in: " + c[0]);
+        }
         // Long text that is nearly one of these must not keep the phone busy.
         long t = System.nanoTime();
-        for (String s : new String[] {"a.".repeat(1900), "0-".repeat(14), "House 1 ".repeat(24), "Aa ".repeat(66), "1 A ".repeat(49), "x".repeat(500_000)}) Copied.of(s);
+        for (String s : new String[] {"a.".repeat(1900), "0-".repeat(14), "House 1 ".repeat(24), "Aa ".repeat(66), "1 A ".repeat(49), "x".repeat(500_000), "01700 ".repeat(600), "+1 (".repeat(900), "a b c: ".repeat(500)}) Copied.in(s);
         long ms = (System.nanoTime() - t) / 1_000_000;
         if (ms > 300) {
             failed++;
             System.out.println("FAIL slow: " + ms + " ms");
         }
-        System.out.println("links, numbers and addresses: " + (failed == 0 ? "all " + all.length + " copies read correctly" : failed + " wrong"));
+        System.out.println("links, numbers and addresses: " + (failed == 0 ? "all " + (all.length + inside.length) + " copies read correctly" : failed + " wrong"));
         return failed;
     }
 

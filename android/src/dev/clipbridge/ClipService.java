@@ -433,8 +433,11 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     private void copied() {
         if (SystemClock.elapsedRealtime() - remoteCopyAt < 1500) closePopup(); // our own copy from the Mac
-        else if (wants(COPIES_OUT)) readClipboard();
-        else link.keptCopy();
+        else {
+            boolean sends = wants(COPIES_OUT) && prefs.getString("key", null) != null;
+            if (!wants(COPIES_OUT)) link.keptCopy();
+            if (sends || ring.wantsCopies()) readClipboard(sends);
+        }
     }
 
     /** Listens for changes inside windows only while the pop-up is showing. */
@@ -473,15 +476,17 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     // ---- Reading it. Android only lets the focused app read, so an invisible 1-pixel window takes focus for a moment.
 
-    private void readClipboard() {
-        if (reader != null || prefs.getString("key", null) == null) return;
+    /** Hungry Void looks at it on this phone; only with `sends` does it go to the Mac. */
+    private void readClipboard(boolean sends) {
+        if (reader != null) return;
         reader = new View(this) {
             @Override public void onWindowFocusChanged(boolean focused) {
                 if (!focused || reader != this) return;
                 String text = currentText();
                 main.post(readTimeout);
                 Log.i(TAG, "read copy: " + (text == null ? "no text" : text.length() + " characters"));
-                link.localCopy(text);
+                if (sends) link.localCopy(text);
+                ring.copied(text, false);
             }
         };
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(1, 1,
@@ -633,7 +638,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         setFromMac(ClipData.newPlainText("Relay", text));
         Log.i(TAG, "set copy from the Mac: " + text.length() + " characters");
         // Not what was copied long ago, while the phone was away.
-        if (link.age() < 15_000) ring.copied(text);
+        if (link.age() < 15_000) ring.copied(text, true);
     }
 
     private void setFromMac(ClipData c) {
