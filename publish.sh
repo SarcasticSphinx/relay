@@ -48,7 +48,8 @@ N
 ---
 “Source code” below is only for developers. \`SHA256SUMS.txt\` lets you [check a download]($PAGE/blob/$TAG/SECURITY.md#checking-a-download).
 N
-} > ../build/notes.md
+# GitHub shows every line break in these notes, so sentences that go on in the next line are joined.
+} | perl -0pe 's/(?<=\S)\n {2,}(?![\s]|[*-] )/ /g' > ../build/notes.md
 gh release create $TAG --draft --target $COMMIT --title "Relay $VERSION for Android, Mac and Windows" --notes-file ../build/notes.md \
   "Relay-for-Android.apk#Android phone: Relay-for-Android.apk" "Relay-for-Mac.dmg#Mac: Relay-for-Mac.dmg" \
   "Relay-for-Windows.exe#Windows PC: Relay-for-Windows.exe" "Relay-Guide.pdf#Setup guide with pictures: Relay-Guide.pdf" \
