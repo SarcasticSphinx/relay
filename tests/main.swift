@@ -173,7 +173,8 @@ r.command("SHARE " + hex(shot)); r.more(12); check("a picture shared on purpose 
 r.phoneCopies("after pictures"); check("text still works after pictures", r.macClip == "after pictures")
 
 // Files: the real Mac server against the phone's real client, over a local connection
-let folder = FileManager.default.temporaryDirectory.appendingPathComponent("relay-test-\(getpid())")
+// In tests/build, where run.sh clears away what a run that was stopped has left.
+let folder = URL(fileURLWithPath: "files-\(getpid())", isDirectory: true).absoluteURL
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 let fid = Link.random(4), fkey = Link.random(32), a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
 var connections = 0
