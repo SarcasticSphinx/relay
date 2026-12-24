@@ -84,11 +84,10 @@ dot 207.64 39.07 5.07 bar
 dot 207.64 39.07 4.16 ink
 ring 194 32 22 15 5 1.8 mark
 rect 236 37.5 28 4 2 soft
-rect 160 54 104 66 9 bar
-left 171 67 9 ink Not paired
-rect 165 77 94 16 6 primary
-left 171 85 9 onprimary Pair with phone…
-left 171 105 9 ink How to connect…
+rect 160 54 104 45 9 bar
+rect 165 60 94 16 6 primary
+left 171 68 9 onprimary Open Relay
+left 171 87 9 ink Quit Relay
 scene near
 use laptop 34 42 1
 use phone 236 38 1

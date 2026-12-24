@@ -103,10 +103,11 @@ struct GuideView: View {
                         Spacer(minLength: 0)
                     }
                     .padding(16)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 18))
+                    .background(Color.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                 }
             }
             .padding(20)
         }
+        .background(Color.page)
     }
 }
