@@ -26,6 +26,13 @@ Relay uses Android’s AccessibilityService API to notice when you copy text, to
 tap the button for it. For that, it sees which app is open, where the icons at the top of the screen are, and whether a text field is
 empty. It doesn’t keep or send any of this. Relay asks for your agreement in the app before you turn the service on.
 
+## On Android 12
+
+- Android 12 doesn’t show when something is copied. So Relay notices when you tap a button that says Copy or Cut, and then reads the
+  text. It ignores other taps, and doesn’t keep or send them.
+- To connect without shared Wi-Fi, Android 12 requires the location permission. Relay asks for it when you first send a file that way, and
+  never finds out where you are.
+
 ## The version from GitHub
 
 Relay for Android from GitHub can do two more things, both off until you turn them on:

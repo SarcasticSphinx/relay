@@ -375,6 +375,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            if (getPackageName().contentEquals(String.valueOf(e.getPackageName()))) return;
             if (!saysCopy(e.getContentDescription()) && e.getText().stream().noneMatch(this::saysCopy)) return;
             main.removeCallbacks(tappedCopy);
             main.postDelayed(tappedCopy, 200); // some apps take a moment
@@ -602,9 +603,9 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     private String currentText() {
         if (Old.TWELVE) {
-            // Android tells the user about reading it, so not for nothing.
+            // Android tells the user about reading it, so not for nothing. Something older was not copied by this tap.
             ClipDescription d = clipboard.getPrimaryClipDescription();
-            if (d == null || d.getTimestamp() == readCopy) return null;
+            if (d == null || d.getTimestamp() == readCopy || Math.abs(System.currentTimeMillis() - d.getTimestamp()) > 5000) return null;
             readCopy = d.getTimestamp();
         }
         ClipData c = clipboard.getPrimaryClip();

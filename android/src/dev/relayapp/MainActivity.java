@@ -169,7 +169,8 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
-    private final OnBackInvokedCallback back = this::goBack;
+    /** An OnBackInvokedCallback, which Android 12 does not know, so the class must not mention it before it is used. */
+    private Object back;
     private boolean catchesBack;
 
     /** Android no longer calls onBackPressed in apps made for its newest version. On the first page, Android itself closes Relay. */
@@ -177,8 +178,9 @@ public class MainActivity extends Activity {
         boolean on = !path.isEmpty();
         if (on == catchesBack || !Edition.play(this) || Old.TWELVE) return;
         catchesBack = on;
-        if (on) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
-        else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
+        if (back == null) back = (OnBackInvokedCallback) this::goBack;
+        if (on) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, (OnBackInvokedCallback) back);
+        else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback((OnBackInvokedCallback) back);
     }
 
     private String place() {
@@ -955,6 +957,8 @@ public class MainActivity extends Activity {
             /** Later versions call this one, too. */
             @SuppressWarnings("deprecation")
             @Override public void onDeviceFound(IntentSender sender) {
+                getWindow().getDecorView().removeCallbacks(giveUp);
+                if (NOT_LINKED.equals(whatsAppNote)) return; // too late
                 try {
                     startIntentSenderForResult(sender, 3, null, 0, 0, 0);
                     getWindow().getDecorView().postDelayed(giveUp, 45_000);
@@ -971,8 +975,11 @@ public class MainActivity extends Activity {
                 notLinked(error);
             }
         };
-        if (Old.TWELVE) companions.associate(request, answer, null);
-        else companions.associate(request, getMainExecutor(), answer);
+        if (Old.TWELVE) {
+            // It does not say either when it finds nothing.
+            getWindow().getDecorView().postDelayed(giveUp, 30_000);
+            companions.associate(request, answer, null);
+        } else companions.associate(request, getMainExecutor(), answer);
     }
 
     private Runnable giveUp;

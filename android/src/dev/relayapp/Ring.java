@@ -28,6 +28,7 @@ import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
+import android.graphics.RegionIterator;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.hardware.camera2.CameraAccessException;
@@ -306,7 +307,7 @@ final class Ring {
         return p;
     }
 
-    /** Before Android 13, a window takes touches everywhere or nowhere. This empty one lies only where the ring wants them, and hands them on. */
+    /** Before Android 13, a window takes touches everywhere or nowhere. These empty ones lie only where the ring wants them, and hand them on. */
     private final class Touch extends View {
         Touch() {
             super(service);
@@ -323,23 +324,29 @@ final class Ring {
         }
     }
 
-    private Touch touch;
+    private final List<Touch> touches = new ArrayList<>();
 
-    private void takeTouches(Rect at) {
-        if (!at.intersect(0, 0, service.getResources().getDisplayMetrics().widthPixels, 10_000) || bar == null) at.setEmpty();
-        if (at.isEmpty()) {
-            if (touch != null) windows.removeViewImmediate(touch);
-            touch = null;
-            return;
+    /** One window for each rectangle, so that everything beside the ring still gets its touches. */
+    private void takeTouches(Region where) {
+        Region here = new Region(where);
+        if (bar == null || !here.op(0, 0, service.getResources().getDisplayMetrics().widthPixels, 10_000, Region.Op.INTERSECT)) here.setEmpty();
+        RegionIterator parts = new RegionIterator(here);
+        Rect at = new Rect();
+        int i = 0;
+        for (; parts.next(at); i++) {
+            WindowManager.LayoutParams p = layer(at.height());
+            p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+            p.width = at.width();
+            p.x = at.left;
+            p.y = at.top;
+            p.setTitle("Relay ring's touches");
+            if (i < touches.size()) windows.updateViewLayout(touches.get(i), p);
+            else {
+                touches.add(new Touch());
+                windows.addView(touches.get(i), p);
+            }
         }
-        WindowManager.LayoutParams p = layer(at.height());
-        p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        p.width = at.width();
-        p.x = at.left;
-        p.y = at.top;
-        p.setTitle("Relay ring's touches");
-        if (touch != null) windows.updateViewLayout(touch, p);
-        else windows.addView(touch = new Touch(), p);
+        while (touches.size() > i) windows.removeViewImmediate(touches.remove(touches.size() - 1));
     }
 
     // ---- What there is to show
@@ -514,7 +521,7 @@ final class Ring {
         open = false;
         covered = 0;
         windows.removeViewImmediate(b);
-        if (touch != null) takeTouches(new Rect());
+        takeTouches(new Region());
     }
 
     private abstract class Thing implements Large.Content {
@@ -2646,9 +2653,8 @@ final class Ring {
             }
             if (now != null && barThere && !asleep()) r.op(0, 0, 10_000, barHeight, Region.Op.UNION);
             if (Old.TWELVE && !r.equals(touchable)) {
-                Rect at = r.getBounds();
                 touchable = r;
-                main.post(() -> takeTouches(at));
+                main.post(() -> takeTouches(r));
             } else if (!Old.TWELVE && getRootSurfaceControl() != null && !r.equals(touchable)) getRootSurfaceControl().setTouchableRegion(touchable = r);
             invalidate();
         }
