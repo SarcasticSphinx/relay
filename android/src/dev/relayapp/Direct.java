@@ -3,7 +3,6 @@ package dev.relayapp;
 import android.Manifest;
 import android.content.Context;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.location.LocationManager;
 import android.net.wifi.WifiManager;
 import android.net.wifi.p2p.WifiP2pConfig;
@@ -55,13 +54,17 @@ final class Direct {
         this.service = service;
     }
 
-    /** Android ties making a network to the location permission, and to location being on. Relay never asks where the phone is. */
+    /**
+     * Android ties making a network to the location permission, and to location being on, unless an app is made for a newer Android and
+     * says that it doesn't want to know the place. Relay never asks where the phone is.
+     */
     static boolean permitted(Context c) {
-        return c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        for (String p : Edition.nearby(c)) if (!Edition.has(c, p) && !p.equals(Manifest.permission.ACCESS_COARSE_LOCATION)) return false;
+        return true;
     }
 
     static boolean allowed(Context c) {
-        return permitted(c) && c.getSystemService(LocationManager.class).isLocationEnabled();
+        return permitted(c) && (Edition.play(c) || c.getSystemService(LocationManager.class).isLocationEnabled());
     }
 
     /** True if one of these is in the phone's own network. Android always uses the same range for it. A Mac there also has an

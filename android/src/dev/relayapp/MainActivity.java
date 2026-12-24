@@ -31,6 +31,8 @@ import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.window.OnBackInvokedCallback;
+import android.window.OnBackInvokedDispatcher;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -52,8 +54,8 @@ public class MainActivity extends Activity {
             State s = new State();
             ClipService service = ClipService.instance;
             s.permitted = PhoneLink.permitted(c);
-            s.running = service != null;
-            if (service == null) return s;
+            s.running = service != null && ClipService.agreed(c);
+            if (!s.running) return s;
             s.bluetoothOn = service.bluetooth.bluetoothOn();
             s.paired = service.loadKey() != null;
             s.connected = service.link.isSecure();
@@ -108,7 +110,7 @@ public class MainActivity extends Activity {
     private final java.util.HashMap<String, Integer> places = new java.util.HashMap<>();
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
-    private boolean permissionRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
+    private boolean permissionRefused, noticesRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
     /** Shown while linking for WhatsApp codes, or when it failed. */
     private String whatsAppNote;
 
@@ -161,6 +163,18 @@ public class MainActivity extends Activity {
         else super.onBackPressed();
     }
 
+    private final OnBackInvokedCallback back = this::goBack;
+    private boolean catchesBack;
+
+    /** Android no longer calls onBackPressed in apps made for its newest version. On the first page, Android itself closes Relay. */
+    private void catchBack() {
+        boolean on = !path.isEmpty();
+        if (on == catchesBack || !Edition.play(this)) return;
+        catchesBack = on;
+        if (on) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
+        else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
+    }
+
     private String place() {
         return path.isEmpty() ? "" : path.get(path.size() - 1);
     }
@@ -178,11 +192,12 @@ public class MainActivity extends Activity {
     // ---- Screens. The same screen is updated in place; a different one slides in.
 
     private void show() {
+        catchBack();
         State s = State.read(this);
         boolean pairing = s.permitted && s.running && s.bluetoothOn && s.code == null && (!s.paired || place().equals("pair"));
         ClipService.pairingScreenOpen = pairing && resumed;
         if (ClipService.instance != null) ClipService.instance.ring.align(resumed && s.code == null && s.ring && place().equals("align"));
-        String now = s + " " + path + permissionRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
+        String now = s + " " + path + permissionRefused + noticesRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
         if (now.equals(shown)) return;
         shown = now;
 
@@ -191,10 +206,12 @@ public class MainActivity extends Activity {
             open("code " + s.code, 9, () -> showCode(s.code), List.of());
         } else if (place.equals("guide")) {
             open("guide", path.size(), this::showGuide, List.of());
+        } else if (s.permitted && !s.running && place.equals("access")) {
+            open("access", path.size(), this::showAccess, List.of());
         } else if (s.permitted && s.running && place.equals("pair")) {
             open("pair", path.size(), () -> showPairAgain(s), pairAgainRows(s));
         } else if (s.permitted && s.running && s.paired) {
-            if (resumed && !pairing) Notices.prepare(this);
+            if (resumed && !pairing && Notices.prepare(this)) askForNotices();
             if (place.equals("align") && s.ring) {
                 open("align", path.size(), this::showAlign, List.of());
                 return;
@@ -211,6 +228,7 @@ public class MainActivity extends Activity {
             }
         } else {
             path.clear();
+            catchBack();
             open("setup", 0, () -> showSetup(s), setupRows(s));
             setupActions(s);
         }
@@ -273,6 +291,9 @@ public class MainActivity extends Activity {
 
     // ---- The first page
 
+    /** Which tile that is. */
+    private static final int SCREENSHOTS = 5;
+
     private List<Ui.Tile> tiles(State s) {
         Device mac = s.devices.get(0);
         List<String> ring = new ArrayList<>();
@@ -289,7 +310,7 @@ public class MainActivity extends Activity {
         if (ring.size() > 4) ring = List.of(ring.get(0), ring.get(1), ring.get(2) + " and " + (ring.size() - 3) + " more");
         String codes = s.smsCodes && s.whatsAppCodes ? "SMS and WhatsApp" : s.smsCodes ? "SMS" : s.whatsAppCodes ? "WhatsApp" : "Off";
         String copies = s.copiesOut && s.copiesIn ? "Both ways" : s.copiesOut ? "Phone to computer" : s.copiesIn ? "Computer to phone" : "Off";
-        return List.of(
+        List<Ui.Tile> tiles = new ArrayList<>(List.of(
                 new Ui.Tile(R.drawable.ic_mac, Ui.Hue.CYAN, mac.name(), macSays(s, mac)).strong(mac.connected()).onClick(v -> go("mac")),
                 new Ui.Tile(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", !s.ring ? "Off" : ring.isEmpty() ? "Nothing chosen" : sentence(ring))
                         .toggle(s.ring, v -> toggleRing(v, s)).onClick(v -> go("camera")),
@@ -302,7 +323,9 @@ public class MainActivity extends Activity {
                             toggleScreenshots();
                         }),
                 new Ui.Tile(R.drawable.ic_add, null, "Pair another", null).onClick(v -> go("pair")),
-                new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help")));
+                new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help"))));
+        if (Edition.play(this)) tiles.remove(SCREENSHOTS);
+        return tiles;
     }
 
     private static String sentence(List<String> words) {
@@ -316,16 +339,19 @@ public class MainActivity extends Activity {
 
     private void showHome(State s) {
         header("Relay", false);
-        Ui.Shape[] shapes = {Ui.Shape.WIDE, Ui.Shape.VOID, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.SMALL, Ui.Shape.SMALL};
+        List<Ui.Shape> shapes = new ArrayList<>(List.of(Ui.Shape.WIDE, Ui.Shape.VOID, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN,
+                Ui.Shape.SMALL, Ui.Shape.SMALL));
+        if (Edition.play(this)) shapes.remove(SCREENSHOTS);
         List<Ui.Tile> tiles = tiles(s);
-        for (int i = 0; i < shapes.length; i++) {
-            Ui look = shapes[i] == Ui.Shape.VOID ? ui.dark() : ui;
-            tileViews.add(look.new TileView(tiles.get(i), shapes[i]));
+        for (int i = 0; i < tiles.size(); i++) {
+            Ui look = shapes.get(i) == Ui.Shape.VOID ? ui.dark() : ui;
+            tileViews.add(look.new TileView(tiles.get(i), shapes.get(i)));
         }
         add(tileViews.get(0), 12);
         add(ui.beside(tileViews.get(1), ui.below(tileViews.get(2), tileViews.get(3))), 8);
-        add(ui.beside(tileViews.get(4), tileViews.get(5)), 8);
-        add(ui.beside(tileViews.get(6), tileViews.get(7)), 8);
+        int last = tiles.size() - 1;
+        add(last > SCREENSHOTS + 1 ? ui.beside(tileViews.get(4), tileViews.get(SCREENSHOTS)) : tileViews.get(4), 8);
+        add(ui.beside(tileViews.get(last - 1), tileViews.get(last)), 8);
     }
 
     // ---- The groups behind the tiles
@@ -412,17 +438,20 @@ public class MainActivity extends Activity {
         rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Received files", "Keep them in your notifications")
                 .toggle(s.notices).onClick(v -> {
                     // Android asks once; after that only its own settings can change this.
-                    if (!Notices.prepare(this)) startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    boolean first = Notices.prepare(this);
+                    if (Edition.play(this) && !s.notices && !noticesRefused) askForNotices();
+                    else if (!first) startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
                 }));
         rows.add(row(R.drawable.ic_direct, Ui.Hue.CYAN, "Fast without shared Wi-Fi",
                 s.direct ? "Your phone and computer connect directly" : s.directPermitted ? "Turn on location to use this"
-                        : directRefused ? "Allow precise location in Permissions first" : "Android asks for location, which Relay never uses")
+                        : directRefused ? (Edition.play(this) ? "Allow nearby devices in Permissions first" : "Allow precise location in Permissions first")
+                        : Edition.play(this) ? "Connect your phone and computer directly" : "Android asks for location, which Relay never uses")
                 .toggle(s.direct).onClick(v -> {
                     // Android takes a permission back only in its own settings.
                     if (s.direct || directRefused) openAppSettings();
                     else if (s.directPermitted) startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
-                    else requestPermissions(new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, 5);
+                    else requestPermissions(Edition.nearby(this), 5);
                 }));
         rows.add(row(R.drawable.ic_mac_in, Ui.Hue.VIOLET, "Receive from other computers", "Computers nearby can ask to send files")
                 .toggle(s.guests).onClick(v -> {
@@ -459,7 +488,7 @@ public class MainActivity extends Activity {
     private List<Ui.Row> codeRows(State s) {
         // Linking needs the Mac, but only the first time.
         boolean canToggle = s.whatsAppCodes || s.whatsAppLinked || s.connected;
-        return List.of(
+        List<Ui.Row> rows = new ArrayList<>(List.of(
                 row(R.drawable.ic_sms, Ui.Hue.BLUE, "Text messages", smsRefused && !s.smsCodes ? "Allow SMS in Permissions first" : "Copy codes to your computer")
                         .toggle(s.smsCodes).onClick(v -> {
                             tick(v, !s.smsCodes);
@@ -471,7 +500,9 @@ public class MainActivity extends Activity {
                         .toggle(s.whatsAppCodes).enabled(canToggle).onClick(v -> {
                             tick(v, !s.whatsAppCodes);
                             toggleWhatsApp();
-                        }));
+                        })));
+        if (Edition.play(this)) rows.remove(0);
+        return rows;
     }
 
     private List<Part> ringParts(State s) {
@@ -551,7 +582,7 @@ public class MainActivity extends Activity {
         return List.of(
                 step(step, 1, R.drawable.ic_bluetooth, "Allow Bluetooth", "Android calls this “Nearby devices”", v -> allowBluetooth()),
                 step(step, 2, R.drawable.ic_accessibility, "Turn on Relay",
-                        "In Accessibility, choose Relay. This lets it run in the background and notice when you copy text.", v -> openAccessibility()),
+                        "In Accessibility, choose Relay. This lets it run in the background and notice when you copy text.", v -> turnOn()),
                 step(step, 3, R.drawable.ic_mac, "Connect to your computer", s.running && !s.bluetoothOn ? "Turn on Bluetooth first"
                         : "Open Relay on your computer and keep this screen open. A code will appear on both.", s.bluetoothOn ? null : v -> openBluetooth()));
     }
@@ -572,12 +603,40 @@ public class MainActivity extends Activity {
         if (label == null) return;
         View b = ui.button(label, true, v -> {
             if (step == 1) allowBluetooth();
-            else openAccessibility();
+            else turnOn();
         });
         actions.addView(b);
         if (first) return;
         b.setAlpha(0);
         b.animate().alpha(1).setDuration(300).setInterpolator(Ui.EASE);
+    }
+
+    /** Without a yes to showAccess, Relay does nothing even if it is on. */
+    private void turnOn() {
+        if (ClipService.agreed(this)) openAccessibility();
+        else go("access");
+    }
+
+    /** What Google Play wants people to read, and agree to, before they turn on an accessibility service. Nothing else belongs here. */
+    private void showAccess() {
+        header("What Relay can see", true);
+        intro("Relay uses Android’s Accessibility service (AccessibilityService API) to work while you use other apps.");
+        add(ui.group(List.of(
+                row(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "What you copy", "Relay notices when you copy text and sends it to the computer you paired. It leaves out what apps mark as private, such as passwords."),
+                row(R.drawable.ic_accessibility, Ui.Hue.CYAN, "Parts of the screen", "Which app is open, where the icons at the top are, and whether a text field is empty, to place Hungry Void and to fill in a login code when you ask for it. Relay doesn’t keep or send any of this."),
+                row(R.drawable.ic_ring, Ui.Hue.ORANGE, "What it shows over other apps", "Hungry Void around the camera, cards for files, and a screen to stop the ringing when you look for your phone."),
+                row(R.drawable.ic_shield, Ui.Hue.GREEN, "Who gets it", "Only the computer you paired, encrypted. Relay has no server, and its makers get nothing.")), new ArrayList<>()), 24);
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMarginEnd(ui.dp(8));
+        row.addView(ui.button("I agree", true, v -> {
+            ClipService.agree(this);
+            path.clear();
+            if (ClipService.instance == null) openAccessibility();
+            show();
+        }), p);
+        row.addView(ui.button("Not now", false, v -> goBack()));
+        add(row, 24);
     }
 
     private void showPairAgain(State s) {
@@ -745,6 +804,10 @@ public class MainActivity extends Activity {
         else requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE}, 1);
     }
 
+    private void askForNotices() {
+        if (Edition.play(this)) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 7);
+    }
+
     private void openBluetooth() {
         startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));
     }
@@ -760,6 +823,8 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
         if (request == 2) {
             smsRefused = checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED;
+        } else if (request == 7) {
+            noticesRefused = !Notices.allowed(this);
         } else if (request == 6) {
             soundRefused = !Sound.permitted(this);
             if (!soundRefused && ClipService.instance != null) ClipService.instance.ring.setShows(Ring.MOVES, true);

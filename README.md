@@ -62,8 +62,8 @@ Relay isn’t on Google Play, and Android is likely to refuse the APK if you ope
 
 **3. Give Relay access**
 
-Open Relay on the phone, tap **Allow**, then **Open Accessibility**, and turn Relay on. If Android says the setting is restricted, go to
-Settings > Apps > Relay, tap **⋮** and choose **Allow restricted settings**.
+Open Relay on the phone, tap **Allow**, then **Open Accessibility**. Read what Relay can see, tap **I agree**, and turn Relay on. If Android says
+the setting is restricted, go to Settings > Apps > Relay, tap **⋮** and choose **Allow restricted settings**.
 
 **4. Pair them**
 

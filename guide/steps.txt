@@ -1,7 +1,7 @@
 # The guide inside the apps: app|drawing|title|text
 phone|drag|Install Relay on your computer|On a Mac, open Relay for Mac.dmg and drag Relay onto Applications. On a PC, open Relay for Windows.exe. Then open Relay.
 phone|gate|Allow it to open|The first time, the computer may stop it. On a Mac, go to System Settings > Privacy & Security, scroll down and click Open Anyway. On a PC, click More info, then Run anyway.
-phone|access|Give Relay access on this phone|Tap Allow, then Open Accessibility. Choose Relay and turn it on.
+phone|access|Give Relay access on this phone|Tap Allow, then Open Accessibility. Read what Relay can see and tap I agree. Then choose Relay and turn it on.
 phone|restricted|If the setting is restricted|Go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
 phone|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on this phone and the pairing window open on the computer.
 phone|code|Compare the codes|The same six digits appear on both. If they match, confirm on each one.
@@ -10,7 +10,7 @@ phone|files|Send files|Choose Share, then Relay, then your computer. Files go to
 phone|nearby|Send to another computer|Open Relay there. Here, choose Share, then Relay, then that computer. Compare the codes, and accept the files on the computer. A Mac needs no shared Wi-Fi if “Fast without shared Wi-Fi” is on. A PC does.
 phone|choose|Receive from another computer|Open Relay here. Macs nearby can then find this phone for 10 minutes, and any computer on the same Wi-Fi whenever it’s unlocked. Nothing arrives until you accept. You can turn this off under Files.
 mac|cable|Install Relay on your phone|Relay Guide.pdf, which came with this app, shows how to install Relay for Android.apk.
-mac|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Choose Relay and turn it on.
+mac|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Read what Relay can see and tap I agree. Then choose Relay and turn it on.
 mac|restricted|If the setting is restricted|On the phone, go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
 mac|open|Open the pairing window|Click Relay’s icon in the menu bar. Then click Pair, or choose Pair Another Phone in the ··· menu.
 mac|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on the phone and the pairing window open here.
@@ -21,7 +21,7 @@ mac|files|Send files|Drop files on Relay’s icon in the menu bar, or right-clic
 mac|choose|Send to another phone|Open Relay on that phone, and it appears in the same window. Click it, compare the codes and choose Send. The phone’s user has to accept, too.
 mac|nearby|Receive from other phones|Open Relay. Phones nearby can then find this Mac for 10 minutes, and on the same Wi-Fi at any time. Nothing arrives until you accept. You can turn this off with Receive in Relay.
 windows|cable|Install Relay on your phone|Relay Guide.pdf shows how to get Relay for Android.apk onto the phone and install it.
-windows|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Choose Relay and turn it on.
+windows|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Read what Relay can see and tap I agree. Then choose Relay and turn it on.
 windows|restricted|If the setting is restricted|On the phone, go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
 windows|taskbar|Open the pairing window|Click Relay’s icon at the right end of the taskbar. If you don’t see it, click the ^ arrow there first. Then click Pair, or Pair another.
 windows|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on the phone and the pairing window open here.

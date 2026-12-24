@@ -1580,7 +1580,7 @@ final class Ring {
         IntentFilter f = new IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
         f.addAction(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED);
         f.addAction(BATTERY);
-        service.registerReceiver(buds, f); // only Android itself can send these
+        service.registerReceiver(buds, f, Context.RECEIVER_EXPORTED); // only Android itself can send these
         watchingBuds = true;
     }
 

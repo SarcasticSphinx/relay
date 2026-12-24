@@ -94,7 +94,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         registerReceiver(screenChanged, screen);
         registerReceiver(notice, new IntentFilter(Notices.CANCEL), RECEIVER_NOT_EXPORTED);
         // Only the phone itself holds BROADCAST_SMS, so other apps cannot send fake messages here.
-        registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
+        if (!Edition.play(this)) registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
                 Manifest.permission.BROADCAST_SMS, null);
         instance = this;
         guests = new Guests(this);
@@ -110,7 +110,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             instance = null;
             unregisterReceiver(bluetoothChanged);
             unregisterReceiver(batteryChanged);
-            unregisterReceiver(textMessage);
+            if (!Edition.play(this)) unregisterReceiver(textMessage);
             unregisterReceiver(screenChanged);
             unregisterReceiver(notice);
             ringer.stop();
@@ -311,6 +311,16 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         return null;
     }
 
+    // ---- What the user agreed to before turning this on (see MainActivity.showAccess)
+
+    static boolean agreed(Context c) {
+        return c.getSharedPreferences("relay", MODE_PRIVATE).getBoolean("agreed", false);
+    }
+
+    static void agree(Context c) {
+        c.getSharedPreferences("relay", MODE_PRIVATE).edit().putBoolean("agreed", true).apply();
+    }
+
     // ---- Switches that are on until the user turns them off
 
     static final String COPIES_OUT = "copiesOut", COPIES_IN = "copiesIn", MAY_RING = "mayRing";
@@ -497,12 +507,23 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
 
     /**
      * Hides the pop-up for text from the Mac, using Android's "close pop-ups" broadcast. Android accepts that from an
-     * accessibility service only if the app targets Android 11 or older, hence targetSdkVersion 30 in the manifest.
+     * accessibility service only if the app targets Android 11 or older, hence targetSdkVersion 30 in the manifest. Relay from
+     * Google Play can't, so it taps the pop-up's own button for that. Android 17 has none, and no other way was found: there, the
+     * pop-up goes away by itself after a few seconds.
      */
     @SuppressWarnings("deprecation")
     private void closePopup() {
         main.removeCallbacks(closePopup);
-        if (popupWindow != -1) {
+        if (popupWindow != -1 && Edition.play(this)) {
+            for (AccessibilityWindowInfo w : getWindows()) {
+                AccessibilityNodeInfo root = w.getId() == popupWindow ? w.getRoot() : null;
+                if (root == null) continue;
+                for (AccessibilityNodeInfo n : find(root, "dismiss_button")) if (n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                    Log.i(TAG, "tapped the pop-up away");
+                    return;
+                }
+            }
+        } else if (popupWindow != -1) {
             for (AccessibilityWindowInfo w : getWindows()) {
                 if (!w.isFocused() || w.getId() == popupWindow) continue;
                 AccessibilityNodeInfo root = w.getRoot();

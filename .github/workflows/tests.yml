@@ -34,6 +34,7 @@ jobs:
           ln -s "$sdk/platforms/android-36" android-sdk/platform
           ln -s "$sdk/build-tools/36.0.0" android-sdk/build-tools
           android/build.sh
+          android/build.sh play
       - name: Mac app
         run: |
           # With a certificate of its own, made for this run. On this computer, codesign only finds it in a keychain that is on the list.

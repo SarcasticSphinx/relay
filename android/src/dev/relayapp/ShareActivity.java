@@ -16,6 +16,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
+import android.window.OnBackInvokedDispatcher;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -227,6 +228,8 @@ public class ShareActivity extends Activity implements Visit.Screen {
 
     private void build() {
         getWindow().setDecorFitsSystemWindows(false);
+        // Android no longer calls onBackPressed in apps made for its newest version.
+        if (Edition.play(this)) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
         root = new FrameLayout(this);
         root.setBackground(new ColorDrawable(Color.BLACK));
         root.getBackground().setAlpha(0);
