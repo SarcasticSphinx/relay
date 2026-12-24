@@ -13,8 +13,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Finds login codes in new WhatsApp messages and, for the ring around the camera, the Clock app's timer. Notifications
- * from other apps are ignored without looking at their contents, and so are group chats. Nothing is stored, and nothing
+ * Finds login codes in new WhatsApp messages and, for the ring around the camera, the Clock app's timer, directions from
+ * Maps, and what the delivery and ride apps in Ring.BRING have on its way. Notifications from other apps are ignored without looking at their contents, and so are group chats. Nothing is stored, and nothing
  * but the code is sent.
  */
 public class CodeListener extends NotificationListenerService {
@@ -36,13 +36,16 @@ public class CodeListener extends NotificationListenerService {
         instance = null;
     }
 
-    /** A timer that was already running. Asks Android only for the Clock app's notifications. */
-    void lookForTimer(Ring ring) {
+    /** A timer or directions that were already running. Asks Android only for the notifications of the apps that the ring follows. */
+    void lookAround(Ring ring) {
         List<String> keys = new ArrayList<>();
-        for (String k : getCurrentRanking().getOrderedKeys()) if (k.contains("|" + Ring.CLOCK + "|")) keys.add(k);
+        for (String k : getCurrentRanking().getOrderedKeys()) {
+            String[] parts = k.split("\\|"); // the user, the app, and which one
+            if (parts.length > 1 && Ring.reads(parts[1])) keys.add(k);
+        }
         if (keys.isEmpty()) return;
         StatusBarNotification[] all = getActiveNotifications(keys.toArray(new String[0]));
-        if (all != null) for (StatusBarNotification n : all) ring.timer(n);
+        if (all != null) for (StatusBarNotification n : all) ring.noticed(n);
     }
 
     /** The picture of the song in the notification of a player, if it is for this song. */
@@ -74,13 +77,13 @@ public class CodeListener extends NotificationListenerService {
     }
 
     @Override public void onNotificationRemoved(StatusBarNotification gone) {
-        if (gone != null && Ring.CLOCK.equals(gone.getPackageName()) && ClipService.instance != null) ClipService.instance.ring.timerGone(gone.getKey());
+        if (gone != null && Ring.reads(gone.getPackageName()) && ClipService.instance != null) ClipService.instance.ring.noticeGone(gone);
     }
 
     @Override public void onNotificationPosted(StatusBarNotification posted) {
         ClipService service = ClipService.instance;
-        if (posted != null && Ring.CLOCK.equals(posted.getPackageName()) && service != null) {
-            service.ring.timer(posted);
+        if (posted != null && Ring.reads(posted.getPackageName()) && service != null) {
+            service.ring.noticed(posted);
             return;
         }
         if (posted == null || !APPS.contains(posted.getPackageName()) || service == null || !service.sendsWhatsAppCodes()) return;

@@ -11,10 +11,18 @@ an account or a server.
   accepts, once or always.
 - **Login codes:** from text messages and WhatsApp to the Mac’s clipboard, if you turn that on.
 - **Phone:** see its battery level on the Mac, and make it ring, unless you turn that off.
-- **Hungry Void:** a ring around the phone’s camera. It shows the newest login code, the Clock app’s timer, what Spotify plays or a file on its way, between the clock and the
-  battery, if you turn that on. A tap opens it, holding the camera shows a card (on Spotify’s, a tap on the cover or the name opens the song), a swipe to the right along the top bar hides it, and one to the left brings it back. Codes stay for 30 seconds and files for a minute at most; paused music waits inside the camera for a tap. You choose which of these it shows. Timers need
-  Google’s Clock on Android 17. The ring can move with the music; Android asks for the microphone permission for that, but Relay never listens
-  to the microphone.
+- **Hungry Void:** a ring around the phone’s camera that opens between the clock and the battery, if you turn it on. It
+  shows login codes, the Clock app’s timer, what Spotify plays, files on their way, Google Maps’ directions, deliveries
+  and rides (Pathao, Uber, foodpanda and Foodi), the flashlight while it is on, and for a moment charging and earbuds
+  that connect. You choose which of these.
+  - A tap opens it, and holding the camera shows a card. On Spotify’s, a tap on the bar moves the song, the heart likes
+    it, and the cover or the name opens it. On the flashlight’s, a slider sets how bright it is.
+  - What is new shows itself for a moment; then what matters most stays: codes and a timer that has ended, directions,
+    the timer, deliveries, files, the flashlight, music. A swipe to the right along the top bar goes to the next one and
+    past the last hides them all; one to the left goes back.
+  - Timers need Google’s Clock on Android 17. For timers, music, directions and deliveries, Relay reads the
+    notifications of only those apps and WhatsApp. The ring can move with the music; Android asks for the microphone
+    permission for that, but Relay never listens to the microphone.
 
 Everything is encrypted with keys that only the two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
 

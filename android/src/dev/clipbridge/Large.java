@@ -57,6 +57,9 @@ final class Large extends FrameLayout {
 
         int icon();
 
+        /** Something to draw instead of the icon, or null. */
+        Drawable drawing();
+
         int color();
 
         /** How far along it is, from 0 to 1; negative for no bar. */
@@ -80,6 +83,42 @@ final class Large extends FrameLayout {
         void follow();
 
         long next();
+
+        /** Whether a tap on the bar goes there. */
+        default boolean seeks() {
+            return false;
+        }
+
+        void seek(float part);
+
+        /** What `value` would be with the bar there. */
+        default String valueAt(float part) {
+            return value();
+        }
+
+        /** The heart: 0 for none, 1 for an empty one, 2 for a full one. */
+        default int heart() {
+            return 0;
+        }
+
+        void pressHeart();
+
+        /** How far a big slider is, from 0 to 1; negative for none. */
+        default float level() {
+            return -1;
+        }
+
+        void level(float part);
+
+        /** Into how many steps the bar is divided; 0 for a whole one. */
+        default int steps() {
+            return 0;
+        }
+
+        /** Two lines beside the only button, or null. */
+        default String[] foot() {
+            return null;
+        }
     }
 
     private static final int CARD = 0xFF17181C, EDGE = 0x24FFFFFF, TITLE = 0xFFF2F2F7, DETAIL = 0xFFB4B6C0, TRACK = 0xFF35373F,
@@ -94,8 +133,14 @@ final class Large extends FrameLayout {
     private final Ui ui;
     private final Runnable gone;
     private final ImageButton[] buttons = new ImageButton[3];
-    /** Over the picture and the words, which are only drawn. */
-    private final View link;
+    /** Over the picture and the words, over the bar, and over the big slider, which are only drawn. */
+    private final View link, seek, slider;
+    private final ImageButton heart;
+    private int hearted = -1;
+    /** Where the finger holds the bar, or -1; and where the bar is drawn, which glides there after a tap. */
+    private float held = -1, shows = -1;
+    /** One button at the right edge; and nothing below the bar. */
+    private final boolean aside, bare;
     private final int[] icons = new int[3], colors = new int[3];
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG), art = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG), small = new Paint(art);
     private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -125,6 +170,10 @@ final class Large extends FrameLayout {
         windows = service.getSystemService(WindowManager.class);
         ui = new Ui(service);
         bar = content.progress() >= 0;
+        aside = content.level() >= 0 || content.foot() != null;
+        int count = content.heart();
+        for (int i : content.buttons()) count += i;
+        bare = !aside && count == 0;
         setWillNotDraw(false);
         for (int i = 0; i < 3; i++) {
             int n = i;
@@ -151,6 +200,27 @@ final class Large extends FrameLayout {
             leave();
         });
         addView(link, new LayoutParams(0, 0));
+        seek = new Slide(service, "Place in the song", content::progress, content::seek, true);
+        slider = new Slide(service, "Brightness", content::level, content::level, false);
+        for (View v : new View[] {seek, slider}) addView(v, new LayoutParams(0, 0));
+        seek.setVisibility(content.seeks() ? VISIBLE : GONE);
+        slider.setVisibility(content.level() >= 0 ? VISIBLE : GONE);
+        // Only the heart itself, without a ground.
+        heart = new ImageButton(service);
+        heart.setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(12));
+        heart.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        heart.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, round(-1)));
+        heart.setAlpha(0f);
+        heart.setOnClickListener(v -> {
+            if (closing) return;
+            content.pressHeart();
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM);
+            v.setScaleX(0.7f);
+            v.setScaleY(0.7f);
+            v.animate().scaleX(1).scaleY(1).setDuration(500).setInterpolator(Ui.SPRING);
+            invalidate();
+        });
+        addView(heart, new LayoutParams(ui.dp(BUTTON), ui.dp(BUTTON)));
         refresh();
         setContentDescription(content.title() + ". " + content.second());
     }
@@ -211,7 +281,7 @@ final class Large extends FrameLayout {
         camera = hole.isEmpty() ? ui.dp(26) : hole.centerY();
         top = Math.max(ui.dp(18), hole.isEmpty() ? 0 : cut.getSafeInsetTop() - margin);
         corner = Math.max(ui.dp(28), c == null ? 0 : c.getRadius() - margin);
-        height = top + ui.dp(40 + (bar ? 32 : 6) + 10 + BUTTON + 18);
+        height = top + ui.dp(bare ? 94 : 40 + (bar ? 32 : 6) + 10 + BUTTON + 18);
         // Only as high as the card, because the window takes every touch.
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + ui.dp(12),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
@@ -242,6 +312,16 @@ final class Large extends FrameLayout {
             b.setBackground(new RippleDrawable(ColorStateList.valueOf(front & 0xFFFFFF | 0x33000000), round(color), round(-1)));
             b.setContentDescription(content.buttonSays(i));
         }
+        int h = content.heart();
+        if (h != hearted) {
+            hearted = h;
+            heart.setVisibility(h == 0 ? GONE : VISIBLE);
+            if (h != 0) {
+                heart.setImageResource(h == 2 ? R.drawable.ic_ring_hearted : R.drawable.ic_ring_heart);
+                heart.setImageTintList(ColorStateList.valueOf(h == 2 ? content.color() : TITLE));
+                heart.setContentDescription(h == 2 ? "In your Liked Songs" : "Like");
+            }
+        }
         String says = content.linkSays();
         link.setVisibility(says == null ? GONE : VISIBLE);
         if (!TextUtils.equals(says, link.getContentDescription())) link.setContentDescription(says);
@@ -252,6 +332,62 @@ final class Large extends FrameLayout {
         g.setShape(GradientDrawable.OVAL);
         g.setColor(color);
         return g;
+    }
+
+    /** Follows a finger along the bar or the big slider. For a screen reader it is a slider like any other. */
+    private final class Slide extends View {
+        private final java.util.function.Supplier<Float> at;
+        private final java.util.function.Consumer<Float> to;
+        /** The bar goes there when the finger is lifted, the big slider at once. */
+        private final boolean later;
+        private float from;
+
+        Slide(android.content.Context c, String says, java.util.function.Supplier<Float> at, java.util.function.Consumer<Float> to, boolean later) {
+            super(c);
+            this.at = at;
+            this.to = to;
+            this.later = later;
+            setContentDescription(says);
+            setFocusable(true);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (closing) return true;
+            int what = e.getActionMasked();
+            float side = later ? ui.dp(12) : 0, part = Math.max(0, Math.min(1, (e.getX() - side) / (getWidth() - 2 * side)));
+            if (what == MotionEvent.ACTION_DOWN) from = e.getRawX();
+            // Along the bar it is no longer a pull at the card.
+            if (what == MotionEvent.ACTION_MOVE && Math.abs(e.getRawX() - from) > ViewConfiguration.get(getContext()).getScaledTouchSlop())
+                getParent().requestDisallowInterceptTouchEvent(true);
+            if (what == MotionEvent.ACTION_CANCEL) held = -1;
+            else if (!later) to.accept(part);
+            else if (what == MotionEvent.ACTION_UP) {
+                held = -1;
+                to.accept(part);
+                performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);
+            } else held = part;
+            Large.this.invalidate();
+            return true;
+        }
+
+        @Override public CharSequence getAccessibilityClassName() {
+            return "android.widget.SeekBar";
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo i) {
+            super.onInitializeAccessibilityNodeInfo(i);
+            i.setRangeInfo(new AccessibilityNodeInfo.RangeInfo(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_PERCENT, 0, 100, at.get() * 100));
+            i.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+            i.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+        }
+
+        @Override public boolean performAccessibilityAction(int action, android.os.Bundle arguments) {
+            int way = action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD ? 1 : action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD ? -1 : 0;
+            if (way == 0) return super.performAccessibilityAction(action, arguments);
+            to.accept(Math.max(0, Math.min(1, at.get() + way * 0.1f)));
+            Large.this.invalidate();
+            return true;
+        }
     }
 
     // ---- Touch: pulling it up sends it back into the camera, also from a button.
@@ -397,10 +533,32 @@ final class Large extends FrameLayout {
         c.restore();
         placeButtons(wide, y + height - ui.dp(BUTTON + 18) + drag, visible);
         placeLink(wide, y + top + drag);
+        float start = (getWidth() - wide) / 2;
+        put(seek, start + ui.dp(SIDE - 8), y + top + ui.dp(46) + drag, wide - 2 * ui.dp(SIDE - 8), ui.dp(35));
+        put(slider, start + ui.dp(SIDE), y + top + ui.dp(56) + drag, sliderWide(wide), ui.dp(BUTTON));
+        heart.setTranslationX(Math.round(start + wide - ui.dp(45) - ui.dp(BUTTON) / 2f));
+        heart.setTranslationY(Math.round(y + height - ui.dp(BUTTON + 18) + drag));
+        heart.setAlpha(visible);
         if (!moving.isRunning() && !closing) {
-            if (content.next() == 1 || picture != null && seen < 1) postInvalidateOnAnimation();
+            if (content.next() == 1 || picture != null && seen < 1 || bar && Math.abs(shows - at()) > 0.001f) postInvalidateOnAnimation();
             else postInvalidateDelayed(content.next());
         }
+    }
+
+    private float sliderWide(float wide) {
+        return wide - 2 * ui.dp(SIDE) - ui.dp(BUTTON + 20);
+    }
+
+    /** Where the bar should be. */
+    private float at() {
+        return held >= 0 ? held : Math.min(1, content.progress());
+    }
+
+    /** Not a layout, which would be asked for again in every frame. */
+    private static void put(View v, float x, float y, float wide, float high) {
+        v.setLeftTopRightBottom(0, 0, Math.max(0, Math.round(wide)), Math.round(high));
+        v.setTranslationX(Math.round(x));
+        v.setTranslationY(Math.round(y));
     }
 
     private static int black(float strength) {
@@ -445,6 +603,7 @@ final class Large extends FrameLayout {
         int n = 0;
         for (int i : icons) if (i != 0) n++;
         float gap = ui.dp(20), x = (getWidth() - n * ui.dp(BUTTON) - (n - 1) * gap) / 2;
+        if (aside) x = (getWidth() + wide) / 2 - ui.dp(SIDE + BUTTON);
         for (int i = 0; i < 3; i++) {
             if (icons[i] == 0) continue;
             // On whole pixels, or Android cuts a sliver off the circle.
@@ -458,10 +617,7 @@ final class Large extends FrameLayout {
     /** From the picture to the end of the words, but not over the time on the right. */
     private void placeLink(float wide, float y) {
         float x = (getWidth() - wide) / 2 + ui.dp(SIDE - 6), w = wide - 2 * ui.dp(SIDE) - valueWide;
-        // Not a layout, which would be asked for again in every frame.
-        link.setLeftTopRightBottom(0, 0, Math.max(0, Math.round(w)), ui.dp(58));
-        link.setTranslationX(Math.round(x));
-        link.setTranslationY(Math.round(y - ui.dp(9)));
+        put(link, x, y - ui.dp(9), w, ui.dp(55));
     }
 
     private float sp(float v) {
@@ -485,8 +641,9 @@ final class Large extends FrameLayout {
             text.clearShadowLayer();
             paint.setColor(content.color());
             c.drawCircle(mid, row, row, paint);
-            Drawable d = getContext().getDrawable(content.icon()).mutate();
-            int half = ui.dp(11);
+            Drawable d = content.drawing() != null ? content.drawing() : getContext().getDrawable(content.icon()).mutate();
+            d.setAlpha(255);
+            int half = ui.dp(12);
             d.setTint(0xFF000000);
             d.setBounds(Math.round(mid) - half, Math.round(row) - half, Math.round(mid) + half, Math.round(row) + half);
             d.draw(c);
@@ -495,7 +652,7 @@ final class Large extends FrameLayout {
         text.setFontFeatureSettings("tnum");
         text.setTextSize(sp(content.valueSize()));
         text.setColor(TITLE);
-        String value = content.value();
+        String value = held >= 0 ? content.valueAt(held) : content.value();
         float used = valueWide = text.measureText(value);
         c.drawText(value, right - used, row - (text.ascent() + text.descent()) / 2, text);
         text.setFontFeatureSettings(null);
@@ -506,12 +663,49 @@ final class Large extends FrameLayout {
             CharSequence s = TextUtils.ellipsize(i == 0 ? content.title() : content.second(), text, right - left - used - ui.dp(12), TextUtils.TruncateAt.END);
             c.drawText(s, 0, s.length(), left, row + ui.dp(i == 0 ? -3 : 16), text);
         }
-        if (bar) bar(c, side + ui.dp(4), wide - side - ui.dp(4), ui.dp(60), notes, dt);
+        shows = shows < 0 || !content.seeks() ? at() : shows + (at() - shows) * (1 - (float) Math.exp(-16 * dt));
+        if (bar && content.steps() > 1) steps(c, side + ui.dp(4), wide - side - ui.dp(4), ui.dp(60), content.steps());
+        else if (bar) bar(c, side + ui.dp(4), wide - side - ui.dp(4), ui.dp(60), notes, dt);
+        if (content.level() >= 0) {
+            float r = ui.dp(BUTTON) / 2f, y = ui.dp(56), w = sliderWide(wide);
+            paint.setColor(TRACK);
+            c.drawRoundRect(side, y, side + w, y + 2 * r, r, r, paint);
+            paint.setColor(content.color());
+            c.drawRoundRect(side, y, side + Math.max(2 * r, w * content.level()), y + 2 * r, r, r, paint);
+        }
+        String[] foot = content.foot();
+        for (int i = 0; foot != null && i < 2; i++) {
+            if (foot[i] == null) continue;
+            text.setTypeface(i == 0 ? strong : plain);
+            text.setTextSize(sp(i == 0 ? 18 : 14));
+            text.setColor(i == 0 ? TITLE : DETAIL);
+            CharSequence s = TextUtils.ellipsize(foot[i], text, wide - 2 * side - ui.dp(BUTTON + 20), TextUtils.TruncateAt.END);
+            c.drawText(s, 0, s.length(), side + ui.dp(1), ui.dp(i == 0 ? 105 : 125), text);
+        }
+    }
+
+    /** One line for each step, and a dot where it is. */
+    private void steps(Canvas c, float from, float to, float y, int n) {
+        float thick = ui.dp(6), gap = ui.dp(13), one = (to - from - gap * (n - 1)) / n, at = Math.min(n - 0.001f, shows * n);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.ROUND);
+        paint.setStrokeWidth(thick);
+        for (int i = 0; i < n; i++) {
+            float x = from + i * (one + gap);
+            paint.setColor(i < (int) at ? content.color() : TRACK);
+            c.drawLine(x, y, x + one, y, paint);
+            if (i != (int) at) continue;
+            paint.setColor(content.color());
+            c.drawLine(x, y, x + one * (at - i), y, paint);
+        }
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(TITLE);
+        c.drawCircle(from + (int) at * (one + gap) + one * (at - (int) at), y, ui.dp(6.5f), paint);
     }
 
     /** The part that is over moves with the notes, if there are any. */
     private void bar(Canvas c, float from, float to, float y, float[] notes, float dt) {
-        float thick = ui.dp(6), at = from + (to - from) * Math.min(1, content.progress()), unit = ui.dp(1), gap = ui.dp(4) + thick;
+        float thick = ui.dp(6), at = from + (to - from) * shows, unit = ui.dp(1), gap = ui.dp(4) + thick;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);

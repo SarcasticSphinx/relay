@@ -176,6 +176,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             battery = i.getIntExtra(BatteryManager.EXTRA_LEVEL, 0) * 100 / Math.max(1, scale);
             charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0;
             statusChanged();
+            ring.power(charging, battery);
         }
     };
 
@@ -270,6 +271,32 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     boolean inFront(String app) {
         AccessibilityNodeInfo root = app == null ? null : getRootInActiveWindow();
         return root != null && app.contentEquals(String.valueOf(root.getPackageName()));
+    }
+
+    /** Where the clock and the icons after it end at the top of the screen, and where the ones on the right start; null if it is not known. */
+    int[] barRoom() {
+        for (AccessibilityWindowInfo w : getWindows()) {
+            Rect r = new Rect();
+            w.getBoundsInScreen(r);
+            if (w.getType() != AccessibilityWindowInfo.TYPE_SYSTEM || r.top != 0 || r.height() > r.width() / 4) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null || !SYSTEM_UI.contentEquals(String.valueOf(root.getPackageName()))) continue;
+            List<AccessibilityNodeInfo> found = root.findAccessibilityNodeInfosByViewId(SYSTEM_UI + ":id/status_bar");
+            if (found.isEmpty()) continue;
+            // It has one part on each side of the camera.
+            int[] room = {r.left, r.right};
+            for (int i = 0; i < found.get(0).getChildCount(); i++) {
+                AccessibilityNodeInfo part = found.get(0).getChild(i);
+                if (part == null) continue;
+                Rect b = new Rect();
+                part.getBoundsInScreen(b);
+                if (b.isEmpty() || b.width() > r.width() / 2) continue;
+                if (b.centerX() < r.centerX()) room[0] = Math.max(room[0], b.right);
+                else room[1] = Math.min(room[1], b.left);
+            }
+            return room;
+        }
+        return null;
     }
 
     // ---- Switches that are on until the user turns them off

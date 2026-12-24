@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
     /** Everything the screen depends on. */
     static final class State {
         boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound,
-                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves;
+                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves, ringRoutes, ringTorch, ringRides, ringPower, ringBuds;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -75,6 +75,11 @@ public class MainActivity extends Activity {
             s.ringMusic = service.wants(Ring.MUSIC);
             s.ringFiles = service.wants(Ring.FILES);
             s.ringMoves = service.wants(Ring.MOVES);
+            s.ringRoutes = service.wants(Ring.ROUTES);
+            s.ringTorch = service.wants(Ring.TORCH);
+            s.ringRides = service.wants(Ring.RIDES);
+            s.ringPower = service.wants(Ring.POWER);
+            s.ringBuds = service.wants(Ring.BUDS);
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -83,7 +88,7 @@ public class MainActivity extends Activity {
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
                     + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + copiesOut + copiesIn + mayRing
-                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + " " + code + devices;
+                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + ringRoutes + ringTorch + ringRides + ringPower + ringBuds + " " + code + devices;
         }
     }
 
@@ -261,6 +266,12 @@ public class MainActivity extends Activity {
         if (s.ringTimers && s.whatsAppLinked) ring.add("timers");
         if (s.ringMusic && s.whatsAppLinked) ring.add("Spotify");
         if (s.ringFiles) ring.add("files");
+        if (s.ringRoutes && s.whatsAppLinked) ring.add("Maps");
+        if (s.ringRides && s.whatsAppLinked) ring.add("deliveries");
+        if (s.ringTorch) ring.add("flashlight");
+        if (s.ringPower) ring.add("charging");
+        if (s.ringBuds) ring.add("earbuds");
+        if (ring.size() > 4) ring = List.of(ring.get(0), ring.get(1), ring.get(2) + " and " + (ring.size() - 3) + " more");
         String codes = s.smsCodes && s.whatsAppCodes ? "SMS and WhatsApp" : s.smsCodes ? "SMS" : s.whatsAppCodes ? "WhatsApp" : "Off";
         String copies = s.copiesOut && s.copiesIn ? "Both ways" : s.copiesOut ? "Phone to Mac" : s.copiesIn ? "Mac to phone" : "Off";
         return List.of(
@@ -441,7 +452,7 @@ public class MainActivity extends Activity {
                         }),
                 row(R.drawable.ic_whatsapp, Ui.Hue.GREEN, "WhatsApp",
                         whatsAppNote != null ? whatsAppNote : s.whatsAppCodes || s.whatsAppLinked ? "Copy codes to your Mac"
-                                : s.connected ? "Needs notification access. " + (s.ring ? "Only WhatsApp and Clock are read." : "Only WhatsApp is read.") : "Connect to your Mac first")
+                                : s.connected ? "Needs notification access. " + (s.ring ? "Only WhatsApp, Clock, Maps and delivery apps are read." : "Only WhatsApp is read.") : "Connect to your Mac first")
                         .toggle(s.whatsAppCodes).enabled(canToggle).onClick(v -> {
                             tick(v, !s.whatsAppCodes);
                             toggleWhatsApp();
@@ -457,7 +468,12 @@ public class MainActivity extends Activity {
                         shows(R.drawable.ic_codes, Ui.Hue.BLUE, "Login codes", "For 30 seconds", s, s.ringCodes, Ring.CODES),
                         shows(R.drawable.ic_timer, Ui.Hue.YELLOW, "Timers", s.whatsAppLinked ? "From the Clock app" : access, s, s.ringTimers && s.whatsAppLinked, Ring.TIMERS),
                         shows(R.drawable.ic_music, Ui.Hue.GREEN, "Spotify", s.whatsAppLinked ? "While it plays" : access, s, s.ringMusic && s.whatsAppLinked, Ring.MUSIC),
-                        shows(R.drawable.ic_files, Ui.Hue.CYAN, "Files", "While they are on their way", s, s.ringFiles, Ring.FILES))),
+                        shows(R.drawable.ic_files, Ui.Hue.CYAN, "Files", "While they are on their way", s, s.ringFiles, Ring.FILES),
+                        shows(R.drawable.ic_maps, Ui.Hue.CYAN, "Google Maps", s.whatsAppLinked ? "While it gives directions" : access, s, s.ringRoutes && s.whatsAppLinked, Ring.ROUTES),
+                        shows(R.drawable.ic_rides, Ui.Hue.ORANGE, "Deliveries and rides", s.whatsAppLinked ? "Pathao, Uber, foodpanda and Foodi" : access, s, s.ringRides && s.whatsAppLinked, Ring.RIDES),
+                        shows(R.drawable.ic_torch, Ui.Hue.YELLOW, "Flashlight", "While it is on", s, s.ringTorch, Ring.TORCH),
+                        shows(R.drawable.ic_power, Ui.Hue.GREEN, "Charging", "When you plug in", s, s.ringPower, Ring.POWER),
+                        shows(R.drawable.ic_buds, Ui.Hue.VIOLET, "Earbuds", "When they connect", s, s.ringBuds, Ring.BUDS))),
                 new Part("Movement", List.of(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Move with the music",
                         s.sound ? "Follows the real sound" : soundRefused ? "Allow Microphone in Permissions first" : "Android asks for the microphone. Relay never listens to it.")
                         .toggle(s.sound && s.ringMoves).enabled(s.ring && s.ringMusic && s.whatsAppLinked).onClick(v -> {
@@ -468,7 +484,7 @@ public class MainActivity extends Activity {
     }
 
     private Ui.Row shows(int icon, Ui.Hue hue, String title, String summary, State s, boolean on, String key) {
-        boolean reads = key.equals(Ring.TIMERS) || key.equals(Ring.MUSIC);
+        boolean reads = List.of(Ring.TIMERS, Ring.MUSIC, Ring.ROUTES, Ring.RIDES).contains(key);
         return row(icon, hue, title, summary).toggle(on).enabled(s.ring).onClick(v -> {
             if (reads && !s.whatsAppLinked) allowNotifications(s);
             flip(v, key, !on);

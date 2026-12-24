@@ -5,8 +5,20 @@ import android.animation.ValueAnimator;
 import android.app.Notification;
 import android.app.ActivityOptions;
 import android.app.PendingIntent;
+import android.bluetooth.BluetoothA2dp;
+import android.bluetooth.BluetoothClass;
+import android.bluetooth.BluetoothDevice;
+import android.bluetooth.BluetoothLeAudio;
+import android.bluetooth.BluetoothProfile;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.content.res.Resources;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
@@ -16,11 +28,15 @@ import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
+import android.hardware.camera2.CameraAccessException;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
 import android.hardware.display.DisplayManager;
 import android.media.MediaMetadata;
 import android.media.session.MediaController;
 import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -40,6 +56,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * The one thing that matters right now, around the front camera: a login code, the timer, what Spotify plays, or a file
@@ -49,7 +66,8 @@ import java.util.List;
  */
 final class Ring {
     static final String CLOCK = "com.google.android.deskclock";
-    private static final int BLUE = 0xFF8AB4F8, YELLOW = 0xFFFDD663, RED = 0xFFF28B82, GREEN = 0xFF1ED760, WHITE = 0xFFE8EAED,
+    private static final int BLUE = 0xFF8AB4F8, YELLOW = 0xFFFDD663, RED = 0xFFF28B82, GREEN = 0xFF1ED760, CYAN = 0xFF78D9EC, LIGHT = 0xFFFFE2A8,
+            ORANGE = 0xFFFCAD70, MINT = 0xFF81C995, WHITE = 0xFFE8EAED,
             TRACK = 0xFF3A3A3F;
     private static final String SPOTIFY = "com.spotify.music";
     /** Something that is paused can be continued here for a moment, and is then no longer needed. */
@@ -60,7 +78,7 @@ final class Ring {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final float dp;
     private final Sound sound;
-    /** The newest first. */
+    /** The most important first, and of two that are as important the newer one. */
     private final List<Thing> things = new ArrayList<>();
     private Thing now;
     /** The user swiped past the last one, so nothing is shown until they swipe back or something new comes. */
@@ -70,6 +88,8 @@ final class Ring {
     private Large large;
     private Thing onCard;
     private boolean open;
+    /** How much of the phone's bar is free when it opens, as ClipService.barRoom says it. */
+    private int[] room;
     private final Runnable shut = () -> open(false, 0), again = this::update;
 
     Ring(ClipService service) {
@@ -91,17 +111,21 @@ final class Ring {
     }
 
     /** What it shows, and whether it moves with the music. All are on until the user turns them off. */
-    static final String CODES = "ringCodes", TIMERS = "ringTimers", MUSIC = "ringMusic", FILES = "ringFiles", MOVES = "ringMoves";
+    static final String CODES = "ringCodes", TIMERS = "ringTimers", MUSIC = "ringMusic", FILES = "ringFiles", MOVES = "ringMoves",
+            ROUTES = "ringRoutes", TORCH = "ringTorch", RIDES = "ringRides", POWER = "ringPower", BUDS = "ringBuds";
 
     void setShows(String what, boolean on) {
         service.setWants(what, on);
         if (!isOn()) return;
         if (what.equals(MUSIC)) musicChanged();
         else if (what.equals(MOVES)) update();
+        else if (what.equals(TORCH)) watchTorch();
         else if (!on) {
             for (Thing t : new ArrayList<>(things))
-                if (what.equals(CODES) && t instanceof Code || what.equals(TIMERS) && t instanceof Timer || what.equals(FILES) && t instanceof Moving) remove(t);
-        } else if (what.equals(TIMERS) && CodeListener.instance != null) CodeListener.instance.lookForTimer(this);
+                if (what.equals(CODES) && t instanceof Code || what.equals(TIMERS) && t instanceof Timer || what.equals(FILES) && t instanceof Moving
+                        || what.equals(ROUTES) && t instanceof Route || what.equals(RIDES) && t instanceof Ride
+                        || what.equals(POWER) && t instanceof Power || what.equals(BUDS) && t instanceof Buds) remove(t);
+        } else if (List.of(TIMERS, ROUTES, RIDES).contains(what) && CodeListener.instance != null) CodeListener.instance.lookAround(this);
     }
 
     private boolean moves() {
@@ -114,11 +138,15 @@ final class Ring {
 
     private void start() {
         watchMusic();
-        if (CodeListener.instance != null) CodeListener.instance.lookForTimer(this);
+        watchTorch();
+        watchBuds();
+        if (CodeListener.instance != null) CodeListener.instance.lookAround(this);
     }
 
     void stop() {
         forgetMusic();
+        forgetTorch();
+        forgetBuds();
         main.removeCallbacksAndMessages(null);
         things.clear();
         now = null;
@@ -133,28 +161,62 @@ final class Ring {
 
     // ---- What there is to show
 
-    /** The newest comes first, and stays first until it is over or the user swipes to another one. */
+    /**
+     * What is new shows itself for a moment. Then the ring goes to what matters most, or to what the user swiped to, if
+     * nothing more important has come since.
+     */
     private void add(Thing t, long millis) {
         if (!things.contains(t)) things.add(0, t);
+        sort();
+        if (chosen != null && !(t instanceof Brief) && rank(t) > rank(chosen)) chosen = null;
+        if (!urgent(t) && now != null && (large != null || open && urgent(now))) { // not over something the user is busy with
+            update();
+            return;
+        }
         now = t;
         gone = false;
         update();
         if (millis > 0 && !service.inFront(t.app())) {
             shrink(); // the card of something else
             open(true, millis);
-        }
+        } else if (!urgent(t)) open(false, 0);
     }
 
     private void remove(Thing t) {
         if (t == null || !things.remove(t)) return;
         main.removeCallbacksAndMessages(t);
+        if (chosen == t) chosen = null;
         if (onCard == t) shrink();
         if (now == t) {
-            now = things.isEmpty() ? null : things.get(0);
             open(false, 0);
+            if (now == t) now = first(); // while there is a card
         }
         if (now == null) gone = false;
         update();
+    }
+
+    /** What the user swiped to. */
+    private Thing chosen;
+
+    /** Codes and a timer that has ended cannot wait. */
+    private static boolean urgent(Thing t) {
+        return t instanceof Code || t instanceof Timer i && i.over();
+    }
+
+    /** How much it matters while nothing is new. */
+    private static int rank(Thing t) {
+        return t instanceof Timer i ? i.over() ? 9 : 6 : t instanceof Code ? 8 : t instanceof Route ? 7 : t instanceof Ride ? 5
+                : t instanceof Moving ? 4 : t instanceof Torch ? 3 : quiet(t) ? 0 : t instanceof Music ? 2 : 1;
+    }
+
+    private void sort() {
+        things.sort((a, b) -> rank(b) - rank(a));
+    }
+
+    private Thing first() {
+        sort();
+        return chosen != null && !quiet(chosen) && things.contains(chosen) && !(!things.isEmpty() && urgent(things.get(0))) ? chosen
+                : things.isEmpty() ? null : things.get(0);
     }
 
     private void removeLater(Thing t, long millis) {
@@ -164,10 +226,16 @@ final class Ring {
 
     private void open(boolean on, long millis) {
         main.removeCallbacks(shut);
+        if (on && !open) room = service.barRoom();
         open = on && now != null && !gone;
-        if (!open && large == null && quiet(now)) for (Thing t : things) if (!quiet(t)) {
-            now = t; // paused music leaves the camera to anything else
-            break;
+        if (!open && large == null) {
+            Thing was = now;
+            now = first();
+            if (was instanceof Brief b && b.hidden) gone = true; // as it was before
+            if (now != was && urgent(now) && !gone) { // it had to wait
+                open = true;
+                millis = now instanceof Code ? 8000 : 0;
+            }
         }
         if (open && millis > 0) main.postDelayed(shut, millis);
         if (bar != null) bar.changed();
@@ -207,9 +275,8 @@ final class Ring {
     private void expand() {
         if (now == null || large != null) return;
         gone = false;
-        Thing t = now;
-        open(false, 0);
-        now = t;
+        open = false;
+        main.removeCallbacks(shut);
         if (now instanceof Moving m) {
             if (service.files.expand(m.file, m.incoming, m.done, m.see, m.folder)) remove(m);
             return;
@@ -229,7 +296,7 @@ final class Ring {
         if (large != null) large.close();
         large = null;
         onCard = null;
-        open(false, 0);
+        open(open, 5000); // open if something new came meanwhile
         update();
     }
 
@@ -273,6 +340,12 @@ final class Ring {
 
         @Override public void follow() {}
 
+        @Override public void seek(float part) {}
+
+        @Override public void pressHeart() {}
+
+        @Override public void level(float part) {}
+
         @Override public float[] notes(float dt) {
             return null;
         }
@@ -295,6 +368,34 @@ final class Ring {
 
         int right() {
             return 0;
+        }
+
+        /** On the left, without being a button; 0 for none. */
+        int sign() {
+            return 0;
+        }
+
+        /** A picture from the app itself instead of that icon, or null. */
+        @Override public Drawable drawing() {
+            return null;
+        }
+
+        /** Whether the two sides may come out. */
+        boolean ready() {
+            return true;
+        }
+
+        /** Since when the ring shows it. */
+        long born;
+
+        /** In seconds. */
+        float age() {
+            return born == 0 ? 0 : !ValueAnimator.areAnimatorsEnabled() ? 9 : (SystemClock.uptimeMillis() - born) / 1000f;
+        }
+
+        /** Draws a ring of its own, and says so. */
+        boolean ring(Canvas c, Paint paint, float ring) {
+            return false;
         }
 
         /** Said for TalkBack. */
@@ -426,10 +527,10 @@ final class Ring {
             return;
         }
         boolean fresh = t == null, paused = !value.containsKey("zeroElapsedRealtime");
-        if (fresh && paused) return; // it comes back when it goes on
         if (fresh) t = new Timer(posted.getKey());
         boolean rang = t.over();
         t.read(value, posted.getNotification());
+        if (fresh && paused) return; // it comes back when it goes on
         if (fresh) add(t, t.over() ? 0 : 4000);
         if (t.over() && !rang) t.ring(); // Clock posts another notification for a timer that has ended
         if (paused) removeLater(t, PAUSED_LIFE);
@@ -437,8 +538,15 @@ final class Ring {
         if (bar != null) bar.changed();
     }
 
-    void timerGone(String key) {
-        remove(timer(key));
+    private Lengths lengths;
+
+    /** How long this timer is in all, also if Relay was not there when it started. */
+    private long length(String name, long left, boolean paused) {
+        SharedPreferences kept = service.getSharedPreferences("timers", Context.MODE_PRIVATE);
+        if (lengths == null) lengths = Lengths.read(kept.getString("all", ""));
+        long total = lengths.of(name, left, paused, System.currentTimeMillis());
+        kept.edit().putString("all", lengths.write()).apply();
+        return total;
     }
 
     private Timer timer(String key) {
@@ -483,7 +591,7 @@ final class Ring {
             paused = !value.containsKey("zeroElapsedRealtime");
             if (paused) rest = value.getLong("pausedDuration", remains());
             else end = value.getLong("zeroElapsedRealtime");
-            total = Math.max(total, remains());
+            if (paused || remains() > 0) total = length(name, remains(), paused);
             main.removeCallbacks(bell);
             if (!paused && remains() > 0) main.postDelayed(bell, remains());
         }
@@ -623,7 +731,7 @@ final class Ring {
     private final MediaSessionManager.OnActiveSessionsChangedListener sessions = this::playing;
     private final List<MediaController> players = new ArrayList<>();
     private Music music;
-    private boolean watching;
+    private boolean watching, arriving;
 
     private void watchMusic() {
         if (watching) return;
@@ -632,7 +740,9 @@ final class Ring {
         try {
             m.addOnActiveSessionsChangedListener(sessions, listener, main);
             watching = true;
+            arriving = true;
             playing(m.getActiveSessions(listener));
+            arriving = false;
         } catch (SecurityException e) {
             Log.i(PhoneLink.TAG, "no notification access, so no music around the camera");
         }
@@ -690,19 +800,28 @@ final class Ring {
         for (MediaController c : players) if (on == null && same == null && title(c) != null) same = c;
         if (on == null) on = same;
         if (on == null || title(on) == null) {
-            if (music != null) main.removeCallbacks(music.search);
-            remove(music);
-            music = null;
+            if (music == null) return;
+            main.removeCallbacks(music.search);
+            // Spotify can start its player anew, above all when it was asleep, and is then away for a moment.
+            if (service.wants(MUSIC) && things.contains(music)) {
+                if (!music.leaving) removeLater(music, music.starts() ? 8000 : 2000);
+                music.leaving = true;
+            } else {
+                remove(music);
+                music = null;
+            }
         } else {
             boolean fresh = music == null || !things.contains(music), played = !fresh && music.on;
             if (fresh) music = new Music();
+            if (music.leaving) main.removeCallbacksAndMessages(music);
+            music.leaving = false;
             music.player = on;
             music.look();
             if (music.on) {
                 boolean back = music.quiet;
                 main.removeCallbacksAndMessages(music);
                 music.quiet = false;
-                if (fresh) add(music, 4000);
+                if (fresh) add(music, arriving ? 0 : 4000); // Relay itself has just started: nothing is new
                 else if (back) {
                     if (gone || now == null) now = music;
                     gone = false;
@@ -711,14 +830,14 @@ final class Ring {
                 music.quiet = true;
                 things.add(music);
                 if (now == null) now = music;
-            } else if (played) {
-                // Not at once, because between two songs it stops for a moment as well.
+            } else if (played || !music.quiet) {
+                // Not at once, because between two songs it stops for a moment as well, and it takes a moment to start.
                 Music m = music;
                 main.postDelayed(() -> {
                     m.quiet = true;
                     if (!open) open(false, 0);
                     update();
-                }, m, 700);
+                }, m, m.starts() ? 8000 : 700);
             }
             update();
         }
@@ -731,6 +850,16 @@ final class Ring {
         /** The player said something about the song: only then can it have another picture. */
         private boolean news;
         private int searches;
+        /** Its player is gone, and it will be too unless there is another one soon. */
+        private boolean leaving;
+        /** When the user last wanted it to play. */
+        private long asked;
+
+        /** The user has just pressed play, which can take a while if Spotify was asleep. */
+        private boolean starts() {
+            return asked != 0 && SystemClock.elapsedRealtime() - asked < 8000;
+        }
+
         private final Runnable search = () -> {
             searches++; // only these count, because Spotify can report a new song thirty times at once
             news = true;
@@ -748,9 +877,11 @@ final class Ring {
             MediaMetadata m = player.getMetadata();
             state = player.getPlaybackState();
             on = plays(player);
+            lookForHeart();
             String t = Ring.title(player), a = m == null ? null : m.getString(MediaMetadata.METADATA_KEY_ARTIST);
             boolean same = t != null && t.equals(title) && java.util.Objects.equals(a, artist);
             title = t;
+            if (!same) wanted = 0;
             artist = a;
             all = m == null ? 0 : m.getLong(MediaMetadata.METADATA_KEY_DURATION);
             if (!same) {
@@ -785,9 +916,63 @@ final class Ring {
             return GREEN;
         }
 
+        /** Spotify's own button for the user's library, and what the user has just made of it until Spotify says so too. */
+        private PlaybackState.CustomAction collect;
+        private int liked, wanted;
+        private long wantedAt;
+
+        /** Spotify tells whether it has the song only by the picture on that button: a plus, or a tick. */
+        private void lookForHeart() {
+            collect = null;
+            liked = 0;
+            if (state == null) return;
+            for (PlaybackState.CustomAction i : state.getCustomActions()) {
+                String picture = "";
+                try {
+                    picture = service.getPackageManager().getResourcesForApplication(SPOTIFY).getResourceEntryName(i.getIcon());
+                } catch (PackageManager.NameNotFoundException | Resources.NotFoundException e) {
+                    // Then the name of the button has to do.
+                }
+                boolean plus = picture.contains("plus"), tick = picture.contains("check") || picture.contains("heart");
+                if (!plus && !tick && !i.getAction().startsWith("ADD_TO")) continue;
+                collect = i;
+                liked = tick ? 2 : 1;
+                if (liked == wanted) wanted = 0;
+                return;
+            }
+        }
+
+        @Override public int heart() {
+            if (collect == null) return 0;
+            return wanted != 0 && SystemClock.elapsedRealtime() - wantedAt < 4000 ? wanted : liked;
+        }
+
+        @Override public void pressHeart() {
+            if (collect == null) return;
+            wanted = heart() == 2 ? 1 : 2;
+            wantedAt = SystemClock.elapsedRealtime();
+            player.getTransportControls().sendCustomAction(collect, collect.getExtras());
+        }
+
+        /** Where the user sent the song, until the player says where it is. */
+        private float sought;
+        private long soughtAt;
+
+        @Override public boolean seeks() {
+            return can(PlaybackState.ACTION_SEEK_TO) && all > 0;
+        }
+
+        @Override public void seek(float part) {
+            sought = part * all;
+            soughtAt = SystemClock.elapsedRealtime();
+            player.getTransportControls().seekTo((long) sought);
+        }
+
         @Override float part() {
             PlaybackState s = state;
             if (s == null || all <= 0) return 1; // not known
+            long since = SystemClock.elapsedRealtime() - soughtAt;
+            if (soughtAt != 0 && s.getLastPositionUpdateTime() < soughtAt && since < 3000) return Math.max(0, Math.min(1, (sought + (on ? since : 0)) / all));
             float at = s.getPosition();
             if (s.getState() == PlaybackState.STATE_PLAYING) at += (SystemClock.elapsedRealtime() - s.getLastPositionUpdateTime()) * s.getPlaybackSpeed();
             return Math.max(0, Math.min(1, at / all));
@@ -814,8 +999,20 @@ final class Ring {
         }
 
         @Override void pressLeft() {
-            if (on()) player.getTransportControls().pause();
-            else player.getTransportControls().play();
+            if (on()) {
+                asked = 0;
+                player.getTransportControls().pause();
+            } else {
+                asked = SystemClock.elapsedRealtime();
+                quiet = false; // stays on the screen until it plays
+                player.getTransportControls().play();
+                main.removeCallbacksAndMessages(this);
+                main.postDelayed(() -> { // unless it never does
+                    quiet = !on;
+                    if (!open) open(false, 0);
+                    update();
+                }, this, 8000);
+            }
         }
 
         @Override void pressRight() {
@@ -836,8 +1033,12 @@ final class Ring {
 
         /** How much is left. */
         @Override public String value() {
+            return valueAt(part());
+        }
+
+        @Override public String valueAt(float part) {
             if (all <= 0) return "";
-            long s = Math.round(all * (1 - part()) / 1000.0);
+            long s = Math.round(all * (1 - part) / 1000.0);
             return s / 60 + ":" + two(s % 60);
         }
 
@@ -898,6 +1099,779 @@ final class Ring {
 
         @Override public long next() {
             return on() && moves() ? 1 : 1000; // the ring moves with the sound
+        }
+    }
+
+    // ---- What only says something for a moment. What was there before comes back as it was.
+
+    private abstract class Brief extends Thing {
+        private final boolean hidden = gone;
+    }
+
+    /** Not while the user is in the middle of something, or when nobody would see it. */
+    private boolean mayInterrupt() {
+        return visible() && large == null && !(open && urgent(now));
+    }
+
+    private void show(Brief b, long millis) {
+        add(b, millis);
+        end(b, millis + 700);
+    }
+
+    private void end(Brief b, long millis) {
+        main.removeCallbacksAndMessages(b);
+        main.postDelayed(() -> {
+            if (onCard == b) end(b, 700);
+            else remove(b);
+        }, b, millis);
+    }
+
+    private <T extends Thing> T find(Class<T> kind) {
+        for (Thing t : things) if (kind.isInstance(t)) return kind.cast(t);
+        return null;
+    }
+
+    private String clock(long millis) {
+        return android.text.format.DateFormat.getTimeFormat(service).format(new java.util.Date(millis));
+    }
+
+    // ---- Charging
+
+    private Boolean plugged;
+    private int percent;
+
+    void power(boolean in, int level) {
+        boolean fresh = in && Boolean.FALSE.equals(plugged);
+        plugged = in;
+        percent = level;
+        Power p = find(Power.class);
+        if (!in) remove(p);
+        else if (p != null) p.look();
+        else if (fresh && isOn() && service.wants(POWER) && mayInterrupt()) show(new Power(), 4500);
+        if (bar != null) bar.changed();
+    }
+
+    /** The ring fills from the bottom, on both sides at once. */
+    private final class Power extends Brief {
+        private long full;
+
+        Power() {
+            look();
+            main.postDelayed(this::look, 1500); // Android needs a moment to know
+        }
+
+        void look() {
+            long left = service.getSystemService(BatteryManager.class).computeChargeTimeRemaining();
+            full = left <= 0 ? 0 : System.currentTimeMillis() + left;
+        }
+
+        @Override public int color() {
+            return MINT;
+        }
+
+        @Override float part() {
+            return percent / 100f;
+        }
+
+        @Override boolean ring(Canvas c, Paint paint, float ring) {
+            float t = Math.max(0, Math.min(1, (age() - 0.25f) / 1.1f)), half = 180 * part() * (1 - (1 - t) * (1 - t) * (1 - t));
+            circle(c, paint, ring, color());
+            if (half > 0) c.drawArc(-ring, -ring, ring, ring, 90 - half, 2 * half, false, paint);
+            return true;
+        }
+
+        @Override int sign() {
+            return icon();
+        }
+
+        @Override String after() {
+            return percent + "%";
+        }
+
+        @Override String says() {
+            return "Charging, " + percent + " percent";
+        }
+
+        @Override public String title() {
+            return percent >= 100 ? "Fully charged" : "Charging";
+        }
+
+        @Override public String second() {
+            return percent >= 100 || full == 0 ? "Plugged in" : "Full at " + clock(full);
+        }
+
+        @Override public String value() {
+            return after();
+        }
+
+        @Override public int icon() {
+            return R.drawable.ic_ring_bolt;
+        }
+
+        @Override public float progress() {
+            return part();
+        }
+
+        @Override public int[] buttons() {
+            return new int[3];
+        }
+
+        @Override public int mainButton() {
+            return -1;
+        }
+
+        @Override public String buttonSays(int i) {
+            return null;
+        }
+
+        @Override public void press(int i) {}
+
+        @Override public long next() {
+            return age() < 1.5f ? 1 : 1000;
+        }
+    }
+
+    // ---- Earbuds and headphones, when they connect
+
+    private static final String BATTERY = "android.bluetooth.device.action.BATTERY_LEVEL_CHANGED";
+    private boolean watchingBuds;
+    private String newest;
+    private long newestAt;
+
+    private void watchBuds() {
+        if (watchingBuds) return;
+        IntentFilter f = new IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
+        f.addAction(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED);
+        f.addAction(BATTERY);
+        service.registerReceiver(buds, f); // only Android itself can send these
+        watchingBuds = true;
+    }
+
+    private void forgetBuds() {
+        if (watchingBuds) service.unregisterReceiver(buds);
+        watchingBuds = false;
+    }
+
+    private final BroadcastReceiver buds = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            BluetoothDevice d = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
+            Buds b = find(Buds.class);
+            if (d == null) return;
+            if (BATTERY.equals(i.getAction())) {
+                if (b != null && b.device.equals(d)) b.look();
+                if (bar != null) bar.changed();
+                return;
+            }
+            int state = i.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+            if (state == BluetoothProfile.STATE_DISCONNECTED && b != null && b.device.equals(d)) remove(b);
+            if (state != BluetoothProfile.STATE_CONNECTED || !worn(d)) return;
+            // Some connect in two ways, one after the other.
+            long t = SystemClock.elapsedRealtime();
+            if (d.getAddress().equals(newest) && t - newestAt < 10_000) return;
+            newest = d.getAddress();
+            newestAt = t;
+            connected(d, 0);
+        }
+    };
+
+    /** On the ears, and not a speaker or a car. */
+    private static boolean worn(BluetoothDevice d) {
+        BluetoothClass c = d.getBluetoothClass();
+        return c != null && List.of(BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET, BluetoothClass.Device.AUDIO_VIDEO_HEADPHONES,
+                BluetoothClass.Device.AUDIO_VIDEO_HANDSFREE).contains(c.getDeviceClass());
+    }
+
+    /** They say how full they are a moment after they connect, or never. */
+    private void connected(BluetoothDevice d, int tries) {
+        if (!isOn() || !service.wants(BUDS)) return;
+        if (battery(d) < 0 && tries < 6) main.postDelayed(() -> connected(d, tries + 1), 400);
+        else if (find(Buds.class) == null && mayInterrupt()) show(new Buds(d), 4500);
+    }
+
+    /** From 0 to 100, or less than 0 if it is not known. Android has this only for its own apps to see, but lets others ask. */
+    private static int battery(BluetoothDevice d) {
+        try {
+            return (int) BluetoothDevice.class.getMethod("getBatteryLevel").invoke(d);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return -1;
+        }
+    }
+
+    /** Two dots come in from the sides and close the ring. */
+    private final class Buds extends Brief {
+        private static final float COME = 0.55f;
+        private final BluetoothDevice device;
+        private final String name;
+        private int level;
+
+        Buds(BluetoothDevice d) {
+            device = d;
+            String s = d.getAlias();
+            name = s == null || s.isBlank() ? "Earbuds" : s;
+            look();
+        }
+
+        void look() {
+            level = battery(device);
+        }
+
+        @Override public int color() {
+            return WHITE;
+        }
+
+        @Override float part() {
+            return level < 0 ? 1 : level / 100f;
+        }
+
+        @Override boolean ready() {
+            return age() > COME + 0.05f;
+        }
+
+        @Override boolean ring(Canvas c, Paint paint, float ring) {
+            float in = Math.min(1, age() / COME), on = Math.max(0, Math.min(1, (age() - COME) / 0.7f));
+            circle(c, paint, ring, color());
+            if (in < 1) {
+                float away = ring + (70 - ring) * (1 - in) * (1 - in) * (1 - in);
+                paint.setStyle(Paint.Style.FILL);
+                for (int way = -1; way < 2; way += 2) {
+                    paint.setColor(0xFF000000); // also seen on a white app
+                    c.drawCircle(way * away, 0, 6.5f, paint);
+                    paint.setColor(color());
+                    c.drawCircle(way * away, 0, 4.5f, paint);
+                }
+                paint.setStyle(Paint.Style.STROKE);
+                return true;
+            }
+            // From where each one arrived, both ways, until the ring is as full as they are.
+            float grown = 1 - (1 - on) * (1 - on) * (1 - on), end = 360 * part();
+            for (int from = 0; from <= 180; from += 180) {
+                float a = 90 * (1 - grown) + from, b = Math.min(end, from + 90 + 90 * grown);
+                if (b > a) c.drawArc(-ring, -ring, ring, ring, a - 90, b - a, false, paint);
+            }
+            return true;
+        }
+
+        @Override int sign() {
+            return icon();
+        }
+
+        @Override String after() {
+            return level < 0 ? null : level + "%";
+        }
+
+        @Override String says() {
+            return name + " connected" + (level < 0 ? "" : ", " + level + " percent");
+        }
+
+        @Override public String title() {
+            return name;
+        }
+
+        @Override public String second() {
+            return "Connected";
+        }
+
+        @Override public String value() {
+            return level < 0 ? "" : after();
+        }
+
+        @Override public int icon() {
+            return R.drawable.ic_ring_buds;
+        }
+
+        @Override public float progress() {
+            return level < 0 ? -1 : part();
+        }
+
+        @Override public int[] buttons() {
+            return new int[3];
+        }
+
+        @Override public int mainButton() {
+            return -1;
+        }
+
+        @Override public String buttonSays(int i) {
+            return null;
+        }
+
+        @Override public void press(int i) {}
+
+        @Override public long next() {
+            return age() < 1.5f ? 1 : 1000;
+        }
+    }
+
+    // ---- The flashlight, while it is on
+
+    private boolean watchingTorch;
+
+    private void watchTorch() {
+        forgetTorch();
+        if (!isOn() || !service.wants(TORCH)) return;
+        service.getSystemService(CameraManager.class).registerTorchCallback(light, main);
+        watchingTorch = true;
+    }
+
+    private void forgetTorch() {
+        if (watchingTorch) service.getSystemService(CameraManager.class).unregisterTorchCallback(light);
+        watchingTorch = false;
+        remove(find(Torch.class));
+    }
+
+    private final CameraManager.TorchCallback light = new CameraManager.TorchCallback() {
+        @Override public void onTorchModeChanged(String camera, boolean on) {
+            Torch t = find(Torch.class);
+            if (!on && t != null && t.camera.equals(camera)) remove(t);
+            if (on && t == null) add(new Torch(camera), 4000);
+        }
+
+        @Override public void onTorchStrengthLevelChanged(String camera, int level) {
+            Torch t = find(Torch.class);
+            if (t != null && t.camera.equals(camera)) t.strength = level;
+            if (bar != null) bar.changed();
+        }
+    };
+
+    /** The brighter it is, the thicker the ring. */
+    private final class Torch extends Thing {
+        private final String camera;
+        private final CameraManager cameras = service.getSystemService(CameraManager.class);
+        private final long since = SystemClock.elapsedRealtime();
+        /** From 1 to `most`; not every phone can do more than on and off. */
+        private int strength = 1, most = 1;
+
+        Torch(String camera) {
+            this.camera = camera;
+            try {
+                Integer n = cameras.getCameraCharacteristics(camera).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+                most = n == null ? 1 : n;
+                strength = most > 1 ? cameras.getTorchStrengthLevel(camera) : 1;
+            } catch (CameraAccessException | RuntimeException e) {
+                Log.i(PhoneLink.TAG, "no strength of the flashlight: " + e);
+            }
+        }
+
+        @Override public int color() {
+            return LIGHT;
+        }
+
+        @Override float part() {
+            return Math.max(0, Math.min(1, strength / (float) most));
+        }
+
+        @Override boolean ring(Canvas c, Paint paint, float ring) {
+            paint.setStrokeWidth(1.4f + 3 * part());
+            paint.setColor(color());
+            c.drawCircle(0, 0, ring, paint);
+            return true;
+        }
+
+        @Override int sign() {
+            return icon();
+        }
+
+        @Override String after() {
+            return most > 1 ? Math.round(100 * part()) + "%" : "On";
+        }
+
+        @Override String says() {
+            return "Flashlight on";
+        }
+
+        @Override public String title() {
+            return "Flashlight";
+        }
+
+        @Override public String second() {
+            long m = (SystemClock.elapsedRealtime() - since) / 60_000;
+            return m < 1 ? "Just turned on" : m < 60 ? "On for " + m + " min" : "On for " + m / 60 + " h " + m % 60 + " min";
+        }
+
+        @Override public String value() {
+            return after();
+        }
+
+        @Override public int icon() {
+            return R.drawable.ic_ring_torch;
+        }
+
+        @Override public float level() {
+            return most > 1 ? part() : -1;
+        }
+
+        @Override public void level(float part) {
+            int want = Math.max(1, Math.round(part * most));
+            if (want == strength) return;
+            strength = want;
+            try {
+                cameras.turnOnTorchWithStrengthLevel(camera, want);
+            } catch (CameraAccessException | RuntimeException e) {
+                Log.i(PhoneLink.TAG, "the flashlight did not change: " + e);
+            }
+        }
+
+        @Override public int[] buttons() {
+            return new int[] {R.drawable.ic_ring_power, 0, 0};
+        }
+
+        @Override public int mainButton() {
+            return 0;
+        }
+
+        @Override public String buttonSays(int i) {
+            return "Turn off";
+        }
+
+        @Override public void press(int i) {
+            try {
+                cameras.setTorchMode(camera, false);
+            } catch (CameraAccessException | RuntimeException e) {
+                Log.i(PhoneLink.TAG, "the flashlight stayed on: " + e);
+            }
+        }
+    }
+
+    /** The grey ring under what a thing draws, with the paint then ready for its colour. */
+    private static void circle(Canvas c, Paint paint, float ring, int color) {
+        paint.setStrokeWidth(2.6f);
+        paint.setColor(TRACK);
+        c.drawCircle(0, 0, ring, paint);
+        paint.setStrokeWidth(2.8f);
+        paint.setColor(color);
+    }
+
+    // ---- Directions from Maps, and food, parcels and rides on their way. Both come from what these apps show in the notifications.
+
+    static final String MAPS = "com.google.android.apps.maps";
+    /** The apps that bring something, and what they are called. */
+    static final Map<String, String> BRING = Map.of("com.ubercab", "Uber", "com.pathao.user", "Pathao",
+            "com.global.foodpanda.android", "foodpanda", "com.foodiBd", "Foodi");
+
+    /** Whether Relay looks into the notifications of this app. */
+    static boolean reads(String app) {
+        return CLOCK.equals(app) || MAPS.equals(app) || BRING.containsKey(app);
+    }
+
+    void noticed(StatusBarNotification n) {
+        if (CLOCK.equals(n.getPackageName())) timer(n);
+        else if (isOn() && MAPS.equals(n.getPackageName()) && service.wants(ROUTES)) route(n);
+        else if (isOn() && BRING.containsKey(n.getPackageName()) && service.wants(RIDES)) ride(n);
+    }
+
+    void noticeGone(StatusBarNotification n) {
+        for (Thing t : new ArrayList<>(things))
+            if (t instanceof Timer i && i.key.equals(n.getKey()) || t instanceof Posted p && p.key.equals(n.getKey())) remove(t);
+    }
+
+    private static String text(Notification n, String key) {
+        CharSequence s = n.extras.getCharSequence(key);
+        return s == null || s.toString().isBlank() ? null : s.toString().trim();
+    }
+
+    /** Follows a notification. A tap on the card opens what a tap on that would. */
+    private abstract class Posted extends Thing {
+        final String key, app;
+        Notification notice;
+
+        Posted(StatusBarNotification n) {
+            key = n.getKey();
+            app = n.getPackageName();
+            notice = n.getNotification();
+        }
+
+        @Override String app() {
+            return app;
+        }
+
+        @Override int sign() {
+            return icon();
+        }
+
+        @Override public void follow() {
+            PendingIntent i = notice.contentIntent;
+            if (i == null) return;
+            try {
+                i.send(service, 0, null, null, null, null, ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+            } catch (PendingIntent.CanceledException e) {
+                Log.i(PhoneLink.TAG, "the app took its link back");
+            }
+        }
+    }
+
+    private void route(StatusBarNotification posted) {
+        Notification n = posted.getNotification();
+        Route r = find(Route.class);
+        String says = text(n, Notification.EXTRA_TITLE);
+        // Before the first direction, Maps only says that it starts.
+        if (says == null || n.extras.getInt(Notification.EXTRA_PROGRESS_MAX) <= 0) return;
+        if (r != null && !r.key.equals(posted.getKey())) {
+            remove(r);
+            r = null;
+        }
+        boolean fresh = r == null;
+        if (fresh) r = new Route(posted);
+        String before = r.what + r.street;
+        r.read(n);
+        boolean turned = !before.equals(r.what + r.street), near = r.metres >= 0 && r.metres <= 100 && !r.told;
+        if (turned) r.told = false;
+        if (fresh) add(r, 4000);
+        else if ((turned || near) && large == null && !service.inFront(MAPS) && !(open && urgent(now))) {
+            // Right before a turn, and after it with the next one.
+            now = r;
+            gone = false;
+            update();
+            open(true, near ? 7000 : 4000);
+        }
+        if (near) r.told = true;
+        if (bar != null) bar.changed();
+    }
+
+    private final class Route extends Posted {
+        private String what = "", street, far;
+        private float metres, left, part;
+        /** How far the turn was when Maps first spoke of it. */
+        private float from;
+        /** It has come out for the turn that is near. */
+        private boolean told;
+        private String arrive;
+        private Drawable arrow;
+
+        Route(StatusBarNotification n) {
+            super(n);
+        }
+
+        void read(Notification n) {
+            notice = n;
+            String title = text(n, Notification.EXTRA_TITLE), sub = text(n, Notification.EXTRA_SUB_TEXT);
+            far = Trip.distance(text(n, "android.shortCriticalText"));
+            if (far == null) far = Trip.distance(title);
+            metres = Trip.metres(far);
+            String[] two = Trip.direction(title);
+            if (!what.equals(two[0]) || !java.util.Objects.equals(street, two[1])) from = 0;
+            from = Math.max(from, metres);
+            what = two[0];
+            street = two[1];
+            arrive = sub == null ? null : sub;
+            float all = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX), done = n.extras.getInt(Notification.EXTRA_PROGRESS);
+            part = Math.max(0, Math.min(1, done / all));
+            left = all - done;
+            arrow = n.getLargeIcon() == null ? null : n.getLargeIcon().loadDrawable(service);
+            if (arrow != null) arrow = arrow.mutate();
+        }
+
+        @Override public int color() {
+            return CYAN;
+        }
+
+        /** The way to the next turn, always with a little of its colour; the card has the whole way. */
+        @Override float part() {
+            return metres < 0 || from <= 0 ? Math.max(0.06f, part) : Math.max(0.06f, 1 - metres / from);
+        }
+
+        @Override String after() {
+            return far;
+        }
+
+        @Override String says() {
+            return (far == null ? "" : "In " + far + ", ") + what + (street == null ? "" : " onto " + street);
+        }
+
+        @Override public String title() {
+            return what;
+        }
+
+        @Override public String second() {
+            return street == null ? "Google Maps" : street;
+        }
+
+        @Override public String value() {
+            return far == null ? "" : far;
+        }
+
+        @Override public int icon() {
+            return R.drawable.ic_ring_straight;
+        }
+
+        @Override public Drawable drawing() {
+            return arrow;
+        }
+
+        @Override public float progress() {
+            return part;
+        }
+
+        @Override public String[] foot() {
+            java.time.LocalTime t = java.time.LocalTime.now();
+            int minutes = Trip.until(Trip.clock(arrive), t.getHour() * 60 + t.getMinute());
+            String way = Trip.length(left) + " left";
+            return new String[] {arrive, minutes < 0 || minutes > 20 * 60 ? way : Trip.time(minutes) + ", " + way};
+        }
+
+        /** Maps has a single button there, which ends the directions. */
+        private PendingIntent end() {
+            return notice.actions == null || notice.actions.length == 0 ? null : notice.actions[notice.actions.length - 1].actionIntent;
+        }
+
+        @Override public int[] buttons() {
+            return new int[] {end() == null ? 0 : R.drawable.ic_ring_close, 0, 0};
+        }
+
+        @Override public int mainButton() {
+            return -1;
+        }
+
+        @Override public String buttonSays(int i) {
+            return "End the directions";
+        }
+
+        @Override public void press(int i) {
+            if (end() != null) Ring.this.press(end());
+        }
+
+        @Override public String linkSays() {
+            return "Open Google Maps";
+        }
+    }
+
+    private void ride(StatusBarNotification posted) {
+        Notification n = posted.getNotification();
+        Ride r = null;
+        for (Thing t : things) if (t instanceof Ride i && i.key.equals(posted.getKey())) r = i;
+        boolean fresh = r == null;
+        if (fresh) r = new Ride(posted);
+        String before = r.title;
+        // Offers and the like do not stay, and have neither a time nor a progress.
+        if ((n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_GROUP_SUMMARY)) != Notification.FLAG_ONGOING_EVENT || !r.read(n)) {
+            if (!fresh) remove(r);
+            return;
+        }
+        if (fresh) add(r, 4000);
+        else if (!r.title.equals(before) && large == null && !gone && !(open && urgent(now)) && !service.inFront(r.app)) {
+            now = r; // the next step
+            open(true, 4000);
+        }
+        if (bar != null) bar.changed();
+    }
+
+    /** The ring has as many parts as the way of the order has steps, if the app says so. */
+    private final class Ride extends Posted {
+        private String title = "", minutes;
+        /** From 0 to 1, or -1. */
+        private float part;
+        private int steps;
+
+        Ride(StatusBarNotification n) {
+            super(n);
+        }
+
+        boolean read(Notification n) {
+            notice = n;
+            String t = text(n, Notification.EXTRA_TITLE), more = text(n, Notification.EXTRA_TEXT);
+            minutes = null;
+            for (String s : new String[] {text(n, "android.shortCriticalText"), t, more, text(n, Notification.EXTRA_SUB_TEXT)})
+                if (minutes == null) minutes = Trip.minutes(s);
+            title = t != null ? t : more != null ? more : BRING.get(app);
+            int all = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX), done = n.extras.getInt(Notification.EXTRA_PROGRESS);
+            boolean known = !n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE);
+            steps = 0;
+            ArrayList<Bundle> parts = n.extras.getParcelableArrayList("android.progressSegments", Bundle.class);
+            if (parts != null && !parts.isEmpty()) {
+                all = 0;
+                for (Bundle b : parts) all += b.getInt("length");
+            }
+            part = known && all > 0 ? Math.max(0, Math.min(1, done / (float) all)) : -1;
+            if (part >= 0 && parts != null && parts.size() > 1 && parts.size() <= 6) {
+                // Every step is drawn equally long, however long it takes.
+                steps = parts.size();
+                float at = 0;
+                for (Bundle b : parts) {
+                    float one = Math.max(1, b.getInt("length"));
+                    at += Math.max(0, Math.min(1, done / one));
+                    done -= (int) one;
+                }
+                part = at / steps;
+            }
+            return minutes != null || part >= 0;
+        }
+
+        @Override public int color() {
+            return ORANGE;
+        }
+
+        @Override float part() {
+            return part < 0 ? 1 : part;
+        }
+
+        @Override boolean ring(Canvas c, Paint paint, float ring) {
+            if (steps < 2) return false;
+            float one = 360f / steps, gap = 9.4f, at = part * steps;
+            for (int i = 0; i < steps; i++) {
+                float from = -90 + i * one + gap, whole = one - 2 * gap, on = Math.max(0, Math.min(1, at - i));
+                paint.setStrokeWidth(2.6f);
+                paint.setColor(TRACK);
+                c.drawArc(-ring, -ring, ring, ring, from, whole, false, paint);
+                if (on == 0) continue;
+                paint.setStrokeWidth(on < 1 && open ? 2.8f + 0.7f * (float) Math.sin(age() * 3) : 2.8f);
+                paint.setColor(color());
+                c.drawArc(-ring, -ring, ring, ring, from, whole * on, false, paint);
+            }
+            return true;
+        }
+
+        @Override String after() {
+            return minutes;
+        }
+
+        @Override String says() {
+            return BRING.get(app) + ", " + title + (minutes == null ? "" : ", " + minutes);
+        }
+
+        @Override public String title() {
+            return title;
+        }
+
+        @Override public String second() {
+            return BRING.get(app);
+        }
+
+        @Override public String value() {
+            return minutes == null ? "" : minutes;
+        }
+
+        @Override public int icon() {
+            return app.equals("com.ubercab") ? R.drawable.ic_ring_car : R.drawable.ic_ring_scooter;
+        }
+
+        @Override public float progress() {
+            return part;
+        }
+
+        @Override public int steps() {
+            return steps;
+        }
+
+        @Override public int[] buttons() {
+            return new int[3];
+        }
+
+        @Override public int mainButton() {
+            return -1;
+        }
+
+        @Override public String buttonSays(int i) {
+            return null;
+        }
+
+        @Override public void press(int i) {}
+
+        @Override public String linkSays() {
+            return "Open " + BRING.get(app);
+        }
+
+        @Override public long next() {
+            return steps > 1 && open ? 1 : 1000; // the step it is at breathes, but only while it is open
         }
     }
 
@@ -1025,7 +1999,7 @@ final class Ring {
         /** Half as high as the narrow part; the radius of the curves into it; of a button, and of the black around it. */
         private static final float NARROW = 12.5f, CURVE = 6, BUTTON = 13, AROUND = 16;
         /** Where the words start, and how far a finger may be from the camera to mean it. */
-        private static final float WORDS = 25, REACH = 26;
+        private static final float WORDS = 25, REACH = 26, SIGN = 34;
         /** For each group of notes, how many waves it makes around the ring, how fast they turn, and how high they can get. */
         private static final int[] WAVES = {7, 9, 11, 14, 18};
         private static final float[] TURN = {0.9f, -1.3f, 1.7f, -2.1f, 2.6f}, HIGH = {1.7f, 1, 0.7f, 0.45f, 0.3f};
@@ -1033,27 +2007,33 @@ final class Ring {
         /** One of the two sides: how far out its end is, how fast it moves, and where it should be. */
         private final class Side {
             float out, speed, to, end;
+            boolean back;
 
             /** Where the end belongs for these contents. */
-            void fit(float words, boolean button) {
+            void fit(float words, boolean button, boolean sign) {
                 end = button ? AROUND : NARROW;
-                to = button ? words > 0 ? WORDS + words + 7 + BUTTON : 42.5f : words > 0 ? WORDS + words + 7.5f - NARROW : 0;
+                to = sign && !button ? SIGN : button ? words > 0 ? WORDS + words + 7 + BUTTON : 42.5f : words > 0 ? WORDS + words + 7.5f - NARROW : 0;
             }
 
-            void step(float goal, float dt) {
+            /** Out with a small bounce, and back in as softly. Returns whether it has just run into the camera. */
+            boolean step(float goal, float dt) {
+                back = goal == 0;
+                float fast = speed, was = out;
                 for (int i = 0; i < 4; i++) {
-                    speed += ((goal - out) * 300 - speed * (goal > 0 ? 25 : 36)) * dt / 4;
+                    speed += ((goal - out) * (back ? 150 : 300) - speed * (back ? 19 : 25)) * dt / 4;
                     out += speed * dt / 4;
                 }
+                boolean hit = back && was > 0 && out <= 0 && fast < -20;
                 if (out < 0 || Math.abs(goal - out) < 0.05f && Math.abs(speed) < 0.5f) {
                     out = Math.max(0, Math.abs(goal - out) < 0.05f ? goal : 0);
                     speed = 0;
                 }
+                return hit;
             }
 
             /** How well its contents can be seen. */
             float seen() {
-                return to == 0 ? 0 : Math.max(0, Math.min(1, (out / to - 0.6f) / 0.35f));
+                return to == 0 ? 0 : Math.max(0, Math.min(1, back ? (out / to - 0.45f) / 0.45f : (out / to - 0.6f) / 0.35f));
             }
         }
 
@@ -1064,10 +2044,19 @@ final class Ring {
         private float x, y, hole;
         private final float ring;
         /** The black around the ring, which needs more room while the ring moves with the sound. */
-        private float body, turned;
+        private float body, turns, small = 1;
+        /** The words are on the left of the camera, and the sign on its right. */
+        private boolean turned, flipped;
         private final Side a = new Side(), b = new Side();
         /** What is drawn: the thing before, until it has gone back into the camera. */
         private Thing shown;
+        /** What the ring showed before, while the new one goes around it; and how far that is, from 0 to 1. */
+        private Thing old;
+        private float change;
+        private final Path slice = new Path();
+        /** How full the ring is drawn, and the last waves of the music. */
+        private float full;
+        private float[] calm;
         /** 0 while it is hidden, 1 while there is a ring; and how fast that changes. */
         private float there, speed;
         /** How far it is on its way into the camera, from 0 to 1, or -1. */
@@ -1086,6 +2075,7 @@ final class Ring {
             ring = hole + 3.5f;
             body = ring + 3.6f;
             shown = now;
+            full = now == null ? 0 : now.part();
             text.setTypeface(Typeface.create("variable-title-medium", Typeface.NORMAL));
             text.setFontFeatureSettings("tnum");
             text.setTextSize(15);
@@ -1174,38 +2164,79 @@ final class Ring {
             return s == null ? 0 : text.measureText(s);
         }
 
+        /** The buttons as they are drawn: the only one goes to the left where icons are in its way on the right. */
+        private int left() {
+            return flipped ? shown.right() : shown.left();
+        }
+
+        private int right() {
+            return flipped ? 0 : shown.right();
+        }
+
         /** Makes room for what `shown` has on its two sides. */
         private void measure() {
             if (shown == null || shown != now) return;
-            a.fit(wide(shown.before()), shown.left() != 0);
-            b.fit(wide(shown.after()), shown.right() != 0);
+            if (shown.sign() != 0) {
+                // The words go where they fit, and get a little smaller where they do not.
+                float words = wide(shown.after()), need = WORDS + words + 7.5f + 3;
+                float left = room == null ? 100 : (x - room[0]) / dp, right = room == null ? 100 : (room[1] - x) / dp;
+                if (a.out < 3 && b.out < 3) turned = need > right && left > right && right > SIGN + NARROW + 3;
+                small = words == 0 ? 1 : Math.max(0.75f, Math.min(1, 1 - (need - (turned ? left : right)) / words));
+                (turned ? b : a).fit(0, false, true);
+                (turned ? a : b).fit(words * small, false, false);
+                return;
+            }
+            small = 1;
+            turned = false;
+            float first = WORDS + wide(shown.before()), second = WORDS + wide(shown.after()), button = 7 + BUTTON + AROUND + 2;
+            if (a.out < 3 && b.out < 3) flipped = room != null && shown.left() == 0 && shown.right() != 0 && shown.after() != null
+                    && second + button > (room[1] - x) / dp && first + button <= (x - room[0]) / dp;
+            a.fit(wide(shown.before()), left() != 0, false);
+            b.fit(wide(shown.after()), right() != 0, false);
         }
 
         // ---- Drawing
 
         @Override protected void onDraw(Canvas c) {
             long time = getDrawingTime();
-            float dt = last == 0 ? 0.016f : Math.min(0.05f, (time - last) / 1000f);
+            // After a rest, the first step is as small as any other, or the movement would start with a jump.
+            float dt = last == 0 || time - last > 100 ? 0.016f : Math.min(0.05f, (time - last) / 1000f);
             last = time;
             if (!ValueAnimator.areAnimatorsEnabled()) dt = 10;
-            if (shown != now && a.out < 3 && b.out < 3 && (now != null || there == 0)) shown = now;
+            if (shown != now && a.out < 3 && b.out < 3 && (now != null && !gone && !asleep() || there == 0)) {
+                old = there > 0.5f && gulp < 0 ? shown : null;
+                change = 0;
+                shown = now;
+                full = shown == null ? 0 : shown.part();
+            }
+            if (old != null && (change += dt / 0.45f) >= 1) old = null;
             if (shown == null) {
                 main.post(Ring.this::update); // all of it is gone
                 return;
             }
             measure();
-            boolean same = shown == now, out = open && same && !gone;
-            settle(a, out ? a.to : 0, dt);
-            settle(b, out ? b.to : 0, dt);
+            boolean same = shown == now, out = open && same && !gone && shown.ready();
+            boolean hit = settle(a, out ? a.to : 0, dt) | settle(b, out ? b.to : 0, dt);
             // The ring waits until both sides are nearly back.
+            if (same && shown.born == 0 && !gone && large == null) shown.born = SystemClock.uptimeMillis();
             float goal = now != null && !gone && large == null && !asleep() ? 1 : a.out + b.out > 3 ? there : 0;
+            // What comes back in gives the ring a small push.
+            if (hit && goal == 1 && there > 0.5f && speed < 1) speed += 2.4f;
             come(goal, dt);
-            Music m = same && shown instanceof Music i ? i : null;
+            Music m = shown instanceof Music i ? i : null;
             boolean sounds = m != null && !gone && large == null && there > 0 && moves();
             float room = ring + (sounds && m.on() ? 5.2f : 3.6f);
             body = near(room, body + (room - body) * (1 - (float) Math.exp(-12 * dt)));
 
             float[] notes = sounds ? sound.levels(m.on(), Math.min(dt, 0.05f)) : null;
+            if (notes != null) calm = notes.clone();
+            else if (calm != null) { // the waves lie down before they are gone
+                for (int i = 0; i < calm.length; i++) calm[i] *= (float) Math.exp(-9 * dt);
+                if (calm[0] < 0.01f) calm = null;
+            }
+            // A jump, like another song or a minute more, is a quick movement.
+            float part = shown.part();
+            full = Math.abs(part - full) < 0.003f ? part : full + (part - full) * (1 - (float) Math.exp(-9 * dt));
             if (there > 0) {
                 c.save();
                 c.translate(x + aside * dp, y);
@@ -1215,7 +2246,7 @@ final class Ring {
             }
             if (!sounds && !(onCard instanceof Music)) sound.stop();
 
-            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || notes != null && notes[0] > 0.01f;
+            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || old != null || calm != null && calm[0] > 0.01f || full != part;
             if (moving || there > 0 && shown.next() == 1) postInvalidateOnAnimation();
             else if (there > 0) postInvalidateDelayed(shown.next());
         }
@@ -1256,11 +2287,11 @@ final class Ring {
             }
         }
 
-        private void settle(Side s, float goal, float dt) {
-            if (dt > 1) {
-                s.out = goal;
-                s.speed = 0;
-            } else s.step(goal, dt);
+        private boolean settle(Side s, float goal, float dt) {
+            if (dt <= 1) return s.step(goal, dt);
+            s.out = goal;
+            s.speed = 0;
+            return false;
         }
 
         private static float near(float goal, float v) {
@@ -1283,31 +2314,68 @@ final class Ring {
             c.save();
             c.scale(size, size);
             c.drawPath(shape, paint);
-            if (a.seen() > 0) side(c, a, shown.before(), shown.left(), -1, 1);
-            if (b.seen() > 0) side(c, b, shown.after(), shown.right(), 1, 2);
+            if (shown.sign() != 0) {
+                Side sign = turned ? b : a, words = turned ? a : b;
+                if (sign.seen() > 0) {
+                    Drawable d = shown.drawing() != null ? shown.drawing() : service.getDrawable(shown.sign()).mutate();
+                    d.setTint(shown.color());
+                    d.setAlpha(Math.round(255 * sign.seen()));
+                    d.setBounds(-85, -85, 85, 85);
+                    c.save();
+                    c.translate((turned ? 1 : -1) * (sign.out - 0.5f), 0);
+                    c.scale(0.1f, 0.1f);
+                    d.draw(c);
+                    c.restore();
+                }
+                if (words.seen() > 0) side(c, words, shown.after(), 0, turned ? -1 : 1, 0);
+            } else {
+                if (a.seen() > 0) side(c, a, shown.before(), left(), -1, flipped ? 2 : 1);
+                if (b.seen() > 0) side(c, b, shown.after(), right(), 1, 2);
+            }
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeJoin(Paint.Join.ROUND);
-            float part = shown.part();
+            turns += dt;
+            float e = change < 0.5f ? 2 * change * change : 1 - 2 * (1 - change) * (1 - change);
+            if (old == null) ring(c, shown, notes != null ? notes : shown instanceof Music ? calm : null, full);
+            else if (shown instanceof Buds) { // it has a way of its own to come
+                ring(c, shown, null, full);
+                c.saveLayerAlpha(-30, -30, 30, 30, Math.round(255 * (1 - e)));
+                ring(c, old, old instanceof Music ? calm : null, old.part());
+                c.restore();
+            } else {
+                // The new one goes once around the camera, over the one before.
+                slice.rewind();
+                slice.moveTo(0, 0);
+                slice.arcTo(-40, -40, 40, 40, -90, Math.min(359.9f, 360 * e), false);
+                slice.close();
+                c.save();
+                c.clipOutPath(slice);
+                ring(c, old, old instanceof Music ? calm : null, old.part());
+                c.restore();
+                c.save();
+                c.clipPath(slice);
+                ring(c, shown, notes, full);
+                c.restore();
+            }
+            c.restore();
+        }
+
+        private void ring(Canvas c, Thing t, float[] notes, float part) {
             if (gulp >= 0) part += (1 - part) * Math.min(1, gulp / 0.3f); // all of it goes in its colour
+            if (notes == null && gulp < 0 && t.ring(c, paint, ring)) return; // it has drawn itself
             if (notes == null) {
-                paint.setStrokeWidth(2.6f);
-                paint.setColor(TRACK);
-                c.drawCircle(0, 0, ring, paint);
-                paint.setStrokeWidth(2.8f);
-                paint.setColor(shown.color());
+                circle(c, paint, ring, t.color());
                 if (part > 0) c.drawArc(-ring, -ring, ring, ring, -90, 360 * part, false, paint);
             } else {
-                turned += dt;
                 paint.setStrokeWidth(2.4f);
                 paint.setColor(TRACK);
                 c.drawPath(waves(notes, part, 1), paint);
                 paint.setStrokeWidth(2.7f);
-                paint.setColor(shown.color());
+                paint.setColor(t.color());
                 c.drawPath(waves(notes, 0, part), paint);
             }
-            c.restore();
         }
 
         /** A part of the ring, pushed out and in by the notes: low ones make a few wide waves, high ones many small ones. */
@@ -1316,7 +2384,7 @@ final class Ring {
             int first = Math.round(from * 180), end = Math.round(to * 180);
             for (int i = first; i <= end; i++) {
                 double at = Math.PI * 2 * i / 180, r = ring + 0.8f * notes[0];
-                for (int g = 0; g < WAVES.length; g++) r += notes[g] * HIGH[g] * Math.sin(WAVES[g] * at + turned * TURN[g]);
+                for (int g = 0; g < WAVES.length; g++) r += notes[g] * HIGH[g] * Math.sin(WAVES[g] * at + turns * TURN[g]);
                 r = Math.max(hole + 1.3f, Math.min(ring + 3.7f, r));
                 float px = (float) (r * Math.sin(at)), py = (float) (-r * Math.cos(at));
                 if (i == first) wave.moveTo(px, py);
@@ -1376,9 +2444,11 @@ final class Ring {
         private void side(Canvas c, Side s, String words, int icon, int way, int number) {
             int alpha = Math.round(255 * s.seen());
             if (words != null) {
+                text.setTextSize(15 * small);
                 text.setAlpha(alpha);
                 text.setTextAlign(way < 0 ? Paint.Align.RIGHT : Paint.Align.LEFT);
                 c.drawText(words, way * (WORDS + (s.out - s.to) * 0.6f), -(text.ascent() + text.descent()) / 2, text);
+                text.setTextSize(15);
             }
             if (icon == 0) return;
             float at = way * s.out;
@@ -1426,7 +2496,7 @@ final class Ring {
                 downY = e.getRawY();
                 moved = pulled = false;
                 float at = (e.getX() - x) / dp;
-                pressed = !open ? 0 : at < -22 && at > -a.to - a.end - 6 && now.left() != 0 ? 1 : at > 22 && at < b.to + b.end + 6 && now.right() != 0 ? 2 : 0;
+                pressed = !open || shown != now ? 0 : at < -22 && at > -a.to - a.end - 6 && left() != 0 ? flipped ? 2 : 1 : at > 22 && at < b.to + b.end + 6 && right() != 0 ? 2 : 0;
                 onCamera = pressed == 0 && Math.abs(at) <= REACH;
                 if (open) main.removeCallbacks(shut);
                 if (onCamera) postDelayed(held, 500);
@@ -1474,7 +2544,7 @@ final class Ring {
                 a.speed -= 230;
                 now.pressLeft();
             } else if (button == 2) {
-                b.speed -= 230;
+                (flipped ? a : b).speed -= 230;
                 now.pressRight();
             } else {
                 gone = false;
@@ -1491,7 +2561,7 @@ final class Ring {
             gone = i >= things.size();
             if (gone) open(false, 0);
             else {
-                now = things.get(i);
+                now = chosen = things.get(i);
                 open(true, 4000);
             }
             changed();
@@ -1522,7 +2592,7 @@ final class Ring {
             else if (action == MORE) {
                 gone = false;
                 expand();
-            } else if (action == OTHER) now = things.get((things.indexOf(now) + 1) % things.size());
+            } else if (action == OTHER) now = chosen = things.get((things.indexOf(now) + 1) % things.size());
             else return super.performAccessibilityAction(action, arguments);
             changed();
             return true;

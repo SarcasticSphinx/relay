@@ -27,6 +27,86 @@ public class CodeTest {
         {"", null},
     };
 
+    private static int timersRead, timersWrong;
+
+    private static void length(String what, long got, long want) {
+        timersRead++;
+        if (got == want) return;
+        timersWrong++;
+        System.out.println("FAIL " + what + ": expected " + want + ", got " + got);
+    }
+
+    /** What Relay sees of a timer, and how long the timer should then be in all. */
+    private static int timers() {
+        long m = 60_000, t = 1_798_000_000_000L;
+        for (String name : new String[] {"15m Timer", "Antibiotic, before food"}) {
+            Lengths l = new Lengths();
+            length(name + " seen after 8 s in Clock", l.of(name, 15 * m - 8000, false, t), 15 * m);
+            length("again", l.of(name, 14 * m, false, t + m - 8000), 15 * m);
+            length("back from Clock", l.of(name, 9 * m, false, t + 6 * m - 8000), 15 * m);
+            l = Lengths.read(l.write());
+            length("after a restart", l.of(name, 8 * m, false, t + 7 * m - 8000), 15 * m);
+            length("paused", l.of(name, 7 * m, true, t + 8 * m - 8000), 15 * m);
+            length("goes on after an hour", l.of(name, 7 * m, false, t + 68 * m), 15 * m);
+            length("a minute more", l.of(name, 7 * m, false, t + 69 * m), 16 * m);
+            length("paused inside Clock", l.of(name, 6 * m, false, t + 70 * m + 23_400), 16 * m);
+            length("paused again", l.of(name, 5 * m, true, t + 71 * m + 23_400), 16 * m);
+            length("a minute more while paused", l.of(name, 6 * m, true, t + 72 * m), 17 * m);
+            length("reset and started again", l.of(name, 15 * m, false, t + 73 * m), 15 * m);
+            length("the next day, seen late", l.of(name, 12 * m + 3300, false, t + 1500 * m), 15 * m);
+            length("a minute more once it is over", l.of(name, m, false, t + 1530 * m), 16 * m);
+        }
+        Lengths two = new Lengths();
+        two.of("10m Timer", 9 * m, false, t);
+        two.of("10m Timer", 4 * m + 700, false, t);
+        length("a minute more for one of two", two.of("10m Timer", 5 * m + 700, false, t), 11 * m);
+        length("the other of the two", two.of("10m Timer", 8 * m, false, t + m), 10 * m);
+        length("its name says it", Lengths.named("1h 5m Timer"), 65 * m);
+        length("in seconds", Lengths.named("45s Timer"), 45_000);
+        length("only a name", Lengths.named("Egg Timer"), 0);
+        length("no length at all", Lengths.named(" Timer"), 0);
+        length("nothing kept", Lengths.read("").of("90s Timer", 88_000, false, t), 90_000);
+        System.out.println("timers: " + (timersRead - timersWrong) + " of " + timersRead + " lengths right");
+        return timersWrong;
+    }
+
+    /** What Maps and the delivery apps write, and what should be read from it. */
+    private static int trips() {
+        String[][] all = {
+            {Trip.distance("60 m · Turn right onto Road No 1"), "60 m"},
+            {Trip.distance("1.2\u00a0km · Keep left"), "1.2 km"},
+            {Trip.distance("500 ft"), "500 ft"},
+            {Trip.distance("Head toward Road No 1"), null},
+            {Trip.distance("Arrives in 12 min"), null},
+            {Trip.distance(null), null},
+            {"" + Trip.metres("1,5 km"), "1500.0"},
+            {"" + Trip.metres("Road No 1"), "-1.0"},
+            {Trip.minutes("Your food arrives in 12 mins"), "12 min"},
+            {Trip.minutes("Arriving in 10-15 min"), "10\u201315 min"},
+            {Trip.minutes("1 hr 5 min"), "1 h 5 min"},
+            {Trip.minutes("Order 4412 is being prepared"), null},
+            {Trip.minutes("Minimum 5 minimarts"), null},
+            {String.join("|", Trip.direction("60 m · Turn right onto Road No 1")), "Turn right|Road No 1"},
+            {String.join("|", Trip.direction("1.2 km · Keep left to stay on Airport Rd")), "Keep left|Airport Rd"},
+            {String.join("|", Trip.direction("Head toward Road No 1")), "Head toward Road No 1|null"},
+            {Trip.clock("Arrive 9:07\u202fAM"), "9:07\u202fAM"},
+            {"" + Trip.until("9:07 AM", 8 * 60 + 55), "12"},
+            {"" + Trip.until("12:10 AM", 23 * 60 + 50), "20"},
+            {"" + Trip.until("1:05 PM", 12 * 60), "65"},
+            {"" + Trip.until("18:42", 18 * 60 + 30), "12"},
+            {"" + Trip.until(null, 5), "-1"},
+            {Trip.length(5320), "5.3 km"}, {Trip.length(948), "950 m"}, {Trip.length(960), "1.0 km"}, {Trip.length(12300), "12 km"},
+            {Trip.time(12), "12 min"}, {Trip.time(65), "1 h 5 min"}, {Trip.time(120), "2 h"},
+        };
+        int failed = 0;
+        for (String[] c : all) if (!java.util.Objects.equals(c[0], c[1])) {
+            failed++;
+            System.out.println("FAIL expected " + c[1] + ", got " + c[0]);
+        }
+        System.out.println("directions and deliveries: " + (all.length - failed) + " of " + all.length + " read correctly");
+        return failed;
+    }
+
     public static void main(String[] a) {
         int failed = 0;
         for (String[] c : CASES) {
@@ -36,6 +116,8 @@ public class CodeTest {
             System.out.println("FAIL expected " + c[1] + ", got " + got + ": " + c[0]);
         }
         System.out.println("login codes: " + (CASES.length - failed) + " of " + CASES.length + " messages read correctly");
+        failed += trips();
+        failed += timers();
         System.exit(failed == 0 ? 0 : 1);
     }
 }
