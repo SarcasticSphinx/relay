@@ -1,0 +1,90 @@
+"use client";
+
+import { Maximize, Pause, Play, RotateCcw, Volume2, VolumeX } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { SAID } from "./said";
+import still from "./still.jpg";
+
+const large = () => new URL("./large.mp4", import.meta.url).href, small = () => new URL("./small.mp4", import.meta.url).href;
+const round = "btn btn-ink grid size-12 shrink-0 place-items-center";
+
+/** The film. It starts by itself, without sound, once it is in view, and rests while it is not. */
+export function Film() {
+  const video = useRef<HTMLVideoElement>(null), stopped = useRef(false);
+  const [playing, setPlaying] = useState(false), [ended, setEnded] = useState(false), [sound, setSound] = useState(false), [line, setLine] = useState("");
+
+  const load = () => {
+    const v = video.current!;
+    if (!v.src) { v.preload = "auto"; v.src = innerWidth < 768 ? small() : large(); }
+    return v;
+  };
+  const start = () => {
+    stopped.current = false;
+    load().play().catch(() => {});
+  };
+
+  useEffect(() => {
+    const v = video.current!;
+    const { saveData } = (navigator as { connection?: { saveData?: boolean } }).connection ?? {};
+    // Whoever wants little motion or little data starts it themselves.
+    stopped.current = !!saveData || matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const near = new IntersectionObserver(([e]) => {
+      if (e.isIntersecting && !stopped.current) { load(); near.disconnect(); }
+    }, { rootMargin: "600px 0px" });
+    const seen = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) v.pause();
+      else if (!stopped.current) start();
+    }, { threshold: 0.4 });
+    const full = () => { v.controls = document.fullscreenElement === v; };
+    near.observe(v);
+    seen.observe(v);
+    document.addEventListener("fullscreenchange", full);
+    return () => {
+      near.disconnect();
+      seen.disconnect();
+      document.removeEventListener("fullscreenchange", full);
+    };
+  }, []);
+
+  const toggle = () => {
+    stopped.current = playing;
+    if (playing) video.current!.pause();
+    else start();
+  };
+  const hear = () => {
+    const v = video.current!;
+    v.muted = sound;
+    v.loop = sound; // silent it goes round, with sound it is played once
+    if (!sound) { v.currentTime = 0; start(); }
+  };
+  const widen = () => {
+    const v = video.current! as HTMLVideoElement & { webkitEnterFullscreen?: () => void };
+    start();
+    if (v.requestFullscreen) v.requestFullscreen().catch(() => {});
+    else v.webkitEnterFullscreen?.();
+  };
+
+  const Icon = playing ? Pause : ended ? RotateCcw : Play, name = playing ? "Pause the film" : ended ? "Play the film again" : "Play the film";
+  return (
+    // As large as the picture and its buttons can be seen together.
+    <div className="mx-auto max-w-[max(20rem,calc((100svh-12rem)*16/9))]">
+      <div className="grows overflow-clip rounded-3xl bg-black md:rounded-[2.5rem]">
+        <video ref={video} className="block aspect-video w-full" poster={still.src} width={1920} height={1080} muted loop playsInline preload="none"
+          aria-label="Relay in 45 seconds" aria-describedby="film-words"
+          onPlay={() => { setPlaying(true); setEnded(false); }} onPause={() => setPlaying(false)}
+          onEnded={() => { setEnded(true); stopped.current = true; }}
+          onVolumeChange={(e) => setSound(!e.currentTarget.muted)}
+          onTimeUpdate={({ currentTarget: v }) => setLine(SAID.findLast(([from]) => from <= v.currentTime)?.[1] ?? "")} />
+      </div>
+      <div className="mt-5 flex flex-wrap items-center gap-3">
+        <button type="button" onClick={hear} className="btn btn-blue flex h-12 items-center gap-2.5 px-6 font-medium">
+          {sound ? <VolumeX className="size-5" aria-hidden /> : <Volume2 className="size-5" aria-hidden />}{sound ? "Turn sound off" : "Turn sound on"}
+        </button>
+        <button type="button" onClick={toggle} aria-label={name} className={round}><Icon className="size-5" aria-hidden /></button>
+        <button type="button" onClick={widen} aria-label="Full screen" className={round}><Maximize className="size-5" aria-hidden /></button>
+        <p aria-hidden="true" className="min-h-7 w-full text-lg text-soft md:ml-auto md:w-auto">{line}</p>
+      </div>
+      <p id="film-words" className="sr-only">The voice says: {SAID.map(([, words]) => words).join(" ")}</p>
+    </div>
+  );
+}

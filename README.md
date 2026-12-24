@@ -181,6 +181,7 @@ On a Mac (`brew install go makensis`), run `windows/build.sh`; `release.sh` does
 | [`mac/`](mac) | The Mac app, in Swift |
 | [`windows/`](windows) | The Windows app, in Go |
 | [`windows-test/`](windows-test) | The first try-out of Bluetooth on Windows, which the app has replaced |
+| [`website/`](website) | The website, made with Next.js. `npm install`, then `npm run dev` |
 | [`guide/`](guide) | The setup guide, and the drawings that all apps share |
 | [`tests/`](tests) | The tests |
 | [`docs/`](docs) | The specifications and pictures |
