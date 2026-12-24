@@ -12,7 +12,7 @@ phone|choose|Receive from another computer|Open Relay here. Macs nearby can then
 mac|cable|Install Relay on your phone|Relay Guide.pdf, which came with this app, shows how to install Relay for Android.apk.
 mac|access|Give Relay access|Open Relay on the phone and tap Allow, then Open Accessibility. Choose Relay and turn it on.
 mac|restricted|If the setting is restricted|On the phone, go to Settings > Apps > Relay, tap ⋮ at the top and choose Allow restricted settings. Then turn Relay on again.
-mac|open|Open the pairing window|Click Relay’s icon in the menu bar and choose Open Relay. Then click Pair a phone, or Pair another.
+mac|open|Open the pairing window|Click Relay’s icon in the menu bar and choose Open Relay. Then click Pair, or choose Pair Another Phone in the ··· menu.
 mac|near|Keep both close|Turn on Bluetooth on both. Leave Relay open on the phone and the pairing window open here.
 mac|code|Compare the codes|The same six digits appear on both. If they match, confirm on each one.
 mac|copy|Copy and paste|Copy text on one and paste it on the other. They reconnect by themselves when both are on and nearby.

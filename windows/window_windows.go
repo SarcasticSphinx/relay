@@ -2,13 +2,11 @@ package main
 
 import (
 	_ "embed"
-	"encoding/base64"
 	"encoding/json"
 	"math"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -180,9 +178,9 @@ func textScale() int {
 
 func ground() (r, g, b uint8) {
 	if darkApps() {
-		return 0x17, 0x19, 0x1f
+		return 0x1f, 0x23, 0x29
 	}
-	return 0xed, 0xed, 0xf6
+	return 0xee, 0xf3, 0xfa
 }
 
 func brush() uintptr {
@@ -193,23 +191,6 @@ func brush() uintptr {
 
 //go:embed ui/ui.html
 var page string
-
-// Google Sans Flex, which Android uses, for Latin letters. Windows's own font has the others.
-//
-//go:embed ui/font-latin.woff2
-var fontLatin []byte
-
-//go:embed ui/font-latin-ext.woff2
-var fontMore []byte
-
-// pageWithFonts is the page as the windows load it. It can't load anything itself.
-var pageWithFonts = sync.OnceValue(func() string {
-	face := func(font []byte, letters string) string {
-		return `@font-face { font-family: "Google Sans Flex"; font-weight: 400 600; src: url(data:font/woff2;base64,` + base64.StdEncoding.EncodeToString(font) + `) format("woff2"); unicode-range: ` + letters + `; }`
-	}
-	return strings.Replace(page, "/* FONTS */", face(fontLatin, "U+0-FF, U+131, U+152-153, U+2BB-2BC, U+2C6, U+2DA, U+2DC, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212")+
-		face(fontMore, "U+100-130, U+132-151, U+154-2BA, U+1E00-1E9F, U+1EF2-1EFF, U+20A0-20AB, U+20AD-20C4"), 1)
-})
 
 // pageWindow is a window that shows one view of the page. Used on the main thread.
 type pageWindow struct {
@@ -343,7 +324,7 @@ func (w *pageWindow) open(title string) bool {
 	}
 	w.paint()
 	c.Resize()
-	c.NavigateToString(pageWithFonts())
+	c.NavigateToString(page)
 	// If the page never says how tall it is, something is better than nothing.
 	after(4*time.Second, w.show)
 	return true

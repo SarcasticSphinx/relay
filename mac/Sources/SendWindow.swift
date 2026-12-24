@@ -59,10 +59,9 @@ final class Sender {
         let model = SendModel(files: Array(files.prefix(1000)), size: size)
         let window = SendPanel(contentRect: .zero, styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel], backing: .buffered, defer: false)
         window.title = "Send with Relay"
-        // The title bar is only there to round and shade the window.
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
-        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { window.standardWindowButton(b)?.isHidden = true }
+        for b in [NSWindow.ButtonType.miniaturizeButton, .zoomButton] { window.standardWindowButton(b)?.isHidden = true }
         window.isMovableByWindowBackground = true
         window.level = .floating
         window.hidesOnDeactivate = false
@@ -70,7 +69,6 @@ final class Sender {
         window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         let o = Open(window, model)
         model.choose = { [weak self, weak model] in if let model { self?.choose($0, model) } }
-        model.close = { [weak window] in window?.close() }
         window.onClose = { [weak self] in self?.closed(o) }
         let host = NSHostingController(rootView: SendView(model: model))
         host.safeAreaRegions = []
@@ -239,7 +237,6 @@ final class SendModel: ObservableObject {
     @Published var shown: String?
     @Published var lookedLong = false
     var choose: (Device) -> Void = { _ in }
-    var close: () -> Void = {}
 
     /// The phone under the pointer.
     @Published private(set) var pointedAt: String?
@@ -298,12 +295,10 @@ struct SendView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack { CloseButton(action: model.close); Spacer() }
-            stage.padding(.top, 2)
+            stage
             footer.padding(.top, 18)
         }
-        .font(.relay(14))
-        .padding(EdgeInsets(top: 14, leading: 16, bottom: 18, trailing: 16))
+        .padding(EdgeInsets(top: 42, leading: 16, bottom: 18, trailing: 16))
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
         .overlayPreferenceValue(Places.self) { places in
@@ -316,7 +311,6 @@ struct SendView: View {
             }
             .allowsHitTesting(false).accessibilityHidden(true)
         }
-        .background(scheme == .dark ? Color(red: 0.11, green: 0.114, blue: 0.133) : Color(red: 0.984, green: 0.984, blue: 0.992))
     }
 
     private var stage: some View {
@@ -380,21 +374,9 @@ private struct Caption: View {
     let name: String, detail: String
     var body: some View {
         VStack(spacing: 2) {
-            Text(name).font(.relay(14, .medium)).lineLimit(1).truncationMode(.middle).help(name)
-            Text(detail).font(.relay(13)).foregroundStyle(.secondary).lineLimit(1)
+            Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(name)
+            Text(detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
-    }
-}
-
-private struct CloseButton: View {
-    let action: () -> Void
-    @State private var over = false
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "xmark").font(.system(size: 10, weight: .bold)).foregroundStyle(over ? .primary : .secondary)
-                .frame(width: 26, height: 26).background(.primary.opacity(over ? 0.14 : 0.07), in: Circle()).contentShape(Circle())
-        }
-        .buttonStyle(.plain).onHover { over = $0 }.accessibilityLabel("Close")
     }
 }
 
@@ -471,24 +453,25 @@ private struct DeliveryFooter: View {
     var body: some View {
         VStack(spacing: 10) {
             if case .comparing(let code) = delivery.state {
-                Text("Does \(delivery.phone) show this code?").font(.relay(16, .medium))
-                Text(code.prefix(3) + " " + code.suffix(3)).font(.relay(36, .medium)).monospacedDigit().tracking(1)
+                Text("Does \(delivery.phone) show this code?").font(.headline)
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 36, weight: .medium)).monospacedDigit().tracking(1)
                     .accessibilityLabel(code.map(String.init).joined(separator: " "))
                 Text("Only send if it’s the same. The phone has to accept, too.").foregroundStyle(.secondary)
                 HStack(spacing: 8) {
-                    Button("Cancel") { delivery.cancel() }.buttonStyle(Pill())
-                    Button("Send") { delivery.confirm() }.buttonStyle(Pill(main: true)).keyboardShortcut(.defaultAction)
+                    Button("Cancel") { delivery.cancel() }
+                    Button("Send") { delivery.confirm() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 }
                 .padding(.top, 4)
             } else {
                 HStack(spacing: 12) {
                     Text(text).foregroundStyle(failed ? .primary : .secondary).monospacedDigit()
-                    if !delivery.isOver { Button("Cancel") { delivery.cancel() }.buttonStyle(Pill()) }
+                    if !delivery.isOver { Button("Cancel") { delivery.cancel() } }
                 }
                 .frame(minHeight: 30)
-                if let hint = delivery.hint, !delivery.isOver { Text(hint).font(.relay(13)).foregroundStyle(.secondary) }
+                if let hint = delivery.hint, !delivery.isOver { Text(hint).font(.subheadline).foregroundStyle(.secondary) }
             }
         }
+        .buttonBorderShape(.capsule).controlSize(.large)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity)
@@ -506,14 +489,6 @@ private struct DeliveryFooter: View {
         case .cancelled: return "Cancelled"
         case .failed(let why): return why
         }
-    }
-}
-
-private struct Pill: ButtonStyle {
-    var main = false
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.relay(14, .medium)).foregroundStyle(main ? .white : .primary).padding(.horizontal, main ? 20 : 14).frame(height: 30)
-            .background(main ? Color.relay : .primary.opacity(0.08), in: Capsule()).opacity(configuration.isPressed ? 0.7 : 1).contentShape(Capsule())
     }
 }
 
@@ -631,7 +606,7 @@ private struct PhoneFace: View {
             Color(red: 0.043, green: 0.047, blue: 0.063)
             if preparing { Breath() }
             GeometryReader { g in
-                Color.relay.offset(y: g.size.height * (1 - full))
+                Color.accentColor.offset(y: g.size.height * (1 - full))
                     .animation(state == .sent ? .easeInOut(duration: 0.4) : .linear(duration: 0.2), value: full)
             }
             content.foregroundStyle(.white)
@@ -643,7 +618,7 @@ private struct PhoneFace: View {
 
     @ViewBuilder private var content: some View {
         switch state {
-        case .moving: Text("\(Int(part * 100))%").font(.relay(15, .medium)).monospacedDigit()
+        case .moving: Text("\(Int(part * 100))%").font(.system(size: 15, weight: .medium)).monospacedDigit()
         case .sent: Tick()
         case .failed where !inviting: Image(systemName: "exclamationmark").font(.system(size: 20, weight: .semibold))
         case nil, .cancelled, .failed:
@@ -658,7 +633,7 @@ private struct PhoneFace: View {
         @Environment(\.accessibilityReduceMotion) private var still
         var body: some View {
             TimelineView(.animation(minimumInterval: 1 / 30, paused: still)) { time in
-                Color.relay.opacity(still ? 0.3 : 0.24 - 0.16 * cos(time.date.timeIntervalSinceReferenceDate * .pi * 1.4))
+                Color.accentColor.opacity(still ? 0.3 : 0.24 - 0.16 * cos(time.date.timeIntervalSinceReferenceDate * .pi * 1.4))
             }
         }
     }

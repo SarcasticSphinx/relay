@@ -54,7 +54,7 @@ struct SceneView: View {
                 p.addLines(stride(from: 3, to: w.count, by: 2).map { CGPoint(x: n($0), y: n($0 + 1)) })
                 c.stroke(p, with: .color(color(w[2])), style: pen(n(1)))
             case "text", "left":
-                c.draw(Text(w[5...].joined(separator: " ")).font(.relay(n(3), .semibold)).foregroundColor(color(w[4])),
+                c.draw(Text(w[5...].joined(separator: " ")).font(.system(size: n(3), weight: .semibold)).foregroundColor(color(w[4])),
                        at: CGPoint(x: n(1), y: n(2)), anchor: w[0] == "text" ? .center : .leading)
             case "use":
                 var inner = c
@@ -73,13 +73,13 @@ struct SceneView: View {
             return Color(red: Double(v >> 16) / 255, green: Double(v >> 8 & 255) / 255, blue: Double(v & 255) / 255)
         }
         switch name {
-        case "frame": return pick(0x787A84, 0x8E909A)
-        case "screen": return pick(0xFAF8FE, 0x1E1F25)
-        case "bar": return pick(0xDFE3F2, 0x3A3F50)
-        case "ink": return pick(0x1B1C22, 0xE4E2E9)
-        case "soft": return pick(0xB9BFD3, 0x646A7D)
-        case "primary": return pick(0x3F5FB0, 0xB4C5FF)
-        case "onprimary": return pick(0xFFFFFF, 0x12275F)
+        case "frame": return pick(0x7C7C80, 0x98989D)
+        case "screen": return pick(0xFFFFFF, 0x1C1C1E)
+        case "bar": return pick(0xE5E5EA, 0x3A3A3C)
+        case "ink": return pick(0x1D1D1F, 0xF5F5F7)
+        case "soft": return pick(0xC7C7CC, 0x636366)
+        case "primary": return .accentColor
+        case "onprimary": return .white
         case "brand": return pick(0x1F5EFF, 0x1F5EFF)
         case "trail": return pick(0xBCCFFF, 0xBCCFFF)
         case "trailend": return pick(0x749BFF, 0x749BFF)
@@ -91,23 +91,21 @@ struct SceneView: View {
 
 struct GuideView: View {
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(Guide.steps) { step in
+        Form {
+            ForEach(Guide.steps) { step in
+                Section {
                     HStack(spacing: 20) {
                         SceneView(name: step.scene).frame(width: 224)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("\(step.id). \(step.title)").font(.relay(16, .medium)).accessibilityAddTraits(.isHeader)
-                            Text(step.text).font(.relay(14)).foregroundStyle(Color.summary).fixedSize(horizontal: false, vertical: true)
+                            Text("\(step.id). \(step.title)").font(.headline).accessibilityAddTraits(.isHeader)
+                            Text(step.text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
-                    .padding(16)
-                    .background(Color.card, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    .padding(.vertical, 6)
                 }
             }
-            .padding(20)
         }
-        .background(Color.page)
+        .formStyle(.grouped)
     }
 }

@@ -8,7 +8,7 @@ an account or a server. It works with Macs and Windows PCs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-dark.png">
-  <img src="docs/images/mac-light.png" width="400" alt="Relay’s window on the Mac: the connected phone with its battery level, and tiles for ringing it, Downloads, files, screenshots and receiving">
+  <img src="docs/images/mac-light.png" width="400" alt="Relay’s window on the Mac: the connected phone with its battery level, buttons for ringing it and Downloads, a place to drop files, and switches for screenshots, receiving and opening at login">
 </picture>
 
 **[Download the latest version](https://github.com/SarcasticSphinx/relay/releases/latest)** ·

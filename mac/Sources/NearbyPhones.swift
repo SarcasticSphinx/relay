@@ -186,46 +186,56 @@ struct RequestView: View {
             VStack(alignment: .leading, spacing: 10) {
                 switch model.phase {
                 case .asking:
-                    Text("\(phone) wants to send you \(model.what)").font(.relay(16, .medium))
-                    Text(model.request.code.prefix(3) + " " + model.request.code.suffix(3)).font(.relay(32, .medium)).monospacedDigit()
-                    Text("Accept only if the phone shows the same code.").foregroundStyle(Color.summary)
+                    Text("\(phone) wants to send you \(model.what)").font(.headline)
+                    Text(model.request.code.prefix(3) + " " + model.request.code.suffix(3)).font(.system(size: 32, weight: .medium)).monospacedDigit()
+                    Text("Accept only if the phone shows the same code.").foregroundStyle(.secondary)
                     Toggle("Always accept from this phone", isOn: $model.always)
                     HStack {
                         Spacer()
-                        Button("Decline") { model.answer(false) }.buttonStyle(PillStyle())
-                        Button("Accept") { model.answer(true) }.buttonStyle(PillStyle(strong: true))
+                        Button("Decline") { model.answer(false) }
+                        Button("Accept") { model.answer(true) }.buttonStyle(.borderedProminent)
                     }
                 case .receiving(let part):
-                    Text("Receiving from \(phone)").font(.relay(16, .medium))
-                    ProgressView(value: min(part, 1)).tint(Color.main)
+                    Text("Receiving from \(phone)").font(.headline)
+                    Bar(part: min(part, 1))
                     Text(part == 0 ? "Waiting for the phone" : "\(ByteCountFormatter.string(fromByteCount: Int64(part * Double(model.request.size)), countStyle: .file)) of \(model.size)")
-                        .monospacedDigit().foregroundStyle(Color.summary)
+                        .monospacedDigit().foregroundStyle(.secondary)
                     HStack {
                         Spacer()
-                        Button("Hide") { model.close() }.buttonStyle(PillStyle())
-                        Button("Cancel") { model.request.cancel() }.buttonStyle(PillStyle())
+                        Button("Hide") { model.close() }
+                        Button("Cancel") { model.request.cancel() }
                     }
                 case .done(let files):
-                    Text("Received from \(phone)").font(.relay(16, .medium))
-                    Text(files.count == 1 ? files[0].lastPathComponent : "\(files.count) files in Downloads").lineLimit(1).truncationMode(.middle).foregroundStyle(Color.summary)
+                    Text("Received from \(phone)").font(.headline)
+                    Text(files.count == 1 ? files[0].lastPathComponent : "\(files.count) files in Downloads").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                     HStack {
                         Spacer()
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files); model.close() }.buttonStyle(PillStyle())
-                        Button("Done") { model.close() }.buttonStyle(PillStyle(strong: true))
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files); model.close() }
+                        Button("Done") { model.close() }.buttonStyle(.borderedProminent)
                     }
                 case .stopped(let files):
-                    Text("The transfer from \(phone) stopped").font(.relay(16, .medium))
-                    Text(files.isEmpty ? "Nothing was saved." : "Saved in Downloads: \(files.count) of \(model.request.count) files.").foregroundStyle(Color.summary)
-                    HStack { Spacer(); Button("Done") { model.close() }.buttonStyle(PillStyle(strong: true)) }
+                    Text("The transfer from \(phone) stopped").font(.headline)
+                    Text(files.isEmpty ? "Nothing was saved." : "Saved in Downloads: \(files.count) of \(model.request.count) files.").foregroundStyle(.secondary)
+                    HStack { Spacer(); Button("Done") { model.close() }.buttonStyle(.borderedProminent) }
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .font(.relay(14))
+        .buttonBorderShape(.capsule).controlSize(.large)
+        .environment(\.controlActiveState, .key) // it never takes the keyboard, but Accept is to stand out
         .padding(18)
         .frame(width: 400, alignment: .leading)
-        .foregroundStyle(Color.title)
-        .background(Color.page)
+    }
+}
+
+/// macOS's own turns grey in a window that isn't in front, as this one never is.
+private struct Bar: View {
+    let part: Double
+    var body: some View {
+        Capsule().fill(.quaternary).frame(height: 6)
+            .overlay { GeometryReader { g in Capsule().fill(Color.accentColor).frame(width: max(6, g.size.width * part)) } }
+            .animation(.linear(duration: 0.2), value: part)
+            .accessibilityElement().accessibilityLabel("Progress").accessibilityValue("\(Int(part * 100))%")
     }
 }
 

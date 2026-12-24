@@ -19,209 +19,126 @@ final class HomeModel: ObservableObject {
     var drop: ([URL]) -> Void = { _ in }
 }
 
-/// The tiles of the Android app's first page, for the Mac.
+/// Relay's window, made of macOS's own parts: the phone in the title bar, and rows as in System Settings.
 struct HomeView: View {
     @ObservedObject var model: HomeModel
     @State private var dropping = false
     private var now: HomeModel.Now { model.now }
 
     var body: some View {
-        VStack(spacing: 8) {
-            phone
-            HStack(spacing: 8) {
-                quick(.ring, .orange, now.ringing ? "Stop ringing" : "Ring phone", .ring, strong: now.ringing)
-                    .disabled(now.battery == nil).opacity(now.battery == nil ? 0.45 : 1)
-                    .help(now.battery == nil ? "Only while your phone is connected" : "")
-                quick(.folder, .blue, "Downloads", .downloads)
-            }
-            rows(current)
-            HStack(spacing: 8) {
-                files
-                VStack(spacing: 8) {
-                    if now.paired { toggle(.pictures, .yellow, "Screenshots", now.picturesRefused ? "Allow folder access first" : "Copy to your phone", now.pictures, .pictures) }
-                    toggle(.nearby, .violet, "Receive", "From phones nearby", now.nearby, .nearby)
-                        .help("Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open Relay.")
+        Form {
+            if needsHelp || !now.sending.isEmpty || !now.receiving.isEmpty {
+                Section {
+                    help
+                    if !now.sending.isEmpty { running(now.sending, "arrow.up.circle", "Stop sending", .stopSending) }
+                    if !now.receiving.isEmpty { running(now.receiving, "arrow.down.circle", "Stop receiving", .stopReceiving) }
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
-            rows(settings)
-            HStack(spacing: 8) {
-                low(.add, now.paired ? "Pair another" : "Pair a phone", .pair)
-                low(.help, "Help", .guide)
+            Section {
+                VStack(spacing: 10) {
+                    Image(systemName: "arrow.up.doc").font(.system(size: 30, weight: .light)).foregroundStyle(.tint).symbolEffect(.bounce, value: dropping).accessibilityHidden(true)
+                    Text(dropping ? "Let go to send" : "Drop files here to send them").foregroundStyle(.secondary)
+                    Button("Choose Files…") { model.act(.choose) }.buttonStyle(.borderedProminent).buttonBorderShape(.capsule).controlSize(.large)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 16)
+            }
+            .listRowBackground(dropping ? Color.accentColor.opacity(0.15) : nil)
+            .animation(.easeOut(duration: 0.15), value: dropping)
+            Section {
+                if now.paired { toggle("Screenshots", now.picturesRefused ? "Allow folder access first" : "Copy to your phone", "camera.viewfinder", now.pictures, .pictures) }
+                toggle("Receive", "From phones nearby", "dot.radiowaves.left.and.right", now.nearby, .nearby)
+                    .help("Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open Relay.")
+                toggle("Open at login", nil, "power", now.login, .login)
             }
         }
-        .foregroundStyle(Color.title)
-        .padding(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
+        .formStyle(.grouped).scrollDisabled(true)
+        .navigationTitle(now.paired ? now.name : "Relay").navigationSubtitle(status)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button(now.ringing ? "Stop ringing" : "Ring phone", systemImage: now.ringing ? "bell.slash" : "bell") { model.act(.ring) }
+                    .disabled(now.battery == nil)
+                    .help(now.battery == nil ? "Only while your phone is connected" : now.ringing ? "Stop ringing" : "Ring phone")
+                Button("Downloads", systemImage: "folder") { model.act(.downloads) }.help("Downloads")
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Menu("More", systemImage: "ellipsis") {
+                    Button(now.paired ? "Pair Another Phone…" : "Pair a Phone…") { model.act(.pair) }
+                    if now.remembers { Button("Forget Accepted Phones") { model.act(.forget) } }
+                    if !now.inShareMenu { Button("Add to Share Menu") { model.act(.shareMenu) } }
+                    Divider()
+                    Button("How to Connect") { model.act(.guide) }
+                }
+                .menuIndicator(.hidden).help("More")
+            }
+        }
         .frame(width: 400)
         .fixedSize(horizontal: false, vertical: true)
-        .background(Color.page)
         .dropDestination(for: URL.self) { urls, _ in
             let files = urls.filter(\.isFileURL)
             if !files.isEmpty { model.drop(files) }
             return !files.isEmpty
         } isTargeted: { dropping = $0 }
-        .animation(.easeOut(duration: 0.2), value: dropping)
-        .animation(.easeOut(duration: 0.25), value: now.connected)
     }
-
-    // MARK: The phone
-
-    /// Clicking the phone does what helps, and nothing when all is well.
-    private var remedy: HomeModel.Action? { now.trouble != nil ? .bluetooth : !now.paired || now.again ? .pair : nil }
 
     private var status: String {
-        if let trouble = now.trouble { return trouble }
-        if now.connected {
-            guard let battery = now.battery else { return "Connected" }
-            return now.ringing ? "Ringing" : "\(battery)%\(now.charging ? ", charging" : "")"
+        if now.trouble != nil { return "Not connected" }
+        if now.connected { return now.ringing ? "Ringing" : now.battery.map { "Connected, \($0)%\(now.charging ? ", charging" : "")" } ?? "Connected" }
+        return !now.paired ? "No phone yet" : now.again ? "Needs pairing again" : "Not nearby"
+    }
+
+    // MARK: What needs the user
+
+    private var asksForClipboard: Bool { now.paired && !now.clipboardAllowed }
+    private var needsHelp: Bool { now.trouble != nil || !now.paired || now.again || asksForClipboard }
+
+    @ViewBuilder private var help: some View {
+        if let trouble = now.trouble {
+            row(trouble, "Relay reaches your phone over Bluetooth", "exclamationmark.triangle", "Open Settings", .bluetooth)
+        } else if !now.paired || now.again {
+            row(now.paired ? "Pair your phone again" : "Pair your phone", "Copy on one, paste on the other", "smartphone", "Pair…", .pair)
         }
-        return !now.paired ? "Click to pair" : now.again ? "Needs pairing again" : "Not nearby"
+        if asksForClipboard { row("Allow clipboard access", "So that macOS doesn’t ask each time", "doc.on.clipboard", "Allow…", .clipboard) }
     }
 
-    @ViewBuilder private var phone: some View {
-        let label = HStack(spacing: 16) {
-            RoundIcon(icon: .phone, hue: .cyan, size: 56, colors: now.connected ? (.onMain, .main) : nil)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(now.paired ? now.name : "No phone yet").font(.relay(20, .medium)).lineLimit(1)
-                Text(status).font(.relay(14)).monospacedDigit().foregroundStyle(now.connected ? Color.onMain : .summary)
-            }
-            Spacer(minLength: 0)
-        }
-        .foregroundStyle(now.connected ? Color.onMain : .title)
-        .padding(.horizontal, 20).frame(height: 96)
-        .accessibilityElement(children: .combine)
-        let ground = now.connected ? Color.main : .card
-        if let remedy {
-            Button { model.act(remedy) } label: { label }.buttonStyle(TileStyle(ground: ground))
-        } else {
-            label.background(ground, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-        }
-    }
+    // MARK: Rows
 
-    // MARK: Tiles
-
-    private func quick(_ icon: Icon, _ hue: Hue, _ words: String, _ action: HomeModel.Action, strong: Bool = false) -> some View {
-        Button { model.act(action) } label: {
-            HStack(spacing: 12) {
-                RoundIcon(icon: icon, hue: hue)
-                Text(words).font(.relay(16, .medium)).lineLimit(1)
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(strong ? Color.onMain : .title)
-            .padding(.horizontal, 14).frame(height: 60)
-        }
-        .buttonStyle(TileStyle(ground: strong ? .main : .card))
-    }
-
-    private var files: some View {
-        Button { model.act(.choose) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                RoundIcon(icon: .sending, hue: .green)
-                Spacer(minLength: 12)
-                Text("Files").font(.relay(20, .medium))
-                Text(dropping ? "Let go to send" : "Drop them here or click to choose").font(.relay(14)).foregroundStyle(dropping ? Color.onMain : .summary)
-                    .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            }
-            .foregroundStyle(dropping ? Color.onMain : .title)
-            .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        }
-        .buttonStyle(TileStyle(ground: dropping ? .main : .card))
-        .frame(minHeight: 128)
-    }
-
-    private func toggle(_ icon: Icon, _ hue: Hue, _ words: String, _ about: String, _ on: Bool, _ action: HomeModel.Action) -> some View {
-        Button { model.act(action) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack { RoundIcon(icon: icon, hue: hue); Spacer(); SwitchPicture(on: on) }.padding(.bottom, 8)
-                Text(words).font(.relay(16, .medium))
-                Text(about).font(.relay(14)).foregroundStyle(Color.summary)
-            }
-            .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .buttonStyle(TileStyle())
-        .accessibilityElement(children: .combine).accessibilityAddTraits(.isToggle).accessibilityValue(on ? "On" : "Off")
-    }
-
-    private func low(_ icon: Icon, _ words: String, _ action: HomeModel.Action) -> some View {
-        Button { model.act(action) } label: {
-            HStack(spacing: 10) {
-                IconView(icon: icon, size: 20).foregroundStyle(Color.main)
-                Text(words).font(.relay(16, .medium))
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 16).frame(height: 52)
-        }
-        .buttonStyle(TileStyle())
-    }
-
-    // MARK: Rows that belong together
-
-    private struct Row: Identifiable {
-        let id: String, icon: Icon, hue: Hue
-        var about: [String] = []
-        /// A switch, or a cross that stops something.
-        var on: Bool?, stops = false
-        let action: HomeModel.Action
-    }
-
-    /// What needs the user or is under way.
-    private var current: [Row] {
-        var all: [Row] = []
-        if now.paired, !now.clipboardAllowed { all.append(Row(id: "Allow clipboard access", icon: .shield, hue: .orange, about: ["So that macOS doesn’t ask each time"], action: .clipboard)) }
-        if !now.sending.isEmpty { all.append(Row(id: "Sending", icon: .sending, hue: .blue, about: now.sending, stops: true, action: .stopSending)) }
-        if !now.receiving.isEmpty { all.append(Row(id: "Receiving", icon: .files, hue: .green, about: now.receiving, stops: true, action: .stopReceiving)) }
-        return all
-    }
-
-    private var settings: [Row] {
-        var all = [Row(id: "Open at login", icon: .start, hue: .blue, on: now.login, action: .login)]
-        if !now.inShareMenu { all.append(Row(id: "Add to Share menu", icon: .share, hue: .green, about: ["Next to AirDrop"], action: .shareMenu)) }
-        if now.remembers { all.append(Row(id: "Forget accepted phones", icon: .forget, hue: .orange, about: ["They have to ask again"], action: .forget)) }
-        return all
-    }
-
-    /// Large corners outside, small ones between them.
-    @ViewBuilder private func rows(_ all: [Row]) -> some View {
-        if !all.isEmpty {
-            VStack(spacing: 2) {
-                ForEach(all) { row in
-                    let top: CGFloat = row.id == all.first?.id ? 20 : 4, bottom: CGFloat = row.id == all.last?.id ? 20 : 4
-                    let style = TileStyle(corners: .init(topLeading: top, bottomLeading: bottom, bottomTrailing: bottom, topTrailing: top))
-                    if row.stops {
-                        HStack(spacing: 12) {
-                            words(row)
-                            Button { model.act(row.action) } label: { IconView(icon: .close, size: 18).foregroundStyle(Color.onSecond).frame(width: 36, height: 36) }
-                                .buttonStyle(TileStyle(corners: .init(topLeading: 18, bottomLeading: 18, bottomTrailing: 18, topTrailing: 18), ground: .second))
-                                .accessibilityLabel(row.action == .stopSending ? "Stop sending" : "Stop receiving")
-                                .help(row.action == .stopSending ? "Stop sending" : "Stop receiving")
-                        }
-                        .padding(14)
-                        .background(Color.card, in: UnevenRoundedRectangle(cornerRadii: style.corners, style: .continuous))
-                    } else {
-                        Button { model.act(row.action) } label: {
-                            HStack(spacing: 12) { words(row); if let on = row.on { SwitchPicture(on: on) } }.padding(.horizontal, 14).padding(.vertical, 10).frame(minHeight: 60)
-                        }
-                        .buttonStyle(style)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(row.on == nil ? [] : .isToggle).accessibilityValue(row.on.map { $0 ? "On" : "Off" } ?? "")
-                    }
-                }
-            }
+    private func row(_ title: String, _ about: String, _ picture: String, _ button: String, _ action: HomeModel.Action) -> some View {
+        HStack {
+            label(title, about, picture)
+            Spacer()
+            Button(button) { model.act(action) }.buttonBorderShape(.capsule)
         }
     }
 
-    private func words(_ row: Row) -> some View {
-        HStack(spacing: 12) {
-            RoundIcon(icon: row.icon, hue: row.hue)
+    private func running(_ lines: [String], _ picture: String, _ stop: String, _ action: HomeModel.Action) -> some View {
+        HStack {
+            icon(picture)
+            VStack(alignment: .leading, spacing: 2) { ForEach(Array(lines.enumerated()), id: \.offset) { Text($1).monospacedDigit().contentTransition(.numericText()).lineLimit(2) } }
+                .animation(.default, value: lines)
+            Spacer()
+            Button(stop, systemImage: "xmark.circle.fill") { model.act(action) }.labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary).help(stop)
+        }
+    }
+
+    private func toggle(_ title: String, _ about: String?, _ picture: String, _ on: Bool, _ action: HomeModel.Action) -> some View {
+        HStack {
+            label(title, about, picture).accessibilityHidden(true)
+            Spacer()
+            Toggle(title, isOn: Binding(get: { on }, set: { if $0 != on { model.act(action) } })).labelsHidden().toggleStyle(.switch).controlSize(.mini)
+        }
+    }
+
+    private func label(_ title: String, _ about: String?, _ picture: String) -> some View {
+        HStack {
+            icon(picture)
             VStack(alignment: .leading, spacing: 1) {
-                if !row.stops { Text(row.id).font(.relay(16, .medium)) }
-                ForEach(Array(row.about.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.relay(14)).monospacedDigit().foregroundStyle(row.stops ? Color.title : .summary).lineLimit(2)
-                }
+                Text(title)
+                if let about { Text(about).font(.subheadline).foregroundStyle(.secondary) }
             }
-            Spacer(minLength: 0)
         }
     }
+
+    private func icon(_ name: String) -> some View { Image(systemName: name).symbolRenderingMode(.monochrome).font(.system(size: 16)).foregroundStyle(.tint).frame(width: 24).accessibilityHidden(true) }
 }
 
 /// Relay's window. It looks after what changes only while it is open.
@@ -237,12 +154,10 @@ final class HomeWindow: NSObject, NSWindowDelegate {
         if window == nil {
             let content = NSHostingController(rootView: HomeView(model: model))
             content.sizingOptions = .preferredContentSize // the window grows and shrinks with its rows
-            let w = NSWindow(contentViewController: content)
-            w.styleMask = [.titled, .closable, .miniaturizable]
-            w.title = "Relay"
-            w.titleVisibility = .hidden
-            w.titlebarAppearsTransparent = true
-            w.backgroundColor = NSColor(Color.page)
+            content.sceneBridgingOptions = [.title, .toolbars]
+            let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView], backing: .buffered, defer: false)
+            w.contentViewController = content
+            w.toolbarStyle = .unified
             w.isReleasedWhenClosed = false
             w.collectionBehavior = .moveToActiveSpace
             w.delegate = self

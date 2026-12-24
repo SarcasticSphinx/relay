@@ -18,63 +18,48 @@ final class PairingModel: ObservableObject {
 
 struct PairingView: View {
     @ObservedObject var model: PairingModel
+    @State private var bounced = false
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 10) {
             switch model.phase {
             case .waiting:
-                looking
+                phone
                 title("Looking for your phone")
                 about("Open Relay on it and follow its steps.")
-                Button("How to connect") { model.showGuide() }.buttonStyle(PillStyle()).padding(.top, 8)
+                ProgressView().controlSize(.small).padding(.top, 6)
+                Button("How to Connect") { model.showGuide() }.padding(.top, 8)
             case .compare(let code):
                 title("Same code on your phone?")
-                Text(code.prefix(3) + " " + code.suffix(3)).font(.relay(44, .medium)).monospacedDigit()
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 44, weight: .medium)).monospacedDigit().textSelection(.enabled)
                 about("Confirm on both.")
                 HStack(spacing: 8) {
-                    Button("No") { model.answer(false) }.buttonStyle(PillStyle())
-                    Button("Yes, it matches") { model.answer(true) }.buttonStyle(PillStyle(strong: true)).keyboardShortcut(.defaultAction)
+                    Button("No") { model.answer(false) }
+                    Button("Yes, It Matches") { model.answer(true) }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                 }.padding(.top, 8)
             case .confirming:
-                looking
+                phone
                 title("Now confirm on your phone")
+                ProgressView().controlSize(.small).padding(.top, 6)
             case .done:
-                RoundIcon(icon: .check, hue: .green, size: 60)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 48)).foregroundStyle(.green).symbolEffect(.bounce, value: bounced).onAppear { bounced = true }.accessibilityHidden(true)
                 title("Connected")
-                about("Copy on one, paste on the other. Relay’s icon is in the menu bar.")
-                if !model.clipboardAllowed {
-                    Button("Always allow the clipboard") { model.allowClipboard() }.buttonStyle(PillStyle())
-                }
-                if !model.inShareMenu {
-                    Button("Add Relay to the Share menu") { model.addToShareMenu() }.buttonStyle(PillStyle())
-                }
-                Button("Done") { model.close() }.buttonStyle(PillStyle(strong: true)).keyboardShortcut(.defaultAction)
+                about("Copy on one, paste on the other.\nRelay’s icon is in the menu bar.")
+                if !model.clipboardAllowed { Button("Always Allow the Clipboard…") { model.allowClipboard() } }
+                if !model.inShareMenu { Button("Add Relay to the Share Menu") { model.addToShareMenu() } }
+                Button("Done") { model.close() }.buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
             }
         }
+        .buttonBorderShape(.capsule).controlSize(.large)
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-        .foregroundStyle(Color.title)
         .padding(EdgeInsets(top: 8, leading: 28, bottom: 24, trailing: 28))
         .frame(width: 400, height: 320)
-        .background(Color.page)
     }
 
-    private func title(_ words: String) -> some View { Text(words).font(.relay(22, .medium)) }
-    private func about(_ words: String) -> some View { Text(words).font(.relay(14)).foregroundStyle(Color.summary) }
-    private var looking: some View { Looking().padding(.bottom, 8) }
-
-    private struct Looking: View {
-        @State private var turned = false
-        @Environment(\.accessibilityReduceMotion) private var still
-        var body: some View {
-            RoundIcon(icon: .phone, hue: .cyan, size: 60)
-                .overlay {
-                    Circle().trim(from: 0, to: 0.3).stroke(Color.main, style: .init(lineWidth: 3, lineCap: .round)).padding(-8)
-                        .rotationEffect(.degrees(turned ? 360 : 0))
-                }
-                .onAppear { if !still { withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) { turned = true } } }
-        }
-    }
+    private var phone: some View { Image(systemName: "smartphone").symbolRenderingMode(.monochrome).font(.system(size: 44, weight: .light)).foregroundStyle(.tint).padding(.bottom, 4).accessibilityHidden(true) }
+    private func title(_ words: String) -> some View { Text(words).font(.title2.weight(.semibold)) }
+    private func about(_ words: String) -> some View { Text(words).foregroundStyle(.secondary) }
 }
 
 /// Lengths and states only, never the copied text.
@@ -223,7 +208,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             w.title = "Pair with phone"
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
-            w.backgroundColor = NSColor(Color.page)
             w.contentView = NSHostingView(rootView: PairingView(model: model))
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 400, height: 320))
@@ -255,7 +239,6 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         if guideWindow == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
             w.title = "How to connect"
-            w.backgroundColor = NSColor(Color.page)
             w.contentView = NSHostingView(rootView: GuideView())
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 640, height: 640))
