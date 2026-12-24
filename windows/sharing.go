@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,8 +16,6 @@ import (
 const fileReceived, fileFailed, fileNoNetwork, fileLocked, fileFull, fileCancelled, fileWaiting = 1, 2, 3, 4, 5, 6, 7
 
 const (
-	// Smaller files are there sooner over Bluetooth than a network of their own would be.
-	smallFile = 128 << 10
 	// Left free on the disk after a file has arrived.
 	spareRoom = 200 << 20
 )
@@ -33,8 +30,8 @@ type directNet interface {
 }
 
 // fileSharing sends files to the paired phone and saves the phone's in Downloads, without asking. Files go straight over the
-// network. Without a shared one, the phone makes one that this PC joins, and what is left goes over Bluetooth. Used on the
-// main thread.
+// network. Without a shared one, the phone makes one that this PC joins. Never over Bluetooth, which is far too
+// slow for them. Used on the main thread.
 type fileSharing struct {
 	// send a message to the phone; false when it is not connected.
 	send      func(kind byte, body []byte) bool
@@ -78,8 +75,6 @@ type outgoing struct {
 	delivery *delivery
 	before   uint64 // how much of the delivery was sent before this file
 	server   *fileServer
-	slow     *os.File // over Bluetooth
-	at       uint64
 	// moved is what has arrived there, as far as this PC knows.
 	moved uint64
 	// How often the phone was asked for a network of its own, and has been looking for this PC in vain.
@@ -191,7 +186,7 @@ func (f *fileSharing) next() {
 	o.server = s
 	s.onProgress = sparingly(50*time.Millisecond, func(n uint64) {
 		onMain(func() {
-			if f.outgoing == o && o.slow == nil {
+			if f.outgoing == o {
 				o.moved, o.searches = n, 0
 				d.progress(o.before+n, false)
 			}
@@ -199,9 +194,6 @@ func (f *fileSharing) next() {
 	})
 	s.onEnd = func(problem error) {
 		onMain(func() {
-			if o.slow != nil {
-				return
-			}
 			if problem == nil {
 				f.finishOut(o, "", true, 0)
 				return
@@ -228,7 +220,7 @@ func (f *fileSharing) next() {
 	})
 	s.onLost = func() {
 		onMain(func() {
-			if f.outgoing != o || o.slow != nil {
+			if f.outgoing != o {
 				return
 			}
 			d.progress(o.before+o.moved, true)
@@ -250,7 +242,7 @@ func (f *fileSharing) next() {
 func (f *fileSharing) expectStart(o *outgoing) {
 	o.waiting = false
 	after(30*time.Second, func() {
-		if f.outgoing == o && !o.server.started() && o.slow == nil && !o.waiting {
+		if f.outgoing == o && !o.server.started() && !o.waiting {
 			f.finishOut(o, capitalized(f.phoneName())+" didn’t answer. Try again.", false, fileFailed)
 		}
 	})
@@ -258,8 +250,15 @@ func (f *fileSharing) expectStart(o *outgoing) {
 
 // unreachableOut: the phone can't reach this PC.
 func (f *fileSharing) unreachableOut(o *outgoing) {
-	if o.size <= smallFile || o.rescues > 0 {
-		f.overBluetooth(o)
+	giveUp := func() {
+		why := f.hint
+		if why == "" {
+			why = advice(3, f.phoneName())
+		}
+		f.finishOut(o, why, false, fileFailed)
+	}
+	if o.rescues > 0 {
+		giveUp()
 		return
 	}
 	o.rescues, o.waiting = 1, true
@@ -269,7 +268,7 @@ func (f *fileSharing) unreachableOut(o *outgoing) {
 			return
 		}
 		if !ok {
-			f.overBluetooth(o)
+			giveUp()
 			return
 		}
 		o.again()
@@ -277,56 +276,11 @@ func (f *fileSharing) unreachableOut(o *outgoing) {
 	})
 }
 
-func (f *fileSharing) overBluetooth(o *outgoing) {
-	if o.slow != nil {
-		return
-	}
-	file, err := os.Open(o.path)
-	if err != nil {
-		f.finishOut(o, "Relay can’t open “"+o.name+"”.", false, fileFailed)
-		return
-	}
-	o.slow = file
-	if o.size > smallFile {
-		hint := f.hint
-		if hint == "" {
-			hint = "Sending over Bluetooth, which is slow."
-		}
-		o.delivery.advise(hint)
-	}
-	o.server.cancel()
-	if o.size == 0 {
-		f.send(inFilePart, o.id)
-	} else {
-		f.sendMore()
-	}
-}
-
-// sendMore sends the next part over Bluetooth. Called whenever there is room.
-func (f *fileSharing) sendMore() {
-	o := f.outgoing
-	if o == nil || o.slow == nil {
-		return
-	}
-	if o.at > o.moved { // there is room because it has left
-		o.moved = o.at
-		o.delivery.progress(o.before+o.moved, false)
-	}
-	if f.outgoing != o || o.at >= o.size {
-		return
-	}
-	part := make([]byte, min(partBytes, o.size-o.at))
-	if _, err := io.ReadFull(o.slow, part); err != nil || !f.send(inFilePart, join(o.id, part)) {
-		f.finishOut(o, "“"+o.name+"” wasn’t sent. Try again.", false, fileFailed)
-		return
-	}
-	o.at += uint64(len(part))
-}
-
 // A network of the phone's own
 
 // connectDirectly: the two share no network, or lost the one they had. Tells whether they are now on the phone's.
 func (f *fileSharing) connectDirectly(id []byte, then func(bool)) {
+	f.hint = ""
 	if f.asked != nil || f.direct == nil || !f.send(inNetwork, join(id, []byte{1})) {
 		then(false)
 		return
@@ -382,17 +336,17 @@ func (f *fileSharing) leaveSoon() {
 // endDirect: the phone's own network is no longer needed.
 func (f *fileSharing) endDirect() { f.send(inNetwork, make([]byte, 5)) }
 
-// advice says why files go over Bluetooth, and what would be faster. The number is what the phone said about a network of its own.
+// advice says what the user can do when the two share no network. The number is what the phone said about one of its own.
 func advice(result byte, phone string) string {
 	switch result {
 	case 1:
-		return "To send much faster, turn on “Fast without shared Wi-Fi” in Relay on " + phone + "."
+		return "To send without a shared Wi-Fi, turn on “Fast without shared Wi-Fi” in Relay on " + phone + "."
 	case 2:
-		return "To send much faster, turn on Wi-Fi on " + phone + "."
+		return "Turn on Wi-Fi on " + phone + " to send files. It doesn’t have to be connected."
 	case 4:
-		return "To send much faster, connect this PC to " + phone + "’s hotspot, or turn the hotspot off."
+		return "Connect this PC to " + phone + "’s hotspot, or turn the hotspot off, and try again."
 	}
-	return "Sending over Bluetooth, which is slow."
+	return "Couldn’t connect to " + phone + ". Join the same Wi-Fi on both and try again."
 }
 
 func (f *fileSharing) finishOut(o *outgoing, problem string, ok bool, result byte) {
@@ -400,12 +354,7 @@ func (f *fileSharing) finishOut(o *outgoing, problem string, ok bool, result byt
 		return
 	}
 	f.outgoing = nil
-	over := ""
-	if o.slow != nil {
-		o.slow.Close()
-		over = " over Bluetooth"
-	}
-	note("file to phone: sent %v, %d KB in %v%s", ok, o.size>>10, time.Since(o.started).Round(time.Millisecond), over)
+	note("file to phone: sent %v, %d KB in %v", ok, o.size>>10, time.Since(o.started).Round(time.Millisecond))
 	d := o.delivery
 	if ok {
 		d.done += o.size
@@ -523,11 +472,12 @@ func (f *fileSharing) listenFor(i *incoming, key []byte) {
 	})
 }
 
-// unreachableIn: the phone can't reach this PC and waits for a network, or for the word to use Bluetooth.
+// unreachableIn: the phone can't reach this PC and waits for a network, or for the word that there is none. Relay 2.8 and older then
+// uses Bluetooth.
 func (f *fileSharing) unreachableIn(i *incoming) {
-	bluetooth := func() { f.send(inFileResult, join(i.id, []byte{fileNoNetwork})) }
+	none := func() { f.send(inFileResult, join(i.id, []byte{fileNoNetwork})) }
 	if i.rescues > 0 {
-		bluetooth()
+		none()
 		return
 	}
 	i.rescues = 1
@@ -538,12 +488,12 @@ func (f *fileSharing) unreachableIn(i *incoming) {
 		if ok {
 			i.again()
 		} else {
-			bluetooth()
+			none()
 		}
 	})
 }
 
-// part: the phone could not connect directly, so the file comes in parts over Bluetooth.
+// part: from a phone with Relay 2.8 or older, which sends a file in parts over Bluetooth when there is no other way.
 func (f *fileSharing) part(i *incoming, b []byte) {
 	if i.file == nil {
 		return
@@ -633,11 +583,7 @@ func (f *fileSharing) onMessage(kind byte, p []byte) {
 		if o != nil {
 			switch p[4] {
 			case fileReceived:
-				if o.slow != nil {
-					f.finishOut(o, "", true, 0)
-				} else {
-					o.server.confirmed()
-				}
+				o.server.confirmed()
 			case fileLocked:
 				o.waiting = true
 				o.delivery.become(waiting, "Unlock "+f.phoneName()+" to start.")
@@ -645,9 +591,7 @@ func (f *fileSharing) onMessage(kind byte, p []byte) {
 				o.waiting = true
 				o.delivery.become(waiting, phone+" is receiving something else first.")
 			case fileNoNetwork:
-				if o.slow == nil {
-					f.unreachableOut(o)
-				}
+				f.unreachableOut(o)
 			case fileFull:
 				f.finishOut(o, phone+" doesn’t have enough space for “"+o.name+"”.", false, fileFailed)
 			case fileCancelled:
@@ -674,10 +618,11 @@ func (f *fileSharing) disconnected() {
 		f.asked = nil
 		q.then(false)
 	}
-	if o := f.outgoing; o != nil && (!o.server.started() || o.slow != nil) {
+	if o := f.outgoing; o != nil && !o.server.started() {
 		f.finishOut(o, "“"+o.name+"” wasn’t sent. Try again.", false, fileFailed)
 	}
 	if i := f.incoming; i != nil && (i.server == nil || !i.server.started()) {
+		note("Bluetooth ended after %d KB of a file", i.got>>10)
 		f.finishIn(i, false, fileFailed)
 	}
 }

@@ -25,8 +25,6 @@ final class Delivery: ObservableObject {
     var done: UInt64 = 0
     /// The connection is lost, and the phone is looking for this Mac again.
     @Published private(set) var lost = false
-    /// What would make it faster.
-    @Published var hint: String?
     var onChange: () -> Void = {}
     /// It has come further.
     var onMove: () -> Void = {}

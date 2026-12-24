@@ -140,11 +140,7 @@ final class Sender {
         }
         let name = phone.name, started = Date()
         visit.remember = { KeptPhones.receivers.keep($0, name: name, for: phone.id) }
-        visit.join = { result, network, password in
-            let addresses = result == 0 ? DirectNetwork.shared.visit(network, password) : []
-            if addresses.isEmpty { DispatchQueue.main.async { delivery.hint = Sender.advice(result, name) } }
-            return addresses
-        }
+        visit.join = { result, network, password in result == 0 ? DirectNetwork.shared.visit(network, password) : [] }
         visit.leave = { DirectNetwork.shared.endVisit() }
         visit.onCode = { delivery.become(.comparing($0)) }
         visit.onStart = { delivery.become(.moving) }
@@ -167,13 +163,13 @@ final class Sender {
         visit.start()
     }
 
-    /// Why files go over Bluetooth, and what would be faster. The number is what the phone said about a network of its own.
+    /// What the user can do when the two share no network. The number is what the phone said about one of its own.
     static func advice(_ result: UInt8, _ phone: String) -> String {
         switch result {
-        case 1: return "To send much faster, turn on “Fast without shared Wi-Fi” in Relay on \(phone)."
-        case 2: return "To send much faster, turn on Wi-Fi on \(phone)."
-        case 4: return "To send much faster, connect this Mac to \(phone)’s hotspot, or turn the hotspot off."
-        default: return "Sending over Bluetooth, which is slow."
+        case 1: return "To send without a shared Wi-Fi, turn on “Fast without shared Wi-Fi” in Relay on \(phone)."
+        case 2: return "Turn on Wi-Fi on \(phone) to send files. It doesn’t have to be connected."
+        case 4: return "Connect this Mac to \(phone)’s hotspot, or turn the hotspot off, and try again."
+        default: return "Couldn’t connect to \(phone). Join the same Wi-Fi on both and try again."
         }
     }
 
@@ -187,6 +183,7 @@ final class Sender {
         case .notConfirmed: return "The code wasn’t confirmed, so nothing was sent."
         case .cannotOpen(let file): return "Relay couldn’t read “\(file)”."
         case .stopped: return "\(phone) stopped the transfer."
+        case .noNetwork(let result): return advice(result, phone)
         case .notSaved: return "\(phone) couldn’t save the file."
         case .lost: return began ? "The connection to \(phone) was lost. Try again." : "Couldn’t send to \(phone). Try again."
         }
@@ -472,7 +469,6 @@ private struct DeliveryFooter: View {
                     if !delivery.isOver { Button("Cancel") { delivery.cancel() } }
                 }
                 .frame(minHeight: 30)
-                if let hint = delivery.hint, !delivery.isOver { Text(hint).font(.subheadline).foregroundStyle(.secondary) }
             }
         }
         .buttonBorderShape(.capsule).controlSize(.large)

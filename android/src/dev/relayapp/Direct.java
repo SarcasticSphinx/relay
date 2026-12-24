@@ -49,6 +49,8 @@ final class Direct {
     /** Another Mac than the paired one uses it. */
     private boolean visited;
     private long used;
+    /** How the last try ended. */
+    byte last = MADE;
 
     Direct(ClipService service) {
         this.service = service;
@@ -82,7 +84,11 @@ final class Direct {
     }
 
     /** For the paired Mac, or for another one, which must not be able to come back later. */
-    void make(boolean visitor, Answer answer) {
+    void make(boolean visitor, Answer tell) {
+        Answer answer = (result, n, p) -> {
+            last = result;
+            tell.is(result, n, p);
+        };
         used = SystemClock.elapsedRealtime();
         if (up && !visitor && !visited) {
             answer.is(MADE, name, password);
@@ -132,6 +138,21 @@ final class Direct {
             Log.w(TAG, "own network: " + e);
             once.is(FAILED, null, null);
         }
+    }
+
+    /** Files never go over Bluetooth, so what the user can do when the two share no network, after the last try. */
+    String advice() {
+        return advice(last);
+    }
+
+    String advice(byte result) {
+        return switch (result) {
+            case NOT_ALLOWED -> permitted(service) ? "To move files without a shared Wi-Fi, turn on location in Android’s settings"
+                    : "To move files without a shared Wi-Fi, turn on “Fast without shared Wi-Fi” under Files in Relay";
+            case WIFI_OFF -> "Turn on Wi-Fi to move files. It doesn’t have to be connected.";
+            case HOTSPOT -> "Connect the computer to this phone’s hotspot to move files, or turn the hotspot off";
+            default -> "The two couldn’t connect. Join the same Wi-Fi on both and try again.";
+        };
     }
 
     /** Android has no official way to ask. */

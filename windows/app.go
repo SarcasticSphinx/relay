@@ -195,9 +195,7 @@ func (a *app) disconnected() {
 
 // room: everything handed to Bluetooth is sent, so there is room for the next piece of something large.
 func (a *app) room() {
-	if !a.link.sendMore() {
-		a.files.sendMore()
-	}
+	a.link.sendMore()
 }
 
 // The pairing window

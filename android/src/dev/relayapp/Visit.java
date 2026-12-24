@@ -102,7 +102,12 @@ final class Visit {
             if (over) return;
             List<NearbyWire.Item> names = new ArrayList<>();
             for (Files.Item f : items) names.add(new NearbyWire.Item(f.id, f.key, f.name, f.size));
-            w.announce(names, air == null ? null : service.direct::forVisitor);
+            byte[][] own = {{Direct.MADE}};
+            w.announce(names, air == null ? null : () -> own[0] = service.direct.forVisitor());
+            if (air != null && w.addresses.length == 0) {
+                problem(service.direct.advice(own[0][0]));
+                return;
+            }
             // A Mac that asked again has forgotten this phone.
             if (answer == NearbyWire.ALWAYS) Nearby.keep(prefs, Nearby.RECEIVERS, mac.id, mac.name, w.keep);
             else if (code != null) Nearby.keep(prefs, Nearby.RECEIVERS, mac.id, mac.name, null);

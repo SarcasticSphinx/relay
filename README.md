@@ -117,7 +117,7 @@ It also shows the Clock app’s timer, what Spotify plays, files on their way, e
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/how-dark.png">
-  <img src="docs/images/how-light.png" alt="Text, login codes and screenshots go over Bluetooth. Files go over your Wi-Fi, a direct connection or Bluetooth, whichever is fastest.">
+  <img src="docs/images/how-light.png" alt="Text, login codes and screenshots go over Bluetooth. Files go over your Wi-Fi or a direct connection between the two.">
 </picture>
 
 Everything is encrypted with keys that only your two devices have. [PROTOCOL.md](PROTOCOL.md) describes how, and

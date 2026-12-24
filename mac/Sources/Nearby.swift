@@ -61,14 +61,16 @@ final class NearbySession {
     typealias Join = (_ result: UInt8, _ name: String, _ password: String) -> [String]
 
     /// The last word before the files: where the phone connects for them. Over Bluetooth that is this Mac's place in the
-    /// phone's own network, or without one the same channel.
-    func tell(_ port: UInt16, over mux: Mux?, join: Join) throws {
-        guard let mux else { return try write(Link.bytes(port)) }
+    /// phone's own network. Without one there is no place, and the answer says why; phones with Relay 2.8 or older then use the same channel.
+    @discardableResult func tell(_ port: UInt16, over mux: Mux?, join: Join) throws -> UInt8? {
+        guard let mux else { try write(Link.bytes(port)); return nil }
         mux.lead(to: port)
         Wire.limit(c, seconds: 30) // the phone needs a moment to make it
         let word = try read(), lines = String(decoding: word.dropFirst(), as: UTF8.self).split(separator: "\n").map(String.init)
         let made = word.first == 0 && lines.count == 2
-        try write(Link.bytes(port) + Data(join(made ? 0 : max(word.first ?? 3, 1), made ? lines[0] : "", made ? lines[1] : "").joined(separator: ",").utf8))
+        let result = made ? 0 : max(word.first ?? 3, 1), addresses = join(result, made ? lines[0] : "", made ? lines[1] : "")
+        try write(Link.bytes(port) + Data(addresses.joined(separator: ",").utf8))
+        return addresses.isEmpty ? (made ? 3 : result) : nil
     }
 
     /// From one thread at a time.

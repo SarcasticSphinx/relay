@@ -8,7 +8,7 @@ final class PhoneVisit {
         let url: URL, name: String, size: UInt64, id = Link.random(4), key = Link.random(32)
         init(url: URL, size: UInt64) { self.url = url; self.size = size; name = FileServer.safeName(url.lastPathComponent) }
     }
-    enum Problem: Error { case unreachable, declined, full, busy, locked, notConfirmed, cannotOpen(String), stopped, notSaved, lost }
+    enum Problem: Error { case unreachable, declined, full, busy, locked, notConfirmed, cannotOpen(String), stopped, notSaved, lost, noNetwork(UInt8) }
 
     /// Both screens show the code; the user compares them and calls `confirm`.
     var onCode: (String) -> Void = { _ in }
@@ -96,7 +96,11 @@ final class PhoneVisit {
         guard let place = Wire.listen(both: true) else { throw Problem.lost }
         defer { close(place.0) }
         for f in files { try session.write(f.id + Link.bytes(f.size) + f.key + Data(f.name.utf8)) }
-        try session.tell(place.1, over: way.mux, join: join)
+        // Never over Bluetooth, which is far too slow for files.
+        if let why = try session.tell(place.1, over: way.mux, join: join) {
+            try? session.write(Data([NearbySession.stopped]))
+            throw Problem.noNetwork(why)
+        }
         if answer == NearbyServer.Answer.always.rawValue { remember(session.keep) } else if session.code != nil { remember(nil) }
         DispatchQueue.main.async { self.onStart() }
         Wire.limit(c, seconds: 0)

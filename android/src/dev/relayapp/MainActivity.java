@@ -212,6 +212,10 @@ public class MainActivity extends Activity {
             open("pair", path.size(), () -> showPairAgain(s), pairAgainRows(s));
         } else if (s.permitted && s.running && s.paired) {
             if (resumed && !pairing && Notices.prepare(this)) askForNotices();
+            if (place.equals("needs")) {
+                open("needs", path.size(), () -> showNeeds(s), List.of());
+                return;
+            }
             if (place.equals("align") && s.ring) {
                 open("align", path.size(), this::showAlign, List.of());
                 return;
@@ -551,8 +555,35 @@ public class MainActivity extends Activity {
         tick(v, !s.ring);
         if (ClipService.instance == null) return;
         ClipService.instance.ring.setOn(!s.ring);
-        if (!s.ring && !s.whatsAppLinked && s.connected) setUpWhatsApp(); // asks for the notification access
+        // The first time, everything it needs is asked for together, with the reasons. After that, its switches ask.
+        android.content.SharedPreferences prefs = ClipService.instance.prefs();
+        if (!s.ring && !(s.sound && s.whatsAppLinked) && !prefs.getBoolean("voidAsked", false)) {
+            prefs.edit().putBoolean("voidAsked", true).apply();
+            path.clear();
+            path.add("camera");
+            path.add("needs");
+        }
         show();
+    }
+
+    private void showNeeds(State s) {
+        header("Hungry Void is on", true);
+        intro("Android asks for " + (s.sound || s.whatsAppLinked ? "one more thing" : "two more things") + " so it can show everything.");
+        List<Ui.Row> rows = new ArrayList<>();
+        if (!s.sound) rows.add(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Microphone", "To move with the music. Relay never listens or records."));
+        if (!s.whatsAppLinked) rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Notifications", "To show Spotify, timers, directions, deliveries and rides. Relay reads only those apps and WhatsApp."));
+        add(ui.group(rows, new ArrayList<>()), 24);
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMarginEnd(ui.dp(8));
+        row.addView(ui.button("Continue", true, v -> {
+            path.remove("needs");
+            if (!s.sound) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 8);
+            else allowNotifications(s);
+            show();
+        }), p);
+        row.addView(ui.button("Not now", false, v -> goBack()));
+        add(row, 24);
     }
 
     /** The first time, Android wants the Mac to be there. */
@@ -834,6 +865,11 @@ public class MainActivity extends Activity {
             smsRefused = checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED;
         } else if (request == 7) {
             noticesRefused = !Notices.allowed(this);
+        } else if (request == 8) {
+            // Allowed or not, the rest of what Hungry Void needs comes next.
+            soundRefused = !Sound.permitted(this);
+            State s = State.read(this);
+            if (!s.whatsAppLinked) allowNotifications(s);
         } else if (request == 6) {
             soundRefused = !Sound.permitted(this);
             if (!soundRefused && ClipService.instance != null) ClipService.instance.ring.setShows(Ring.MOVES, true);
@@ -880,6 +916,8 @@ public class MainActivity extends Activity {
         return c.getSystemService(NotificationManager.class).isNotificationListenerAccessGranted(new ComponentName(c, CodeListener.class));
     }
 
+    private static final String NOT_LINKED = "Your computer wasn’t linked. Keep it nearby, open Relay on it and try again.";
+
     private void setUpWhatsApp() {
         CompanionDeviceManager companions = getSystemService(CompanionDeviceManager.class);
         ClipService s = ClipService.instance;
@@ -893,6 +931,13 @@ public class MainActivity extends Activity {
         whatsAppNote = "Looking for your computer…";
         show();
         s.link.setMacFindable(true);
+        // Android's own search doesn't end when it finds nothing.
+        Runnable giveUp = () -> {
+            finishActivity(3);
+            if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
+            whatsAppNote = NOT_LINKED;
+            show();
+        };
         AssociationRequest request = new AssociationRequest.Builder().setSingleDevice(true)
                 .addDeviceFilter(new BluetoothLeDeviceFilter.Builder().setScanFilter(new ScanFilter.Builder()
                         .setServiceUuid(new ParcelUuid(UUID.fromString("7B1E0004-5C0A-4B7E-9D43-C11BB21D6E01"))).build()).build())
@@ -901,6 +946,7 @@ public class MainActivity extends Activity {
             @Override public void onAssociationPending(IntentSender sender) {
                 try {
                     startIntentSenderForResult(sender, 3, null, 0, 0, 0);
+                    getWindow().getDecorView().postDelayed(giveUp, 45_000);
                 } catch (IntentSender.SendIntentException e) {
                     onFailure(e.toString());
                 }
@@ -908,14 +954,16 @@ public class MainActivity extends Activity {
 
             @Override public void onAssociationCreated(AssociationInfo info) {
                 Log.i(PhoneLink.TAG, "linked with the Mac");
+                getWindow().getDecorView().removeCallbacks(giveUp);
                 if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
                 setUpWhatsApp();
             }
 
             @Override public void onFailure(CharSequence error) {
                 Log.w(PhoneLink.TAG, "linking failed: " + error);
+                getWindow().getDecorView().removeCallbacks(giveUp);
                 if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
-                whatsAppNote = "Your computer wasn’t linked. Keep it nearby and try again.";
+                whatsAppNote = NOT_LINKED;
                 show();
             }
         });
