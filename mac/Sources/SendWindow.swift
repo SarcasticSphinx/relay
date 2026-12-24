@@ -80,11 +80,7 @@ final class Sender {
         browser.start()
         air.start()
         refresh()
-        let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
-        if let area = screen?.visibleFrame {
-            window.setFrameTopLeftPoint(NSPoint(x: area.midX - window.frame.width / 2 + CGFloat(open.count - 1) * 24,
-                                                y: area.maxY - area.height * 0.2 - CGFloat(open.count - 1) * 24))
-        }
+        window.toCorner(of: NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? .main)
         // Keys such as Escape work, while the app the files come from stays in front.
         window.makeKeyAndOrderFront(nil)
         window.orderFrontRegardless()
@@ -306,6 +302,7 @@ struct SendView: View {
             stage.padding(.top, 2)
             footer.padding(.top, 18)
         }
+        .font(.relay(14))
         .padding(EdgeInsets(top: 14, leading: 16, bottom: 18, trailing: 16))
         .frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
@@ -383,8 +380,8 @@ private struct Caption: View {
     let name: String, detail: String
     var body: some View {
         VStack(spacing: 2) {
-            Text(name).fontWeight(.medium).lineLimit(1).truncationMode(.middle).help(name)
-            Text(detail).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Text(name).font(.relay(14, .medium)).lineLimit(1).truncationMode(.middle).help(name)
+            Text(detail).font(.relay(13)).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 }
@@ -474,8 +471,8 @@ private struct DeliveryFooter: View {
     var body: some View {
         VStack(spacing: 10) {
             if case .comparing(let code) = delivery.state {
-                Text("Does \(delivery.phone) show this code?").font(.headline)
-                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 32, weight: .semibold)).monospacedDigit().tracking(1)
+                Text("Does \(delivery.phone) show this code?").font(.relay(16, .medium))
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.relay(36, .medium)).monospacedDigit().tracking(1)
                     .accessibilityLabel(code.map(String.init).joined(separator: " "))
                 Text("Only send if it’s the same. The phone has to accept, too.").foregroundStyle(.secondary)
                 HStack(spacing: 8) {
@@ -489,7 +486,7 @@ private struct DeliveryFooter: View {
                     if !delivery.isOver { Button("Cancel") { delivery.cancel() }.buttonStyle(Pill()) }
                 }
                 .frame(minHeight: 30)
-                if let hint = delivery.hint, !delivery.isOver { Text(hint).font(.callout).foregroundStyle(.secondary) }
+                if let hint = delivery.hint, !delivery.isOver { Text(hint).font(.relay(13)).foregroundStyle(.secondary) }
             }
         }
         .multilineTextAlignment(.center)
@@ -515,7 +512,7 @@ private struct DeliveryFooter: View {
 private struct Pill: ButtonStyle {
     var main = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.fontWeight(.medium).foregroundStyle(main ? .white : .primary).padding(.horizontal, main ? 20 : 14).frame(height: 30)
+        configuration.label.font(.relay(14, .medium)).foregroundStyle(main ? .white : .primary).padding(.horizontal, main ? 20 : 14).frame(height: 30)
             .background(main ? Color.relay : .primary.opacity(0.08), in: Capsule()).opacity(configuration.isPressed ? 0.7 : 1).contentShape(Capsule())
     }
 }
@@ -646,7 +643,7 @@ private struct PhoneFace: View {
 
     @ViewBuilder private var content: some View {
         switch state {
-        case .moving: Text("\(Int(part * 100))%").font(.system(size: 15, weight: .medium)).monospacedDigit()
+        case .moving: Text("\(Int(part * 100))%").font(.relay(15, .medium)).monospacedDigit()
         case .sent: Tick()
         case .failed where !inviting: Image(systemName: "exclamationmark").font(.system(size: 20, weight: .semibold))
         case nil, .cancelled, .failed:

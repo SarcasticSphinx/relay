@@ -140,12 +140,13 @@ var appVersion = "0"
 
 // ui is the windows, the icon and the menu.
 type ui struct {
-	app       *app
-	bluetooth *bluetooth
-	clipboard *clipboard
-	network   *phoneNetwork
-	tray      tray
-	main      uintptr
+	app         *app
+	bluetooth   *bluetooth
+	clipboard   *clipboard
+	screenshots *screenshots
+	network     *phoneNetwork
+	tray        tray
+	main        uintptr
 
 	home, pair, ask, guide, card *pageWindow
 	announced                    *announcement
@@ -257,6 +258,13 @@ func (u *ui) start(files []string, quiet bool) {
 		note("picture copied here: %d KB", len(p)>>10)
 		a.link.localPicture(p)
 	}
+	u.screenshots = &screenshots{folder: screenshotFolder, onPicture: func(p []byte) {
+		if s.pairingKey() != nil {
+			note("new screenshot: %d KB", len(p)>>10)
+			a.link.localPicture(p)
+		}
+	}}
+	u.screenshots.watch(s.get().Pictures)
 	u.bluetooth.onReady, u.bluetooth.onDisconnected, u.bluetooth.onRoom = a.connected, a.disconnected, a.room
 	u.bluetooth.onMessage = func(m []byte) { a.link.onMessage(m) }
 	u.bluetooth.onProblem = u.refresh
@@ -510,6 +518,7 @@ func (u *ui) homeMessage(m pageMessage) {
 			a.setReceiving(m.On)
 		case "pictures":
 			a.settings.change(func(k *keptSettings) { k.Pictures = m.On })
+			u.screenshots.watch(m.On)
 		case "login":
 			setOpensAtLogin(m.On)
 		}
@@ -523,7 +532,7 @@ func (u *ui) showPairing() {
 		u.pair.toFront()
 		return
 	}
-	w := &pageWindow{view: "pair", width: 420, height: 300}
+	w := &pageWindow{view: "pair", width: 420, height: 300, corner: true}
 	w.state = func() any { return u.app.pairView() }
 	w.onClose = func() { u.pair = nil; u.app.pairingClosed() }
 	w.onMessage = func(m pageMessage) {
@@ -546,7 +555,7 @@ func (u *ui) showGuide() {
 		u.guide.toFront()
 		return
 	}
-	w := &pageWindow{view: "guide", width: 660, height: 620, resizable: true}
+	w := &pageWindow{view: "guide", width: 660, height: 620, resizable: true, corner: true}
 	w.state = func() any { return map[string]string{"steps": guideSteps, "scenes": guideScenes} }
 	w.onClose = func() { u.guide = nil }
 	w.onMessage = func(pageMessage) {}
@@ -590,7 +599,7 @@ func (u *ui) showRequest() {
 }
 
 func (u *ui) showSending(j *sendJob) {
-	w := &pageWindow{view: "send", width: 440, height: 250}
+	w := &pageWindow{view: "send", width: 440, height: 250, corner: true}
 	w.state = func() any { return j.view() }
 	w.onClose = func() { u.app.sender.closed(j) }
 	j.onChange, j.close, j.pointed = w.refresh, w.close, w.pointed

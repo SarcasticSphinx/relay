@@ -9,7 +9,7 @@ final class HomeModel: ObservableObject {
         var trouble: String?
         var again = false
         var sending: [String] = [], receiving: [String] = []
-        var pictures = false, nearby = false, login = false, remembers = false
+        var pictures = false, picturesRefused = false, nearby = false, login = false, remembers = false
         var clipboardAllowed = true, inShareMenu = true
     }
     enum Action { case pair, bluetooth, ring, downloads, choose, stopSending, stopReceiving, clipboard, shareMenu, pictures, nearby, login, forget, guide }
@@ -38,7 +38,7 @@ struct HomeView: View {
             HStack(spacing: 8) {
                 files
                 VStack(spacing: 8) {
-                    if now.paired { toggle(.pictures, .yellow, "Pictures", "Copy to your phone", now.pictures, .pictures) }
+                    if now.paired { toggle(.pictures, .yellow, "Screenshots", now.picturesRefused ? "Allow folder access first" : "Copy to your phone", now.pictures, .pictures) }
                     toggle(.nearby, .violet, "Receive", "From phones nearby", now.nearby, .nearby)
                         .help("Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open Relay.")
                 }
@@ -52,7 +52,7 @@ struct HomeView: View {
         }
         .foregroundStyle(Color.title)
         .padding(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
-        .frame(width: 380)
+        .frame(width: 400)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color.page)
         .dropDestination(for: URL.self) { urls, _ in
@@ -82,8 +82,8 @@ struct HomeView: View {
         let label = HStack(spacing: 16) {
             RoundIcon(icon: .phone, hue: .cyan, size: 56, colors: now.connected ? (.onMain, .main) : nil)
             VStack(alignment: .leading, spacing: 2) {
-                Text(now.paired ? now.name : "No phone yet").font(.system(size: 18, weight: .medium)).lineLimit(1)
-                Text(status).font(.system(size: 13)).monospacedDigit().foregroundStyle(now.connected ? Color.onMain : .summary)
+                Text(now.paired ? now.name : "No phone yet").font(.relay(20, .medium)).lineLimit(1)
+                Text(status).font(.relay(14)).monospacedDigit().foregroundStyle(now.connected ? Color.onMain : .summary)
             }
             Spacer(minLength: 0)
         }
@@ -104,7 +104,7 @@ struct HomeView: View {
         Button { model.act(action) } label: {
             HStack(spacing: 12) {
                 RoundIcon(icon: icon, hue: hue)
-                Text(words).font(.system(size: 14, weight: .medium)).lineLimit(1)
+                Text(words).font(.relay(16, .medium)).lineLimit(1)
                 Spacer(minLength: 0)
             }
             .foregroundStyle(strong ? Color.onMain : .title)
@@ -118,8 +118,8 @@ struct HomeView: View {
             VStack(alignment: .leading, spacing: 2) {
                 RoundIcon(icon: .sending, hue: .green)
                 Spacer(minLength: 12)
-                Text("Files").font(.system(size: 18, weight: .medium))
-                Text(dropping ? "Let go to send" : "Drop them here or click to choose").font(.system(size: 13)).foregroundStyle(dropping ? Color.onMain : .summary)
+                Text("Files").font(.relay(20, .medium))
+                Text(dropping ? "Let go to send" : "Drop them here or click to choose").font(.relay(14)).foregroundStyle(dropping ? Color.onMain : .summary)
                     .multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
             }
             .foregroundStyle(dropping ? Color.onMain : .title)
@@ -133,8 +133,8 @@ struct HomeView: View {
         Button { model.act(action) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack { RoundIcon(icon: icon, hue: hue); Spacer(); SwitchPicture(on: on) }.padding(.bottom, 8)
-                Text(words).font(.system(size: 14, weight: .medium))
-                Text(about).font(.system(size: 13)).foregroundStyle(Color.summary)
+                Text(words).font(.relay(16, .medium))
+                Text(about).font(.relay(14)).foregroundStyle(Color.summary)
             }
             .padding(14).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
@@ -146,7 +146,7 @@ struct HomeView: View {
         Button { model.act(action) } label: {
             HStack(spacing: 10) {
                 IconView(icon: icon, size: 20).foregroundStyle(Color.main)
-                Text(words).font(.system(size: 14, weight: .medium))
+                Text(words).font(.relay(16, .medium))
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 16).frame(height: 52)
@@ -214,9 +214,9 @@ struct HomeView: View {
         HStack(spacing: 12) {
             RoundIcon(icon: row.icon, hue: row.hue)
             VStack(alignment: .leading, spacing: 1) {
-                if !row.stops { Text(row.id).font(.system(size: 14, weight: .medium)) }
+                if !row.stops { Text(row.id).font(.relay(16, .medium)) }
                 ForEach(Array(row.about.enumerated()), id: \.offset) { _, line in
-                    Text(line).font(.system(size: 13)).monospacedDigit().foregroundStyle(row.stops ? Color.title : .summary).lineLimit(2)
+                    Text(line).font(.relay(14)).monospacedDigit().foregroundStyle(row.stops ? Color.title : .summary).lineLimit(2)
                 }
             }
             Spacer(minLength: 0)
@@ -240,13 +240,13 @@ final class HomeWindow: NSObject, NSWindowDelegate {
             let w = NSWindow(contentViewController: content)
             w.styleMask = [.titled, .closable, .miniaturizable]
             w.title = "Relay"
+            w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.backgroundColor = NSColor(Color.page)
             w.isReleasedWhenClosed = false
             w.collectionBehavior = .moveToActiveSpace
             w.delegate = self
             w.setContentSize(content.view.fittingSize)
-            w.center()
             window = w
         }
         if timer == nil {
@@ -255,6 +255,7 @@ final class HomeWindow: NSObject, NSWindowDelegate {
             RunLoop.main.add(t, forMode: .common)
             timer = t
         }
+        if let window, !window.isVisible, !window.isMiniaturized { window.toCorner() }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }
@@ -262,12 +263,6 @@ final class HomeWindow: NSObject, NSWindowDelegate {
     func refresh() {
         let now = look()
         if model.now != now { model.now = now }
-    }
-
-    /// More rows make it longer, which must not hide its end below the screen.
-    func windowDidResize(_ notification: Notification) {
-        guard let window, let screen = window.screen?.visibleFrame, window.frame.minY < screen.minY else { return }
-        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: min(screen.minY, screen.maxY - window.frame.height)))
     }
 
     func windowWillClose(_ notification: Notification) {

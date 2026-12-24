@@ -343,7 +343,7 @@ views.home = {
     p.receiving = going("files", "green", "stopReceiving", "Stop receiving");
     p.now = el("section.group", null, p.blocked, p.sending.row, p.receiving.row);
 
-    p.pictures = tile("", "pictures", "yellow", "Pictures", flips("pictures"), el("div.soft", null, "Copy to your phone"));
+    p.pictures = tile("", "pictures", "yellow", "Screenshots", flips("pictures"), el("div.soft", null, "Copy to your phone"));
     p.nearby = tile("", "nearby", "violet", "Receive", flips("nearby"), el("div.soft", null, "From phones nearby"));
     const files = tile(".tall", "sending", "green", "Files", { onclick: act("choose") }, el("div.soft", null, "Drop them here or click to choose"));
 

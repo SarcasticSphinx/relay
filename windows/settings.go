@@ -22,7 +22,7 @@ type keptSettings struct {
 	ID string `json:"id"`
 	// NotReceiving: other phones can't ask to send files.
 	NotReceiving bool `json:"notReceiving,omitempty"`
-	// Pictures: copied pictures go to the phone as well.
+	// Pictures: new screenshots and copied pictures go to the phone as well.
 	Pictures bool `json:"pictures,omitempty"`
 	// Senders are phones the user chose to always accept, by the id of the key.
 	Senders map[string]keptPhone `json:"senders,omitempty"`

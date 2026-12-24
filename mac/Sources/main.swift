@@ -29,7 +29,7 @@ struct PairingView: View {
                 Button("How to connect") { model.showGuide() }.buttonStyle(PillStyle()).padding(.top, 8)
             case .compare(let code):
                 title("Same code on your phone?")
-                Text(code.prefix(3) + " " + code.suffix(3)).font(.system(size: 42, weight: .medium)).monospacedDigit()
+                Text(code.prefix(3) + " " + code.suffix(3)).font(.relay(44, .medium)).monospacedDigit()
                 about("Confirm on both.")
                 HStack(spacing: 8) {
                     Button("No") { model.answer(false) }.buttonStyle(PillStyle())
@@ -59,8 +59,8 @@ struct PairingView: View {
         .background(Color.page)
     }
 
-    private func title(_ words: String) -> some View { Text(words).font(.system(size: 20, weight: .medium)) }
-    private func about(_ words: String) -> some View { Text(words).font(.system(size: 13)).foregroundStyle(Color.summary) }
+    private func title(_ words: String) -> some View { Text(words).font(.relay(22, .medium)) }
+    private func about(_ words: String) -> some View { Text(words).font(.relay(14)).foregroundStyle(Color.summary) }
     private var looking: some View { Looking().padding(.bottom, 8) }
 
     private struct Looking: View {
@@ -95,13 +95,15 @@ enum KeyFile {
     }
 }
 
-final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, LinkHost {
+final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMenuDelegate, LinkHost {
     private let files = FileSharing()
     private let dropTarget = DropTarget()
     private let nearby = NearbyPhones()
     private let sender = Sender()
     private let bluetooth = Bluetooth()
     private let clipboard = Clipboard()
+    private let screenshots = Screenshots()
+    private var screenshotsRefused = false
     private let beacon = Beacon()
     private lazy var link = Link(host: self)
     private let model = PairingModel()
@@ -123,7 +125,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        statusItem.menu = makeMenu()
+        let menu = NSMenu()
+        menu.delegate = self
+        statusItem.menu = menu
 
         bluetooth.onReady = { [weak self] in self?.connected() }
         bluetooth.onMessage = { [weak self] in self?.link.onMessage($0) }
@@ -152,6 +156,21 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
             log.notice("picture copied on Mac: \(picture.count / 1024) KB")
             self?.link.localPicture(picture)
         }
+        screenshots.onPicture = { [weak self] picture in
+            guard let self, self.pairingKey != nil else { return }
+            log.notice("new screenshot: \(picture.count / 1024) KB")
+            self.link.localPicture(picture)
+        }
+        screenshots.onRefused = { [weak self] in
+            guard let self else { return }
+            log.notice("macOS doesn't let Relay see the folder with screenshots")
+            self.clipboard.pictures = false
+            // Not for the first time: macOS won't ask again, so only its settings help.
+            if self.screenshotsRefused { NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!) }
+            self.screenshotsRefused = true
+            self.home.refresh()
+        }
+        screenshots.watch(clipboard.pictures)
         clipboard.enabled = pairingKey != nil
         clipboard.start()
         bluetooth.start()
@@ -202,12 +221,13 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
         if window == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
             w.title = "Pair with phone"
+            w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.backgroundColor = NSColor(Color.page)
             w.contentView = NSHostingView(rootView: PairingView(model: model))
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 400, height: 320))
-            w.center()
+            w.toCorner()
             w.delegate = self
             window = w
         }
@@ -240,9 +260,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
             w.isReleasedWhenClosed = false
             w.setContentSize(NSSize(width: 640, height: 640))
             w.contentMinSize = NSSize(width: 560, height: 320)
-            w.center()
             guideWindow = w
         }
+        if let guideWindow, !guideWindow.isVisible, !guideWindow.isMiniaturized { guideWindow.toCorner() }
         NSApp.activate()
         guideWindow?.makeKeyAndOrderFront(nil)
     }
@@ -301,6 +321,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
     func phoneStatus(battery: Int, charging: Bool, ringing: Bool) {
         phone = (battery, charging, ringing)
         log.notice("phone battery \(battery)%, charging: \(charging), ringing: \(ringing)")
+        if let menu = statusItem.menu, menuOpen { menuNeedsUpdate(menu) }
         home.refresh()
     }
 
@@ -369,7 +390,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
         .init(paired: pairingKey != nil, connected: link.secure, ringing: phone?.ringing ?? false, charging: phone?.charging ?? false,
               name: savedPhoneName.capitalizedFirst, battery: link.secure ? phone?.battery : nil, trouble: bluetooth.problem, again: needsPairingAgain,
               sending: sender.activity, receiving: files.activity + nearby.activity,
-              pictures: clipboard.pictures, nearby: nearby.isOn, login: SMAppService.mainApp.status == .enabled, remembers: nearby.remembersPhones,
+              pictures: clipboard.pictures, picturesRefused: screenshotsRefused && !clipboard.pictures, nearby: nearby.isOn, login: SMAppService.mainApp.status == .enabled, remembers: nearby.remembersPhones,
               clipboardAllowed: clipboard.alwaysAllowed, inShareMenu: ShareMenu.isOn)
     }
 
@@ -390,7 +411,9 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
         case .stopReceiving: files.cancelReceiving(); nearby.cancelAll()
         case .clipboard: openClipboardSettings()
         case .shareMenu: addToShareMenu()
-        case .pictures: clipboard.pictures.toggle()
+        case .pictures:
+            clipboard.pictures.toggle()
+            screenshots.watch(clipboard.pictures)
         case .nearby: nearby.isOn.toggle()
         case .login: toggleLogin()
         case .forget: nearby.forgetPhones()
@@ -399,16 +422,53 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, Li
         home.refresh()
     }
 
-    /// Everything is in the window, so the menu only leads there.
-    private func makeMenu() -> NSMenu {
-        let menu = NSMenu()
-        for (title, action) in [("Open Relay", #selector(showHome)), ("Quit Relay", #selector(quit))] {
-            menu.addItem(withTitle: title, action: action, keyEquivalent: "").target = self
+    private var menuOpen = false
+    func menuWillOpen(_ menu: NSMenu) { menuOpen = true; nearby.opened() }
+    func menuDidClose(_ menu: NSMenu) { menuOpen = false; ShareMenu.refresh() }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        menu.addItem(withTitle: status, action: nil, keyEquivalent: "")
+        if link.secure, let phone {
+            menu.addItem(withTitle: "Battery: \(phone.battery)%\(phone.charging ? ", charging" : "")", action: nil, keyEquivalent: "")
+            add(menu, phone.ringing ? "Stop ringing" : "Ring \(savedPhoneName)", .ring)
         }
-        return menu
+        for line in sender.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
+        if !sender.activity.isEmpty { add(menu, "Stop sending", .stopSending) }
+        for line in files.activity + nearby.activity { menu.addItem(withTitle: line, action: nil, keyEquivalent: "") }
+        if !(files.activity + nearby.activity).isEmpty { add(menu, "Stop receiving", .stopReceiving) }
+        add(menu, "Send files…", .choose)
+        if !ShareMenu.isOn { add(menu, "Add to Share menu", .shareMenu) }
+        if pairingKey != nil, !clipboard.alwaysAllowed { add(menu, "Allow clipboard access…", .clipboard) }
+        menu.addItem(.separator())
+        add(menu, pairingKey == nil ? "Pair with phone…" : "Pair with a different phone…", .pair)
+        add(menu, "How to connect…", .guide)
+        menu.addItem(.separator())
+        let receive = add(menu, "Receive from other phones", .nearby)
+        receive.state = nearby.isOn ? .on : .off
+        receive.toolTip = "Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open this menu."
+        if nearby.remembersPhones { add(menu, "Forget always accepted phones", .forget) }
+        if pairingKey != nil {
+            let pictures = add(menu, "Copy pictures to your phone", .pictures)
+            pictures.state = clipboard.pictures ? .on : .off
+            pictures.toolTip = "New screenshots, and pictures you copy here, can then be pasted on your phone. Text always can."
+        }
+        add(menu, "Open at login", .login).state = SMAppService.mainApp.status == .enabled ? .on : .off
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Open Relay", action: #selector(showHome), keyEquivalent: "").target = self
+        menu.addItem(withTitle: "Quit Relay", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     }
 
-    @objc private func quit() { NSApp.terminate(nil) }
+    @discardableResult
+    private func add(_ menu: NSMenu, _ title: String, _ action: HomeModel.Action) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: #selector(chosen), keyEquivalent: "")
+        item.target = self
+        item.representedObject = action
+        menu.addItem(item)
+        return item
+    }
+
+    @objc private func chosen(_ item: NSMenuItem) { if let action = item.representedObject as? HomeModel.Action { act(action) } }
 
     private func addToShareMenu() {
         ShareMenu.turnOn { [weak self] in

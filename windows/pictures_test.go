@@ -5,7 +5,11 @@ import (
 	"encoding/binary"
 	"image"
 	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 )
 
 func gradient(w, h int) *image.RGBA {
@@ -84,4 +88,60 @@ func TestPictures(t *testing.T) {
 	check(t, "both formats show the same", err == nil && samePixels(one, two))
 	_, _, err = expand([]byte("no picture"))
 	check(t, "anything else is refused", err != nil && shrink(image.NewRGBA(image.Rect(0, 0, 0, 0))) == nil)
+}
+
+func TestScreenshots(t *testing.T) {
+	folder := t.TempDir()
+	save := func(name string, w int, made time.Time) {
+		var b bytes.Buffer
+		png.Encode(&b, gradient(w, 20))
+		path := filepath.Join(folder, name)
+		os.WriteFile(path, b.Bytes(), 0o600)
+		if !made.IsZero() {
+			os.Chtimes(path, made, made)
+		}
+	}
+	save("before.png", 30, time.Time{})
+	time.Sleep(50 * time.Millisecond)
+	var got []int
+	s := &screenshots{folder: func() string { return folder }, onPicture: func(p []byte) {
+		size, _, _ := image.DecodeConfig(bytes.NewReader(p))
+		got = append(got, size.Width)
+	}}
+	are := func(want ...int) bool {
+		ok := false
+		for end := time.Now().Add(5 * time.Second); !ok && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			mainly(func() { ok = len(got) == len(want) && (len(got) == 0 || got[len(got)-1] == want[len(want)-1]) })
+		}
+		return ok
+	}
+	mainly(func() { s.watch(true); s.watch(true) })
+	time.Sleep(300 * time.Millisecond)
+	save("one.png", 40, time.Time{})
+	check(t, "a new screenshot is noticed, not one from before", are(40))
+
+	// Windows makes the file first and fills it afterwards.
+	var b bytes.Buffer
+	png.Encode(&b, gradient(50, 20))
+	f, _ := os.Create(filepath.Join(folder, "two.PNG"))
+	f.Write(b.Bytes()[:60])
+	time.Sleep(500 * time.Millisecond)
+	f.Write(b.Bytes()[60:])
+	f.Close()
+	check(t, "one that takes a while to be saved, too", are(40, 50))
+
+	save("old.png", 60, time.Now().Add(-time.Hour))
+	os.WriteFile(filepath.Join(folder, "words.txt"), []byte("words"), 0o600)
+	time.Sleep(time.Second)
+	check(t, "an old picture and other files are left alone", are(40, 50))
+
+	mainly(func() { s.watch(false) })
+	save("off.png", 70, time.Time{})
+	time.Sleep(700 * time.Millisecond)
+	check(t, "nothing happens while it is off", are(40, 50))
+	mainly(func() { s.watch(true) })
+	time.Sleep(300 * time.Millisecond)
+	save("again.png", 80, time.Time{})
+	check(t, "and only new ones once it is on again", are(40, 50, 80))
+	mainly(func() { s.watch(false) })
 }

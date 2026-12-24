@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -21,6 +22,41 @@ func init() {
 		go stayAwake(stop)
 		return func() { close(stop) }
 	}
+}
+
+func screenshotFolder() string {
+	path, err := windows.KnownFolderPath(windows.FOLDERID_Screenshots, windows.KF_FLAG_CREATE)
+	if err != nil {
+		note("no folder for screenshots: %v", err)
+	}
+	return path
+}
+
+// waitForChange returns when files come or go in the folder, or after that time. False if it can't be watched, or was stopped.
+func waitForChange(folder string, most time.Duration, stop chan struct{}) bool {
+	h, err := windows.FindFirstChangeNotification(folder, false, windows.FILE_NOTIFY_CHANGE_FILE_NAME)
+	if err != nil {
+		return false
+	}
+	defer windows.FindCloseChangeNotification(h)
+	stopped, err := windows.CreateEvent(nil, 1, 0, nil)
+	if err != nil {
+		return false
+	}
+	done, over := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(over)
+		select {
+		case <-stop:
+			windows.SetEvent(stopped)
+		case <-done:
+		}
+	}()
+	which, err := windows.WaitForMultipleObjects([]windows.Handle{stopped, h}, false, uint32(most.Milliseconds()))
+	close(done)
+	<-over
+	windows.CloseHandle(stopped)
+	return err == nil && which != windows.WAIT_OBJECT_0
 }
 
 func text16(s string) *uint16 {

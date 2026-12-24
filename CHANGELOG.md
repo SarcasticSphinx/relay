@@ -7,14 +7,20 @@ for everything new.
 
 ### New
 - **Relay for Windows.** Clipboard, files, login codes and ringing the phone, on Windows 10 and 11.
-- **A window on the Mac**, with the same tiles as on the phone and on Windows. Relay’s menu bar icon now only offers to open it or to quit.
+- **A window on the Mac**, with the same tiles as on the phone and on Windows. Open it from Relay’s menu bar icon.
 - **Hungry Void**, a ring around the phone’s camera that shows login codes, timers, Spotify, files, directions, deliveries, the
   flashlight, charging, earbuds, and links, numbers and addresses you copied. It finds the camera by itself on phones from 2020 on.
 - The Android app is laid out as tiles, and Relay has a new logo.
 
 ### Changed
 - The Android app says “computer” instead of “Mac”, because it can be either a Mac or a PC.
-- Pictures copied on the Mac stay there unless you turn on Pictures.
+- Screenshots on the computer go to the phone by themselves once you turn on Screenshots there, as on the phone. Copied pictures go
+  along; while it is off, both stay on the computer.
+- The Mac app has the same font as the Android and the Windows app.
+- Relay’s windows open at the bottom right of the screen, on the Mac and on Windows.
+
+### Fixed
+- The phone sometimes said that a tiny file had failed although it had arrived.
 
 ## 2.7 (2026-12-23)
 - Choose where files go in one window on the Mac, and send them to other people’s phones, too.

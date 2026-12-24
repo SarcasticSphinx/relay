@@ -160,7 +160,8 @@ final class FileWire {
                 else if (now() - since > 250) block = Math.max(FIRST, block / 2);
                 lane.moved += want;
                 if (!lane.tells) lane.there = lane.moved;
-                else while (in.available() >= 9) if (in.readByte() == SO_FAR) there(lane, in.readLong()); else throw new Fatal("bad answer", null);
+                // After the last block its “done” may already be here, which finish() reads.
+                else while (lane.moved < lane.size && in.available() >= 9) if (in.readByte() == SO_FAR) there(lane, in.readLong()); else throw new Fatal("bad answer", null);
                 tell();
             } while (lane.moved < lane.size);
             lane.socket.setSoTimeout(Math.max(30_000, still)); // the Mac is saving

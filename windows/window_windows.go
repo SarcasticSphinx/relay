@@ -526,6 +526,17 @@ func (w *pageWindow) place(area rect, dpi int) {
 		x = max(area.left, min(x, area.right-width))
 	} else if w.corner {
 		x, y = area.right-width-px(12), area.bottom-height-px(12)
+		// Next to the windows that are there already, if there is room.
+		for _, o := range openWindows() {
+			var r rect
+			if o == w || !o.shown || o.card {
+				continue
+			}
+			getWindowRect.Call(o.handle, uintptr(unsafe.Pointer(&r)))
+			if left := r.left - px(12) - width; r.right > x && r.left < x+width && r.bottom > y && r.top < y+height && left >= area.left {
+				x = left
+			}
+		}
 	} else if w.card {
 		y = area.top
 	}

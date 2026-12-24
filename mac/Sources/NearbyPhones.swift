@@ -134,7 +134,7 @@ final class NearbyPhones {
 
     private weak var model: RequestModel?
 
-    /// Below the menu bar like a notification, without taking the keyboard from the app in front.
+    /// In the corner like a notification, without taking the keyboard from the app in front.
     private func show(_ model: RequestModel) {
         hide()
         self.model = model
@@ -151,7 +151,7 @@ final class NearbyPhones {
         host.safeAreaRegions = [] // the title bar is only there to round and shade the window
         p.contentView = host
         p.setContentSize(host.fittingSize)
-        if let area = NSScreen.main?.visibleFrame { p.setFrameTopLeftPoint(NSPoint(x: area.maxX - p.frame.width - 16, y: area.maxY - 16)) }
+        p.toCorner()
         panel = p
         p.orderFrontRegardless()
     }
@@ -186,43 +186,46 @@ struct RequestView: View {
             VStack(alignment: .leading, spacing: 10) {
                 switch model.phase {
                 case .asking:
-                    Text("\(phone) wants to send you \(model.what)").font(.headline)
-                    Text(model.request.code.prefix(3) + " " + model.request.code.suffix(3)).font(.system(size: 28, weight: .semibold, design: .monospaced))
-                    Text("Accept only if the phone shows the same code.").foregroundStyle(.secondary)
+                    Text("\(phone) wants to send you \(model.what)").font(.relay(16, .medium))
+                    Text(model.request.code.prefix(3) + " " + model.request.code.suffix(3)).font(.relay(32, .medium)).monospacedDigit()
+                    Text("Accept only if the phone shows the same code.").foregroundStyle(Color.summary)
                     Toggle("Always accept from this phone", isOn: $model.always)
                     HStack {
                         Spacer()
-                        Button("Decline") { model.answer(false) }
-                        Button("Accept") { model.answer(true) }.buttonStyle(.borderedProminent)
+                        Button("Decline") { model.answer(false) }.buttonStyle(PillStyle())
+                        Button("Accept") { model.answer(true) }.buttonStyle(PillStyle(strong: true))
                     }
                 case .receiving(let part):
-                    Text("Receiving from \(phone)").font(.headline)
-                    ProgressView(value: min(part, 1))
+                    Text("Receiving from \(phone)").font(.relay(16, .medium))
+                    ProgressView(value: min(part, 1)).tint(Color.main)
                     Text(part == 0 ? "Waiting for the phone" : "\(ByteCountFormatter.string(fromByteCount: Int64(part * Double(model.request.size)), countStyle: .file)) of \(model.size)")
-                        .monospacedDigit().foregroundStyle(.secondary)
+                        .monospacedDigit().foregroundStyle(Color.summary)
                     HStack {
                         Spacer()
-                        Button("Hide") { model.close() }
-                        Button("Cancel") { model.request.cancel() }
+                        Button("Hide") { model.close() }.buttonStyle(PillStyle())
+                        Button("Cancel") { model.request.cancel() }.buttonStyle(PillStyle())
                     }
                 case .done(let files):
-                    Text("Received from \(phone)").font(.headline)
-                    Text(files.count == 1 ? files[0].lastPathComponent : "\(files.count) files in Downloads").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
+                    Text("Received from \(phone)").font(.relay(16, .medium))
+                    Text(files.count == 1 ? files[0].lastPathComponent : "\(files.count) files in Downloads").lineLimit(1).truncationMode(.middle).foregroundStyle(Color.summary)
                     HStack {
                         Spacer()
-                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files); model.close() }
-                        Button("Done") { model.close() }
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting(files); model.close() }.buttonStyle(PillStyle())
+                        Button("Done") { model.close() }.buttonStyle(PillStyle(strong: true))
                     }
                 case .stopped(let files):
-                    Text("The transfer from \(phone) stopped").font(.headline)
-                    Text(files.isEmpty ? "Nothing was saved." : "Saved in Downloads: \(files.count) of \(model.request.count) files.").foregroundStyle(.secondary)
-                    HStack { Spacer(); Button("Done") { model.close() } }
+                    Text("The transfer from \(phone) stopped").font(.relay(16, .medium))
+                    Text(files.isEmpty ? "Nothing was saved." : "Saved in Downloads: \(files.count) of \(model.request.count) files.").foregroundStyle(Color.summary)
+                    HStack { Spacer(); Button("Done") { model.close() }.buttonStyle(PillStyle(strong: true)) }
                 }
             }
         }
         .fixedSize(horizontal: false, vertical: true)
+        .font(.relay(14))
         .padding(18)
-        .frame(width: 380, alignment: .leading)
+        .frame(width: 400, alignment: .leading)
+        .foregroundStyle(Color.title)
+        .background(Color.page)
     }
 }
 

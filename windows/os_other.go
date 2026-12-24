@@ -2,7 +2,10 @@
 
 package main
 
-import "os"
+import (
+	"os"
+	"time"
+)
 
 // The app runs only on Windows. This is enough to test the protocol on other computers.
 
@@ -19,6 +22,24 @@ func moveNew(from, to string) error {
 		return err
 	}
 	return os.Remove(from)
+}
+
+func waitForChange(folder string, most time.Duration, stop chan struct{}) bool {
+	before, err := os.Stat(folder)
+	if err != nil {
+		return false
+	}
+	for end := time.Now().Add(most); time.Now().Before(end); {
+		select {
+		case <-stop:
+			return false
+		case <-time.After(20 * time.Millisecond):
+		}
+		if now, err := os.Stat(folder); err != nil || !now.ModTime().Equal(before.ModTime()) {
+			return err == nil
+		}
+	}
+	return true
 }
 
 func protect(b []byte) ([]byte, error)   { return b, nil }

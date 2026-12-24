@@ -7,7 +7,7 @@ final class Clipboard {
     var onPicture: (Data) -> Void = { _ in }
     var enabled = false { didSet { if enabled != oldValue { seen = board.changeCount } } }
 
-    /// Whether copied pictures go to the phone as well. Off until the user turns it on: most are only for this Mac.
+    /// Whether screenshots and copied pictures go to the phone as well. Off until the user turns it on: most are only for this Mac.
     var pictures: Bool {
         get { UserDefaults.standard.bool(forKey: "copiedPictures") }
         set { UserDefaults.standard.set(newValue, forKey: "copiedPictures") }

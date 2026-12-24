@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -393,6 +394,22 @@ func TestFiles(t *testing.T) {
 		check(t, what+" reaches the PC whole", m.move(data, true, options{}) == fine)
 		check(t, what+" reaches the phone whole", m.move(data, false, options{}) == fine)
 	}
+	// The first file after the phone's app has started, when the phone is slower than the PC's answer.
+	fresh := make([]*mover, 6)
+	for i := range fresh {
+		fresh[i] = newMover(t)
+	}
+	var wait sync.WaitGroup
+	var bad atomic.Int32
+	for _, one := range fresh {
+		wait.Go(func() {
+			if one.move([]byte("x"), true, options{}) != fine {
+				bad.Add(1)
+			}
+		})
+	}
+	wait.Wait()
+	check(t, "the phone hears that a tiny file has arrived", bad.Load() == 0)
 	for _, toPC := range []bool{true, false} {
 		slow := m.move(film3, toPC, options{network: "slow"})
 		check(t, fmt.Sprintf("what is shown as sent is already there, to the PC: %v, %d %d %d", toPC, m.ahead, m.last, m.steps),

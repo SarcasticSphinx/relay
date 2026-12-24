@@ -17,6 +17,7 @@ lipo -create build/Relay-arm64 build/Relay-x86_64 -output "$APP/Contents/MacOS/R
 lipo -create build/Share-arm64 build/Share-x86_64 -output "$SHARE/Contents/MacOS/Share"
 strip -x "$APP/Contents/MacOS/Relay" "$SHARE/Contents/MacOS/Share"
 rm build/{Relay,Share}-*
+cp ../windows/ui/font-{latin,latin-ext}.woff2 ../windows/ui/font-OFL.txt "$APP/Contents/Resources/"
 cp ../guide/scenes.txt ../guide/steps.txt "$APP/Contents/Resources/"
 cp Info.plist "$APP/Contents/"
 cp Share/Info.plist "$SHARE/Contents/"

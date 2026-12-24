@@ -21,7 +21,7 @@ pop-up, which some brands change.
 | | Mac | Windows |
 |---|---|---|
 | Copy text in both directions | yes | yes |
-| Copy pictures and screenshots | yes, once turned on | yes, once turned on |
+| Send new screenshots and copied pictures to the phone | yes, once turned on | yes, once turned on |
 | Send and receive files with your own phone | yes | yes |
 | Files without a shared Wi-Fi, your own phone | yes | yes |
 | Files to and from other people’s phones | yes | only on the same Wi-Fi |

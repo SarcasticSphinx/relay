@@ -54,7 +54,7 @@ struct SceneView: View {
                 p.addLines(stride(from: 3, to: w.count, by: 2).map { CGPoint(x: n($0), y: n($0 + 1)) })
                 c.stroke(p, with: .color(color(w[2])), style: pen(n(1)))
             case "text", "left":
-                c.draw(Text(w[5...].joined(separator: " ")).font(.system(size: n(3), weight: .semibold)).foregroundColor(color(w[4])),
+                c.draw(Text(w[5...].joined(separator: " ")).font(.relay(n(3), .semibold)).foregroundColor(color(w[4])),
                        at: CGPoint(x: n(1), y: n(2)), anchor: w[0] == "text" ? .center : .leading)
             case "use":
                 var inner = c
@@ -97,8 +97,8 @@ struct GuideView: View {
                     HStack(spacing: 20) {
                         SceneView(name: step.scene).frame(width: 224)
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("\(step.id). \(step.title)").font(.headline).accessibilityAddTraits(.isHeader)
-                            Text(step.text).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text("\(step.id). \(step.title)").font(.relay(16, .medium)).accessibilityAddTraits(.isHeader)
+                            Text(step.text).font(.relay(14)).foregroundStyle(Color.summary).fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 0)
                     }
