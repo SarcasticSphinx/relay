@@ -4,6 +4,9 @@ The phone advertises a Bluetooth LE service. The Mac scans for it, connects, wri
 No internet, server or account is involved. Files go directly between the two over the fastest way there is: a network they share, one the
 phone makes for them, or Bluetooth.
 
+A Windows PC takes the Mac's part and does everything as described for it, except the last section: Windows has no public way to
+open an L2CAP channel.
+
 - Service `7B1E0001-5C0A-4B7E-9D43-C11BB21D6E01`, RX `...0002-...`, TX `...0003-...`
 - Packet: 1 flags byte (1 = first, 2 = last) + data. Packets join into one message of at most 1 MiB.
 
@@ -137,6 +140,8 @@ connection, and `2` when it could not save one. `0` from either side means that 
 The phone's limits are the same as the Mac's. A file from the paired Mac comes before a question about another one.
 
 ### Without a shared network
+Not on Windows.
+
 For 10 minutes after its user has opened Relay, a device can also be found over Bluetooth: a Mac advertises `7B1E0006-...`, a phone
 `7B1E0005-...`, only while it is unlocked. Both follow the same setting as above. The service has one value to read, `7B1E0007-...`:
 `version 1 | channel (2) | id (8) | paired (8) | name`. The channel is an L2CAP one without Bluetooth's own encryption, because everything that

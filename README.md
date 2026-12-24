@@ -32,12 +32,19 @@ an account or a server.
     notifications of only those apps and WhatsApp. The ring can move with the music; Android asks for the microphone
     permission for that, but Relay never listens to the microphone.
 
+On Windows, Relay does the same from its icon at the right end of the taskbar: drop files on its window, or right-click them and choose Send
+with Relay (on Windows 11 under Show more options). A phone stays paired with one computer at a time, a Mac or a PC. The Android app
+calls either one a Mac. Phones that aren’t yours need the same Wi-Fi as the PC, because Windows has no way for apps to exchange files
+with them over Bluetooth alone; your own phone doesn’t need any.
+
 Everything is encrypted with keys that only the two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
 
 ## What you need
 
 A Mac with macOS 14 or later and an Android phone with Android 14 or later. Relay was made and tested on a Pixel 8a with Android 17
 and an Apple silicon Mac. Copying from the phone relies on Android’s own “copied” pop-up, so other brands may not work.
+
+The Windows app needs a 64-bit PC with Windows 10 or 11 and Bluetooth.
 
 ## Building
 
@@ -62,9 +69,24 @@ Run the tests, in which the Mac’s real protocol code talks to the phone’s:
 tests/run.sh
 ```
 
+### The Windows app
+
+You need [Go](https://go.dev) 1.26 or later, and [NSIS](https://nsis.sourceforge.io) for the installer. On Windows (`winget install GoLang.Go NSIS.NSIS`):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\build.ps1
+```
+
+On a Mac (`brew install go makensis`), run `windows/build.sh`; `release.sh` does that too when both are there. This makes
+`windows/build/Relay for Windows.exe`. It isn’t signed, so Windows warns about an unknown publisher when it is opened.
+
+`windows\test.ps1` runs the PC’s real code against the phone’s. It also needs a JDK.
+
 ## Folders
 
 - `mac/`: the Mac app, in Swift
 - `android/`: the Android app, in Java, without Gradle or libraries
-- `guide/`: the setup guide and the illustrations that both apps share
+- `windows/`: the Windows app, in Go
+- `windows-test/`: the first try-out of Bluetooth on Windows, which the app has replaced
+- `guide/`: the setup guide and the illustrations that all apps share
 - `tests/`: the tests

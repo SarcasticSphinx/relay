@@ -199,6 +199,9 @@ func (u *ui) run(name string, files []string, quiet bool) {
 		case id == wmEndSession && w != 0:
 			u.end()
 			return 0
+		case id == wmClose: // from the installer
+			onMain(u.quit)
+			return 0
 		case id == wmDestroy:
 			postQuit.Call(0)
 			return 0
