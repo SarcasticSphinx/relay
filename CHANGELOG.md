@@ -3,6 +3,20 @@
 What changed for the people who use Relay. All apps share one version number. Older versions work with newer ones, but update both sides
 for everything new.
 
+## 2.8.1 (2026-12-25)
+
+### Changed
+- Files only take the fast way: a Wi-Fi both are on, or a direct connection between the two. They no longer go over Bluetooth. If there
+  is no fast way, Relay says what to turn on.
+- The phone asks for what a direct connection needs when you first send a file.
+- Turning on Hungry Void asks for everything it needs at once, and it moves with the music from the start.
+- Sharing a photo sends the file first, and then puts the picture on the computer’s clipboard.
+- After sharing a screenshot or text to the computer, the phone says that it was copied.
+
+### Fixed
+- Larger files sent from the phone without a shared Wi-Fi failed after about 20 seconds.
+- Linking the phone with a Mac could search forever.
+
 ## 2.8 (2026-12-24)
 
 ### New

@@ -31,7 +31,7 @@ public class TestPeer {
 
     static NearbySession.OwnNetwork own(String network) {
         if (!network.startsWith("air")) return null;
-        return () -> network.equals("airnet") ? "\0DIRECT-ab-Relay\nsecret23".getBytes(StandardCharsets.US_ASCII) : new byte[] {1};
+        return () -> !network.equals("air") ? "\0DIRECT-ab-Relay\nsecret23".getBytes(StandardCharsets.US_ASCII) : new byte[] {1};
     }
 
     /** Where files go: over the network if there is one, otherwise over the channel. */

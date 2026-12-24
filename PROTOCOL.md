@@ -34,7 +34,7 @@ Sealed content:
   listens for it, as IPv4 addresses with commas
 - `0E | id | result` 1 = saved, 2 = failed or cancelled, 3 = no direct connection, 4 = the phone is locked, 5 = not enough space, 6 = cancelled by
   the user, 7 = the phone is receiving something else and starts this one afterwards
-- `0F | id | bytes` the next part of a file that goes over Bluetooth
+- `0F | id | bytes` the next part of a file that goes over Bluetooth, only from Relay 2.8 and older
 - `10 | id | 1` make a network for this file (Mac → phone), `10 | 0 0 0 0 0` it is no longer needed
 - `11 | id | result` the phone's answer: 0 = made, followed by `name | newline | password`, 1 = not permitted, 2 = Wi-Fi is off, 3 = failed,
   4 = the phone's hotspot is on
@@ -73,9 +73,10 @@ has its own.
 While the connection is lost the Mac sends `0D` again every few seconds, because its address may have changed. The receiver of a
 file also sends `0E | id | 1` over Bluetooth, in case the last answer was lost.
 
-The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers, it says so (`0E | id | 3`). A file of up to 128 KiB
-then goes over Bluetooth in `0F` parts. For a larger one the Mac asks for a network, see below, and says `0D` again once it is in it.
-Without one, the file goes over Bluetooth whatever its size. When a connection that was there does not come back within some 9
+The phone tries the Mac's addresses over Wi-Fi for 2.5 seconds each. If none answers, it says so (`0E | id | 3`). The Mac
+then asks for a network, see below, and says `0D` again once it is in it. Without one, the file is not sent, and both say what their
+user can do. Files never go over Bluetooth, which is far too slow for them; Relay 2.8 and older did that with `0F`, and is still
+understood. When a connection that was there does not come back within some 9
 seconds, the Mac asks for a network, too, and the file carries on there. A file from the Mac waits while the phone is locked. Names are cleaned of path
 characters, a taken name gets a number, and 200 MiB of storage always stays free. An unfinished file is deleted.
 
@@ -155,6 +156,7 @@ a connection. Number 0 is the talk above, `RLY1` or `RLP1`, and ends all others 
 7. After the names of the files, the phone makes a network with a new password and says `result | name | newline | password`, with the results of
    `11` above. The Mac joins it and answers `port (2) | addresses`, its own there, or none if there is no network or it could not join.
 
-With an address, the files go over that network. Without one, or once the address has not worked for 10 seconds, the phone opens a further
-connection on the channel for each one it needs, with the next number each time (after 255 comes 1). When several start at once, their first
-bytes may arrive in another order. The Mac leads them to the port it named, and to no other.
+With an address, the files go over that network. Without one, nothing is sent, and both sides say what their
+user can do. Relay 2.8 and older then opens a further connection on the channel for each one it needs, with the next number each time
+(after 255 comes 1). When several start at once, their first bytes may arrive in another order. The Mac leads them to the port it named,
+and to no other.

@@ -70,8 +70,9 @@ public class ShareActivity extends Activity implements Visit.Screen {
         if (uris.isEmpty()) {
             if (text == null || text.isEmpty()) say("Relay can’t send this");
             else {
+                if (service.link.isSecure()) service.tellWhenCopied();
+                else sayLater();
                 service.link.share(text, null);
-                if (!service.link.isSecure()) sayLater();
             }
             finish();
             return;
@@ -158,28 +159,74 @@ public class ShareActivity extends Activity implements Visit.Screen {
         boolean picture = uris.size() == 1 && (type == null ? String.valueOf(getIntent().getType()) : type).startsWith("image/");
         boolean screenshot = picture && name(uris.get(0)).toLowerCase(Locale.ROOT).startsWith("screenshot");
         boolean connected = service.link.isSecure();
+        if (!screenshot && connected && asksForDirect()) return;
         Targets.used(this, Targets.PAIRED);
-        // Without the list, the files are not open yet. They come first, because Android lets go of them once this closes.
-        if (ui == null && !screenshot) {
-            service.openFiles(uris, all -> {
-                if (all.size() < uris.size()) say("Relay can’t send this");
-                service.files.send(all, null);
-                if (!picture) finish();
+        if (screenshot) {
+            if (connected) service.tellWhenCopied();
+            service.sendPicture(uris.get(0), null, ok -> {
+                if (!ok) say("Relay can’t send this");
+                else if (!connected) sayLater();
+                leave();
             });
+            return;
         }
-        if (picture) {
-            service.sendPicture(uris.get(0), ok -> {
-                if (screenshot && !ok) say("Relay can’t send this");
-                else if (screenshot && !connected) sayLater();
-                if (screenshot || ui == null) leave();
-            });
-        }
-        if (screenshot || ui == null) return;
-        open(all -> {
+        // This closes only when nothing needs the files any more, because Android lets go of them then.
+        Consumer<List<Files.Item>> send = all -> {
             handedOver = true;
             service.files.send(all, null);
-            leave();
+            if (picture && !all.isEmpty()) service.sendPicture(uris.get(0), all.get(0), ok -> leave());
+            else leave();
+        };
+        // Without the list, the files are not open yet.
+        if (ui == null) service.openFiles(uris, all -> {
+            if (all.size() < uris.size()) say("Relay can’t send this");
+            send.accept(all);
         });
+        else open(send);
+    }
+
+    /** Asks once for what a direct connection needs, if the user has not been asked yet. False if there is nothing to ask. */
+    private boolean asksForDirect() {
+        android.content.SharedPreferences prefs = service.prefs();
+        if (Direct.permitted(this) || prefs.getBoolean("directAsked", false)) return false;
+        // Android says yes by itself where Bluetooth is allowed. Elsewhere it is about the location, which needs a reason.
+        if (!Edition.play(this) && !prefs.getBoolean("directMissed", false) && sharesNetwork()) return false;
+        prefs.edit().putBoolean("directAsked", true).apply();
+        if (Edition.play(this)) {
+            requestPermissions(Edition.nearby(this), 5);
+            return true;
+        }
+        if (ui == null) {
+            ui = new Ui(this);
+            nearby = new Nearby(this, this::onMacs);
+            build();
+            service.openFiles(uris, this::onOpen);
+        }
+        start("Connect directly?");
+        page.addView(ui.text("Without a shared Wi-Fi, Relay can connect this phone and " + service.macName()
+                + " directly to move files. Android asks for your location for that, which Relay never uses.", 16, "variable-body-large", R.color.summary));
+        buttons("Not now", v -> toPaired(), "Continue", v -> requestPermissions(Edition.nearby(this), 5));
+        return true;
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+        if (request == 5 && !isFinishing()) toPaired();
+    }
+
+    /** Whether the paired computer is, or may be, on this phone's network. */
+    private boolean sharesNetwork() {
+        android.net.ConnectivityManager cm = getSystemService(android.net.ConnectivityManager.class);
+        boolean any = false;
+        for (android.net.Network n : cm.getAllNetworks()) {
+            android.net.NetworkCapabilities c = cm.getNetworkCapabilities(n);
+            any |= c != null && (c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) || c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET));
+        }
+        if (!any) return false;
+        if (nearby == null || !lookedLong) return true; // it can't be told yet
+        byte[] key = service.loadKey();
+        String own = key == null ? null : Nearby.pairedTag(key);
+        for (Nearby.Mac m : nearby.macs()) if (m.paired != null && m.paired.equals(own) && m.addresses.length > 0) return true;
+        return false;
     }
 
     // ---- Another Mac

@@ -58,9 +58,6 @@ func newPocket(t *testing.T) *pocket {
 // pump is Bluetooth: it carries messages, and asks for more when it has room.
 func (p *pocket) pump() {
 	p.r.settle()
-	if p.f.outgoing != nil && p.f.outgoing.slow != nil {
-		p.f.sendMore()
-	}
 	if len(p.r.queue) > 0 {
 		onMain(p.pump)
 	}
@@ -184,9 +181,7 @@ func TestSharing(t *testing.T) {
 		p := newPocket(t)
 		mainly(func() { p.reachable = false })
 		x := p.deliver(two)
-		check(t, "a small file goes over Bluetooth at once", soon(10*time.Second, over(x)) && x.state == sent && has(p, "two.bin", small) && p.asked == 0)
-		x = p.deliver(none)
-		check(t, "an empty one, too", soon(10*time.Second, over(x)) && x.state == sent && has(p, "none.txt", nil))
+		check(t, "without any way there, a file is not sent, and never over Bluetooth", soon(20*time.Second, over(x)) && x.state == failed && strings.HasPrefix(x.words, "Couldn’t connect to Sam's Pixel.") && len(p.parts) == 0)
 		n := &testNet{works: true}
 		mainly(func() { p.f.direct = n; p.network = join([]byte{0}, []byte("DIRECT-ab-Relay\nsecret23")) })
 		medium := write("medium.bin", film(300_000, 5))
@@ -197,11 +192,11 @@ func TestSharing(t *testing.T) {
 			}
 			return p.reachable
 		})
-		check(t, "a larger one uses the phone's own network", soon(10*time.Second, over(x)) && x.state == sent && has(p, "medium.bin", film(300_000, 5)) && slices.Equal(n.names, []string{"DIRECT-ab-Relay secret23"}))
+		check(t, "the phone's own network is used", soon(10*time.Second, over(x)) && x.state == sent && has(p, "medium.bin", film(300_000, 5)) && slices.Equal(n.names, []string{"DIRECT-ab-Relay secret23"}))
 		check(t, "which is left soon after", soon(9*time.Second, func() bool { return n.left == 1 && slices.Contains(p.results, "network over") }))
 		mainly(func() { p.reachable, p.network = false, []byte{2} })
 		x = p.deliver(medium)
-		check(t, "or Bluetooth if there is none, and says what would help", soon(20*time.Second, over(x)) && x.state == sent && x.hint == "To send much faster, turn on Wi-Fi on Sam's Pixel.")
+		check(t, "or the user hears what would help", soon(20*time.Second, over(x)) && x.state == failed && strings.HasPrefix(x.words, "Turn on Wi-Fi on Sam's Pixel") && len(p.parts) == 0)
 	})
 
 	t.Run("from the phone", func(t *testing.T) {

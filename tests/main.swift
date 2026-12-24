@@ -77,8 +77,10 @@ final class Rig: LinkHost {
     func more(_ times: Int = 100) { for _ in 0..<times { link.sendMore(); settle(); command("MORE"); settle() } }
     func phoneSends(_ p: Data) { command("PICTURE " + hex(p)); settle() }
     func macSends(_ p: Data) { link.localPicture(p); settle() }
-    func phoneCopies(_ t: String) { command("COPY " + hex(Data(t.utf8))); settle() }
-    func phoneGetsCode(_ c: String) { command("CODE " + c); settle() }
+    /// Ages are whole milliseconds, so two things in the same one could seem to be the other way round.
+    func later() { usleep(3000) }
+    func phoneCopies(_ t: String) { later(); command("COPY " + hex(Data(t.utf8))); settle() }
+    func phoneGetsCode(_ c: String) { later(); command("CODE " + c); settle() }
     func macCopies(_ t: String) { link.localCopy(t); settle() }
     func disconnect() { queue = []; frames.reset(); link.disconnected(); command("DISCONNECT") }
     func connect() { link.startSession(); settle() }
@@ -173,7 +175,8 @@ r.command("SHARE " + hex(shot)); r.more(12); check("a picture shared on purpose 
 r.phoneCopies("after pictures"); check("text still works after pictures", r.macClip == "after pictures")
 
 // Files: the real Mac server against the phone's real client, over a local connection
-let folder = FileManager.default.temporaryDirectory.appendingPathComponent("relay-test-\(getpid())")
+// In tests/build, where run.sh clears away what a run that was stopped has left.
+let folder = URL(fileURLWithPath: "files-\(getpid())", isDirectory: true).absoluteURL
 try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 let fid = Link.random(4), fkey = Link.random(32), a = folder.appendingPathComponent("a"), b = folder.appendingPathComponent("b")
 var connections = 0
@@ -300,7 +303,7 @@ v = visit(network: "cut"); check("a nearby phone's files survive lost connection
 nearby.lostPatience = 5; v = visit(network: "late"); nearby.lostPatience = 2
 check("a nearby phone's files arrive although every start fails at first", v.last == "OK" && arrived())
 v = visit(network: "air", port: airDoor)
-check("a phone without a shared network sends everything over Bluetooth", v.last == "OK" && v.contains("PLACE ") && arrived() && ended == true)
+check("an older phone without a shared network can still send everything over Bluetooth", v.last == "OK" && v.contains("PLACE ") && arrived() && ended == true)
 check("with the same code on both screens", asked.first.map { "NCODE " + $0.code } == v.first && v.first!.count == 12)
 check("the Mac knows why there is no faster way, and leaves nothing behind", joined == ["1  "] && left == 1)
 do { // Several connections start at once, and the first bytes of a later one can be quicker.
@@ -396,12 +399,12 @@ check("the phone's user sees who and how much", said[1] == "OFFER 2 30000006 Sam
 check("the Mac shows how much has arrived, up to everything", progress.last == 30_000_006 && zip(progress, progress.dropFirst()).allSatisfy { $0 <= $1 })
 check("a phone that accepts once is not remembered", keptHere == .some(nil))
 for network in ["cut", "freeze", "late"] { check("another phone's files survive a network that is \(network)", deliver(network: network) && whole()) }
-check("files reach a phone without a shared network over Bluetooth", deliver(network: "air") && whole() && said.contains("PLACE ") && joins == ["1  "] && leaves == 1)
+check("files never go to a phone over Bluetooth, and the Mac knows what would help", !deliver(network: "air") && failed("noNetwork(1)") && (onPhone("one.bin") ?? Data()).isEmpty && !started && joins == ["1  "] && leaves == 1)
 check("with the same code there, too", codeHere.map { "NCODE " + $0 } == said.first && codeHere?.count == 6)
 check("its own network is used for the files", deliver(network: "airnet") && whole() && said.contains("PLACE 127.0.0.1") && joins == ["0 DIRECT-ab-Relay secret23"] && leaves == 1)
 check("a phone that disappears from Bluetooth on the way is noticed", !deliver(network: "airlost", phone: "watch") && failed("lost") && leaves == 1)
-check("cancelling on the way reaches the phone over Bluetooth", !deliver(network: "air", phone: "watch", stop: 0.6) && failed("stopped") && said.last == "STOPPED true")
-check("cancelling on the phone reaches the Mac over Bluetooth", !deliver(network: "air", phone: "cancel") && failed("stopped") && onPhone("two.txt") == nil)
+check("cancelling on the way reaches the phone over Bluetooth", !deliver(network: "airnet", phone: "watch", stop: 0.6) && failed("stopped") && said.last == "STOPPED true")
+check("cancelling on the phone reaches the Mac over Bluetooth", !deliver(network: "airnet", phone: "cancel") && failed("stopped") && onPhone("two.txt") == nil)
 let empty = folder.appendingPathComponent("empty.txt"); try Data().write(to: empty)
 check("empty files and many files arrive", deliver([empty, two, one1]) && onPhone("empty.txt") == Data() && whole())
 check("a phone can always accept", deliver(answer: 2) && whole())

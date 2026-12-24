@@ -16,7 +16,7 @@ const groups: { name: string; all: Question[] }[] = [
   ] },
   { name: "Files", all: [
     { ask: "How do I send a file?", find: "share send drop photo", answer: <><p><strong>From the phone:</strong> choose Share, then Relay, then your computer.</p><p><strong>From a Mac:</strong> drop files on Relay’s icon in the menu bar, or choose Share, then Relay.</p><p><strong>From a PC:</strong> drop files on Relay’s window, or right-click them and choose Send with Relay.</p><p>They arrive in Downloads. If the phone is locked, the file waits until you unlock it.</p></> },
-    { ask: "Does it need Wi-Fi?", find: "wifi wi-fi network internet offline hotspot direct", answer: <p>No. Relay takes the fastest way there is: a Wi-Fi both share, a direct connection between the two, or Bluetooth. For the direct one, turn on <strong>Fast without shared Wi-Fi</strong> on the phone. It never needs the internet.</p> },
+    { ask: "Does it need Wi-Fi?", find: "wifi wi-fi network internet offline hotspot direct", answer: <p>Not a shared one. Files go over a Wi-Fi both are on, or straight from one to the other. For that, Wi-Fi has to be turned on, and the phone asks for its permission the first time. Everything else goes over Bluetooth. Relay never needs the internet.</p> },
     { ask: "How big can a file be?", find: "size limit large gb", answer: <p>Relay has no limit of its own. It only keeps 200 MiB of storage free on the device that receives it.</p> },
     { ask: "Can I send to somebody else?", find: "friend people nearby other share", answer: <p>Yes, to anybody nearby who has Relay open. You both compare a code, and the other person accepts. Between a PC and a phone that isn’t yours, both need the same Wi-Fi.</p> },
   ] },

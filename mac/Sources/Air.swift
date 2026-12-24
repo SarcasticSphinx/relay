@@ -110,6 +110,8 @@ final class BluetoothChannel: NSObject, StreamDelegate, ByteChannel {
 final class AirHost: NSObject, CBPeripheralManagerDelegate {
     var onVisitor: (Mux, UInt32) -> Void = { _, _ in }
     private var manager: CBPeripheralManager?, about: ((UInt16) -> About)?, timeout: Timer?, channel: CBL2CAPPSM?, visitors = 0, wanted = false
+    /// While the Mac has something else to send out.
+    var paused = false { didSet { if paused != oldValue { advertise() } } }
 
     /// `about` describes this Mac, given the channel phones call.
     func show(for seconds: TimeInterval, _ about: @escaping (UInt16) -> About) {
@@ -150,8 +152,12 @@ final class AirHost: NSObject, CBPeripheralManagerDelegate {
     }
 
     func peripheralManager(_ p: CBPeripheralManager, didAdd service: CBService, error: Error?) {
-        guard wanted else { return }
-        p.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Air.macs]])
+        advertise()
+    }
+
+    private func advertise() {
+        guard let manager, manager.state == .poweredOn, wanted, channel != nil else { return }
+        if paused { manager.stopAdvertising() } else { manager.startAdvertising([CBAdvertisementDataServiceUUIDsKey: [Air.macs]]) }
     }
 
     func peripheralManagerDidStartAdvertising(_ p: CBPeripheralManager, error: Error?) {

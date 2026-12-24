@@ -22,6 +22,8 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var outgoing: [Data] = []
     private var writing = false
     private var watchdog: Timer?
+    /// When something last came from the phone.
+    private var heard = Date.distantPast
     private var rescan: Timer?
 
     func start() {
@@ -68,10 +70,15 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         }
     }
 
-    /// Drops a connection that has stopped responding; losing it starts a new scan.
+    /// Drops a connection that has stopped responding; losing it starts a new scan. While a lot comes from the phone, its answer can be late.
     private func watch(seconds: TimeInterval) {
         watchdog?.invalidate()
-        watchdog = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in self?.drop() }
+        watchdog = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            if self.ready, Date().timeIntervalSince(self.heard) < 5 { return self.watch(seconds: 5) }
+            log.notice("the phone doesn't respond over Bluetooth")
+            self.drop()
+        }
     }
 
     func drop() {
@@ -140,6 +147,7 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor c: CBCharacteristic, error: Error?) {
+        heard = Date()
         guard error == nil, let value = c.value, let message = frames.add(value) else { return }
         onMessage(message)
     }

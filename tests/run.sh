@@ -8,6 +8,7 @@ swiftc -swift-version 5 mac/Sources/{Frames,Link,FileWire,Mux,About,Nearby,Phone
 wait $!
 java -cp tests/build dev.relayapp.CodeTest
 cd tests/build
+rm -rf files-*(N/)
 parts=("link" "files" "difficult files" "from phones" "to phones")
 for part in $parts; do (s=$SECONDS; ./link-test . "$part" > "$part.txt" 2>&1; echo "$part: $((SECONDS - s)) s" >&2) & done
 wait

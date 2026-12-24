@@ -1,10 +1,8 @@
 import AppKit
 
 /// Sends files to the phone and saves the phone's in Downloads, without asking. Files go straight over the network.
-/// Without a shared one, the phone makes one that this Mac joins (see DirectNetwork), and what is left goes over Bluetooth. Used on the main thread.
+/// Without a shared one, the phone makes one that this Mac joins (see DirectNetwork). Never over Bluetooth, which is far too slow for them. Used on the main thread.
 final class FileSharing {
-    /// Smaller files are there sooner over Bluetooth than a network of their own would be.
-    static let small: UInt64 = 128 << 10
     enum Result { static let received: UInt8 = 1, failed: UInt8 = 2, noNetwork: UInt8 = 3, locked: UInt8 = 4, full: UInt8 = 5, cancelled: UInt8 = 6, waiting: UInt8 = 7 }
     /// Left free on the disk after a file has arrived.
     static let spare: Int64 = 200 << 20
@@ -18,8 +16,6 @@ final class FileSharing {
         /// What it belongs to, and how much of that was sent before it.
         let delivery: Delivery, before: UInt64
         var server: FileServer?
-        /// Over Bluetooth.
-        var slow: FileHandle?, at: UInt64 = 0
         /// What has arrived there, as far as this Mac knows.
         var moved: UInt64 = 0 { didSet { delivery.progress(before + moved) } }
         /// How often the phone was asked for a network of its own, and has been looking for this Mac in vain.
@@ -35,7 +31,7 @@ final class FileSharing {
         let id: Data, name: String, size: UInt64, started = Date()
         var server: FileServer?, temporary: URL?, file: FileHandle?, got: UInt64 = 0, moved: UInt64 = 0, lost = false, rescues = 0, searches = 0
         /// Where it is now, and whether it was cancelled on the phone.
-        var saved: URL?, cancelled = false
+        var saved: URL?, cancelled = false, problem: String?
         /// Tells the phone again where this Mac listens.
         var again: () -> Void = {}
         init(id: Data, name: String, size: UInt64) { self.id = id; self.name = name; self.size = size }
@@ -97,7 +93,7 @@ final class FileSharing {
         server.onEnd = { [weak self] problem in
             try? file.close()
             DispatchQueue.main.async {
-                guard let self, o.slow == nil else { return }
+                guard let self else { return }
                 if problem == nil { return self.finish(o, problem: nil, ok: true) }
                 // The phone's own reason, for example that it was cancelled there, may still be on its way.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { self.finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false) }
@@ -130,46 +126,24 @@ final class FileSharing {
     private func expectStart(_ o: Outgoing) {
         o.waiting = false
         DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
-            guard let self, self.outgoing === o, o.server?.started != true, o.slow == nil, !o.waiting else { return }
+            guard let self, self.outgoing === o, o.server?.started != true, !o.waiting else { return }
             self.finish(o, problem: "\(self.phoneName().capitalizedFirst) didn’t answer. Try again.", ok: false)
         }
     }
 
     /// The phone can't reach this Mac.
     private func unreachable(_ o: Outgoing) {
-        guard o.size > FileSharing.small, o.rescues == 0 else { return overBluetooth(o) }
+        func give() { finish(o, problem: hint ?? Sender.advice(3, phoneName()), ok: false) }
+        guard o.rescues == 0 else { return give() }
         o.rescues = 1
         o.waiting = true
         o.delivery.become(.waiting("Connecting directly to \(phoneName())…"))
         connectDirectly(o.id) { [weak self] ok in
             guard let self, self.outgoing === o else { return }
-            guard ok else { return self.overBluetooth(o) }
+            guard ok else { return give() }
             o.again()
             self.expectStart(o)
         }
-    }
-
-    private func overBluetooth(_ o: Outgoing) {
-        guard o.slow == nil else { return }
-        guard let file = try? FileHandle(forReadingFrom: o.url) else {
-            return finish(o, problem: "Relay can’t open “\(o.name)”.", ok: false)
-        }
-        o.slow = file
-        o.delivery.hint = o.size > FileSharing.small ? hint ?? "Sending over Bluetooth, which is slow." : nil
-        o.server?.cancel()
-        if o.size == 0 { _ = send(Link.Inner.filePart, o.id) } else { sendMore() }
-    }
-
-    /// Over Bluetooth: the next part. Called whenever there is room.
-    func sendMore() {
-        guard let o = outgoing, let file = o.slow else { return }
-        if o.at > o.moved { o.moved = o.at } // there is room because it has left
-        guard o.at < o.size else { return }
-        let want = Int(min(UInt64(Link.partBytes), o.size - o.at))
-        guard let part = try? file.read(upToCount: want), part.count == want, send(Link.Inner.filePart, o.id + part) else {
-            return finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false)
-        }
-        o.at += UInt64(want)
     }
 
     // MARK: A network of the phone's own
@@ -177,6 +151,7 @@ final class FileSharing {
     /// The two share no network, or lost the one they had. Tells whether they are now on the phone's.
     private func connectDirectly(_ id: Data, then: @escaping (Bool) -> Void) {
         questions += 1
+        hint = nil
         let number = questions
         guard asked == nil, send(Link.Inner.network, id + [1]) else { return then(false) }
         asked = (number, id, then)
@@ -225,8 +200,7 @@ final class FileSharing {
         guard outgoing === o else { return }
         outgoing = nil
         defer { leaveSoon() }
-        try? o.slow?.close()
-        log.notice("file to phone: \(ok ? "sent" : "not sent", privacy: .public), \(o.size / 1024) KB in \(Int(Date().timeIntervalSince(o.started) * 1000)) ms\(o.slow == nil ? "" : " over Bluetooth", privacy: .public)")
+        log.notice("file to phone: \(ok ? "sent" : "not sent", privacy: .public), \(o.size / 1024) KB in \(Int(Date().timeIntervalSince(o.started) * 1000)) ms")
         if ok {
             o.delivery.done += o.size
             o.delivery.progress(o.delivery.done)
@@ -306,18 +280,18 @@ final class FileSharing {
         }
     }
 
-    /// The phone can't reach this Mac and waits for a network, or for the word to use Bluetooth.
+    /// The phone can't reach this Mac and waits for a network, or for the word that there is none. Relay 2.8 and older then uses Bluetooth.
     private func unreachable(_ i: Incoming) {
-        func bluetooth() { _ = send(Link.Inner.fileResult, i.id + [Result.noNetwork]) }
-        guard i.rescues == 0 else { return bluetooth() }
+        func none() { _ = send(Link.Inner.fileResult, i.id + [Result.noNetwork]) }
+        guard i.rescues == 0 else { return none() }
         i.rescues = 1
         connectDirectly(i.id) { [weak self] ok in
             guard self?.incoming === i else { return }
-            if ok { i.again() } else { bluetooth() }
+            if ok { i.again() } else { none() }
         }
     }
 
-    /// The phone could not connect directly, so the file comes in parts over Bluetooth.
+    /// From a phone with Relay 2.8 or older, which sends a file in parts over Bluetooth when there is no other way.
     private func part(_ i: Incoming, _ bytes: Data) {
         guard let file = i.file, let temporary = i.temporary else { return }
         i.got += UInt64(bytes.count)
@@ -348,7 +322,7 @@ final class FileSharing {
         }
         if ok, let saved = i.saved { onSaved(i, i.size, saved) } else {
             onFailed(i, i.cancelled || result == Result.cancelled ? nil : result == Result.full
-                ? "There isn’t enough space on this Mac for “\(i.name)”." : "Couldn’t receive “\(i.name)”. Try again.")
+                ? "There isn’t enough space on this Mac for “\(i.name)”." : i.problem ?? "Couldn’t receive “\(i.name)”. Try again.")
         }
     }
 
@@ -393,7 +367,7 @@ final class FileSharing {
         case Link.Inner.fileResult where p.count == 5:
             if let o = outgoing, o.id == id {
                 switch p[4] {
-                case Result.received: if o.slow != nil { finish(o, problem: nil, ok: true) } else { o.server?.confirmed() }
+                case Result.received: o.server?.confirmed()
                 case Result.locked:
                     o.waiting = true
                     o.delivery.become(.waiting("Unlock \(phoneName()) to start."))
@@ -401,7 +375,7 @@ final class FileSharing {
                 case Result.waiting:
                     o.waiting = true
                     o.delivery.become(.waiting("\(phoneName().capitalizedFirst) is receiving something else first."))
-                case Result.noNetwork where o.slow == nil: unreachable(o)
+                case Result.noNetwork: unreachable(o)
                 case Result.full: finish(o, problem: "\(phoneName().capitalizedFirst) doesn’t have enough space for “\(o.name)”.", ok: false)
                 case Result.cancelled: finish(o, problem: nil, ok: false)
                 case Result.failed: finish(o, problem: "\(phoneName().capitalizedFirst) couldn’t save “\(o.name)”.", ok: false)
@@ -409,15 +383,18 @@ final class FileSharing {
                 }
             }
             if let i = incoming, i.id == id, p[4] == Result.noNetwork { unreachable(i) }
-            if let i = incoming, i.id == id, [Result.failed, Result.cancelled].contains(p[4]) { i.cancelled = p[4] == Result.cancelled; finish(i, ok: false) }
+            if let i = incoming, i.id == id, [Result.failed, Result.cancelled].contains(p[4]) { i.cancelled = p[4] == Result.cancelled; i.problem = i.rescues > 0 && i.moved == 0 ? hint : nil; finish(i, ok: false) }
         default: break
         }
     }
 
     /// Bluetooth is gone. A direct transfer that has started carries on without it.
     func disconnected() {
-        if let o = outgoing, o.server?.started != true || o.slow != nil { finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false) }
-        if let i = incoming, i.server?.started != true { finish(i, ok: false) }
+        if let o = outgoing, o.server?.started != true { finish(o, problem: "“\(o.name)” wasn’t sent. Try again.", ok: false) }
+        if let i = incoming, i.server?.started != true {
+            log.notice("Bluetooth ended after \(i.got / 1024) KB of a file")
+            finish(i, ok: false)
+        }
     }
 
     /// Where the phone can reach this Mac: the port and its addresses on real networks, not VPNs.

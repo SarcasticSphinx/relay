@@ -18,6 +18,8 @@ final class Link {
         void applyPicture(byte[] picture);
         /** The Mac has the picture. */
         void pictureDelivered(int bytes, long millis);
+        /** The Mac has the newest copy, whatever it is. */
+        default void copyDelivered() {}
         /** Something about a file being shared; see Files. */
         void onFileMessage(byte type, byte[] body);
         /** The Mac asks the phone to start or stop ringing. */
@@ -285,6 +287,7 @@ final class Link {
             if (b.getInt() == clipId && unsent) {
                 unsent = false;
                 if (lastPicture != null) host.pictureDelivered(lastPicture.length, System.currentTimeMillis() - pictureStarted);
+                host.copyDelivered();
             }
         } else if (type == IN_PICTURE) {
             incomingId = b.getInt();
