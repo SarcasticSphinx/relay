@@ -13,7 +13,8 @@
   --color-line: var(--line);
   --color-relay: #1f5eff;
   --color-link: var(--link);
-  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-both: cubic-bezier(0.55, 0, 0.1, 1);
   --ease-in: cubic-bezier(0.6, 0, 0.9, 0.4);
   /* A spring with one small bounce. */
   --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163, 1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%, 1.003 76.9%, 1.004 83.8%, 1);
@@ -35,9 +36,8 @@
 @utility type-* { font-size: calc(var(--spacing) * --value(number)); }
 @utility round-* { border-radius: calc(var(--spacing) * --value(number)); }
 
-@property --apart { syntax: "<number>"; inherits: true; initial-value: 0; }
-
 @layer base {
+  html.lenis { scroll-behavior: auto; }
   html { scroll-behavior: smooth; scroll-padding-top: 6rem; background: var(--paper); -webkit-text-size-adjust: 100%; }
   body { font-family: var(--font-sans); color: var(--ink); background: var(--paper); -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; overflow-x: clip; }
   h1, h2, h3 { text-wrap: balance; }
@@ -60,19 +60,24 @@
   /* The devices are as large as the room that the text leaves, so the two can't meet. Where it is narrow, part of the laptop is cut off. */
   .stage { container-type: size; --need: 660; }
   @media (width >= 48rem) and (height >= 36rem) { .stage { --need: 1200; } }
-  .set { --spacing: min(100cqw / var(--need), 100cqh / 530, 0.98px); flex: none; width: calc(var(--spacing) * 1200); margin-left: min((100cqw - var(--spacing) * 1200) / 2, 100cqw - var(--spacing) * 1160); height: calc(var(--spacing) * 530); animation: meet 1.5s cubic-bezier(0.3, 1.25, 0.4, 1) 0.15s backwards; }
+  .set { --spacing: min(100cqw / var(--need), 100cqh / 530, 0.98px); flex: none; width: calc(var(--spacing) * 1200); margin-left: min((100cqw - var(--spacing) * 1200) / 2, 100cqw - var(--spacing) * 1160); height: calc(var(--spacing) * 530); animation: shows 0.7s 0.15s backwards; }
   .laptop, .phone { pointer-events: none; }
   .laptop > *, .phone > * { pointer-events: auto; }
-  .laptop { transform: translateX(calc(var(--apart) * var(--spacing) * -1)); }
-  .phone { transform: translateX(calc(var(--apart) * var(--spacing))); }
-  /* The picture stands still while its two windows move. */
-  .laptop .wall { translate: calc(var(--apart) * var(--spacing)); }
-  .phone .wall { translate: calc(var(--apart) * var(--spacing) * -1); }
-  .wall g { transform: translate(calc(var(--mx, 0) * var(--far) * 1px), calc(var(--my, 0) * var(--far) * 1px)); transition: transform 0.9s var(--ease-out); }
+  /* The two halves come together. Their picture moves the other way, so it stands still while its two windows move. */
+  .laptop, .phone, .laptop .wall, .phone .wall { --from: -170; animation: meets 1.6s cubic-bezier(0.25, 1.15, 0.35, 1) 0.15s backwards; will-change: translate; }
+  .phone, .laptop .wall { --from: 170; }
+  .far { will-change: transform; }
 
   /* What leaves goes before what comes, so that two texts never lie on each other. */
-  .swap { opacity: 0; transform: translateY(0.75rem); visibility: hidden; transition: opacity 0.16s, transform 0.16s var(--ease-in), visibility 0s 0.16s; }
-  .swap[data-on="true"] { opacity: 1; transform: none; visibility: visible; transition: opacity 0.45s 0.2s, transform 0.7s 0.2s var(--ease-out), visibility 0s 0.18s; }
+  .swap { opacity: 0; transform: translateY(1rem) scale(0.98); visibility: hidden; transition: opacity 0.24s, transform 0.3s var(--ease-in), visibility 0s 0.3s; }
+  .swap[data-on="true"] { opacity: 1; transform: none; visibility: visible; transition: opacity 0.6s 0.24s, transform 1s 0.24s var(--ease-out), visibility 0s 0.22s; }
+
+  /* The texts of the first screens. A headline rolls out at the top while the next one follows it from below; the other way when you scroll back. */
+  .turn > div { transition: opacity 0.25s, transform 0.3s var(--ease-in); }
+  .turn[data-on="true"] > div { transition: opacity 0.7s 0.36s, transform 1.1s 0.36s var(--ease-out); }
+  .turn[data-on="false"] { pointer-events: none; }
+  .turn[data-on="false"] > div { opacity: 0; transform: translateY(1.25rem); }
+  .turn[data-on="false"][data-past] > div { transform: translateY(-1.25rem); }
 
   /* A disc, as in Relay's logo, spreads from where the pointer comes in and goes back to where it leaves. */
   .btn { position: relative; isolation: isolate; overflow: clip; border-radius: 999px; background: var(--b); color: var(--t); transition: color 0.3s; -webkit-tap-highlight-color: transparent; }
@@ -101,25 +106,27 @@
 
   /* Words come up from behind the line they stand on. */
   .word { display: inline-block; overflow-y: clip; overflow-x: visible; padding: 0.12em 0 0.2em; margin: -0.12em 0 -0.2em; vertical-align: bottom; }
-  .word > span { display: inline-block; transition: transform 0.85s var(--ease-out); transition-delay: calc(var(--i) * 55ms); @starting-style { transform: translateY(115%); } }
-  [data-on="false"] .word > span { transform: translateY(115%); transition: transform 0s 0.16s; }
-  [data-on="true"] .word > span { transition-delay: calc(0.2s + var(--i) * 55ms); }
-  .letter { display: inline-block; transition: transform 0.9s var(--ease-out), opacity 0.25s; transition-delay: calc(var(--i) * 45ms); }
+  .word > span { display: inline-block; transition: transform 1.1s var(--ease-out); transition-delay: calc(var(--i) * 60ms); @starting-style { transform: translateY(130%); } }
+  .turn .word > span { transition: transform 0.5s var(--ease-both); }
+  .turn[data-on="true"] .word > span { transition: transform 0.9s calc(0.14s + var(--i) * 30ms) var(--ease-both); }
+  .turn[data-on="false"] .word > span { transform: translateY(130%); }
+  .turn[data-on="false"][data-past] .word > span { transform: translateY(-130%); }
+  .letter { display: inline-block; transition: transform 1.2s var(--ease-out), opacity 0.25s; transition-delay: calc(var(--i) * 45ms); }
   @media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
-    .seen:not([data-in]) .word > span { transform: translateY(115%); }
+    .seen:not([data-in]) .word > span { transform: translateY(130%); }
     .seen:not([data-in]) .letter { transform: translate(calc(var(--way) * 0.5em), -2em) scale(0.05); opacity: 0; }
     .row:not([data-in]) > * { opacity: 0; transform: translateY(1.25rem); }
     .row:not([data-in])::before { transform: scaleX(0); }
   }
   .row { position: relative; }
   .row::before { content: ""; position: absolute; inset: 0 0 auto; height: 1px; background: var(--line); transform-origin: left; transition: transform 1s var(--ease-out); }
-  .row > * { transition: opacity 0.6s 0.15s, transform 0.8s 0.15s var(--ease-out); }
+  .row > * { transition: opacity 0.7s 0.12s, transform 1.1s 0.12s var(--ease-out); }
 
   .statement { font-size: clamp(1.9rem, 4.6vw, 4.1rem); line-height: 1.12; letter-spacing: -0.035em; font-weight: 600; text-wrap: pretty; }
   @supports (animation-timeline: view()) {
     @media (prefers-reduced-motion: no-preference) {
       .statement { view-timeline: --statement block; }
-      .statement span { animation: light linear both; animation-timeline: --statement; animation-range: cover calc(18% + var(--at) * 38%) cover calc(26% + var(--at) * 38%); }
+      .statement span { animation: light linear both; animation-timeline: --statement; animation-range: cover calc(18% + var(--at) * 38%) cover calc(31% + var(--at) * 38%); }
       .joins { view-timeline: --joins block; }
       @media (width >= 48rem) { .joins > :nth-child(1) { animation: from-left linear both; animation-timeline: --joins; animation-range: entry 0% entry 75%; }
       .joins > :nth-child(2) { animation: from-right linear both; animation-timeline: --joins; animation-range: entry 0% entry 75%; } }
@@ -127,11 +134,15 @@
     }
   }
 
-  /* These can be reached with the keyboard and a screen reader at any time; the page then moves to them. */
-  .stays { visibility: visible !important; }
-  .stays[data-on="false"] { pointer-events: none; }
+  /* The photo flies in a smooth start and end. Let go of, it carries on from where the hand was. */
+  .swap.photo { transform: none; }
+  .photo { transition: opacity 0.24s, visibility 0s 0.3s, translate 0.9s var(--ease-out); }
+  .photo[data-on="true"] { transition: opacity 0.6s 0.24s, visibility 0s 0.22s, translate 0.9s var(--ease-out); }
+  .photo[data-held="true"] { transition: none; }
+  .photo > * { transition: transform 1.15s var(--ease-both); }
+  .photo[data-dropped="true"] > * { transition: transform 0.9s var(--ease-out); }
 
-  .rise { animation: rise 0.8s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 80ms); }
+  .rise { animation: rise 1.1s var(--ease-out) backwards; animation-delay: calc(var(--i, 0) * 80ms); }
 
   .prose { max-width: 44rem; line-height: 1.65; color: var(--soft); }
   .prose h2 { margin: 3.25rem 0 0.9rem; font-size: 1.65rem; line-height: 1.2; font-weight: 620; letter-spacing: -0.02em; color: var(--ink); }
@@ -167,7 +178,8 @@
   :root { interpolate-size: allow-keywords; }
 }
 
-@keyframes meet { from { --apart: 170; opacity: 0; } 35% { opacity: 1; } }
+@keyframes shows { from { opacity: 0; } }
+@keyframes meets { from { translate: calc(var(--spacing) * var(--from)); } }
 @keyframes rise { from { opacity: 0; transform: translateY(1.75rem); } }
 @keyframes pop { from { opacity: 0; transform: scale(0.7); } }
 @keyframes go { 45% { transform: translateX(1.4em); opacity: 0; } 46% { transform: translateX(-1.4em); opacity: 0; } }

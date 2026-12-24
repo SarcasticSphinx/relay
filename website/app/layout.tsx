@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import localFont from "next/font/local";
 import { Footer } from "@/components/footer";
+import { Glide } from "@/components/glide";
 import { Header } from "@/components/header";
 import "./globals.css";
 
@@ -20,6 +21,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     <html lang="en" className={font.variable} data-scroll-behavior="smooth">
       <body>
         <a href="#main" className="fixed left-4 top-4 z-[60] -translate-y-24 rounded-full bg-ink px-5 py-2.5 text-paper focus:translate-y-0">Skip to the content</a>
+        <Glide />
         <Header />
         <main id="main">{children}</main>
         <Footer />

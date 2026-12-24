@@ -11,17 +11,16 @@ import { code, copiedLink, copiedNumber, file } from "@/lib/things";
 type Place = "laptop" | "phone";
 const STEPS = 5, GAP = 838;
 
-/** The picture both devices look onto. Only together do they show all of Relay's logo. */
+/** The picture both devices look onto. Only together do they show all of Relay's logo. Its three discs are layers of their own, so they can drift. */
 function Wall({ x, y }: { x: number; y: number }) {
   return (
-    <svg viewBox="0 0 1200 530" className="wall absolute h-530 w-1200 max-w-none" style={{ left: `calc(var(--spacing) * ${-x})`, top: `calc(var(--spacing) * ${-y})` }} aria-hidden="true">
-      <rect x="-100" width="1400" height="530" fill="#1f5eff" />
+    <div className="wall absolute h-530 w-1200" style={{ left: `calc(var(--spacing) * ${-x})`, top: `calc(var(--spacing) * ${-y})` }} aria-hidden="true">
       {[TRAIL[0], TRAIL[1], null].map((d, i) => (
-        <g key={i} style={{ "--far": 6 + i * 7 } as React.CSSProperties}>
+        <svg key={i} viewBox="0 0 1200 530" data-far={6 + i * 7} className="far absolute inset-0 size-full max-w-none overflow-visible">
           {d ? <path transform="translate(240 -254) scale(10)" d={d} fill={i ? "#bccfff" : "#749bff"} /> : <circle cx="860" cy="230" r="165" fill="#fff" />}
-        </g>
+        </svg>
       ))}
-    </svg>
+    </div>
   );
 }
 
@@ -47,7 +46,7 @@ const Action = ({ icon: Icon, children, ...rest }: { icon: typeof Bell } & React
 export function Devices() {
   const box = useRef<HTMLElement>(null), set = useRef<HTMLDivElement>(null), photo = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState(0), [thing, setThing] = useState<Thing | null>(null);
-  const [place, setPlace] = useState<Place>("laptop"), [held, setHeld] = useState(false), [moving, setMoving] = useState(false);
+  const [place, setPlace] = useState<Place>("laptop"), [held, setHeld] = useState(false), [dropped, setDropped] = useState(false), [moving, setMoving] = useState(false);
   const [note, setNote] = useState("Dinner at 8. Call 555 0142"), [pasted, setPasted] = useState(""), [copies, setCopies] = useState(0);
   const [ringing, setRinging] = useState(false), [digits, setDigits] = useState("482913"), [typed, setTyped] = useState(0), [codes, setCodes] = useState(0);
   const timers = useRef<number[]>([]), began = useRef(0), touched = useRef(false), at = useRef<Place>("laptop");
@@ -104,8 +103,9 @@ export function Devices() {
   // Which part is on show depends only on how far the page has moved.
   useEffect(() => {
     const scroll = () => {
-      const r = box.current!.getBoundingClientRect(), way = r.height - innerHeight;
-      setStep(Math.max(0, Math.min(STEPS - 1, Math.round((-r.top / way) * (STEPS - 1)))));
+      const r = box.current!.getBoundingClientRect(), far = Math.max(0, Math.min(1, -r.top / (r.height - innerHeight)));
+      setStep(Math.round(far * (STEPS - 1)));
+      if (r.bottom > 0) { drift.page = far; catchUp(); }
     };
     scroll();
     addEventListener("scroll", scroll, { passive: true });
@@ -126,16 +126,38 @@ export function Devices() {
   }, [step]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
+  // The discs drift with the pointer and with the page, and always catch up softly.
+  const drift = useRef({ x: 0, y: 0, page: 0, now: [0, 0, 0], frame: 0, last: 0 }).current;
+  const catchUp = useCallback(() => {
+    if (drift.frame || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const discs = [...set.current!.querySelectorAll<SVGElement>("[data-far]")];
+    drift.last = performance.now();
+    drift.frame = requestAnimationFrame(function step(t) {
+      const goal = [drift.x, drift.y, drift.page], part = 1 - Math.exp(-Math.min(50, t - drift.last) / 170);
+      drift.last = t;
+      drift.now = drift.now.map((v, i) => v + (goal[i] - v) * part);
+      const [x, y, page] = drift.now;
+      for (const d of discs) {
+        const far = Number(d.dataset.far);
+        d.style.transform = `translate3d(${(x * far).toFixed(2)}px, ${((y - page * 2.6) * far).toFixed(2)}px, 0)`;
+      }
+      drift.frame = goal.some((g, i) => Math.abs(g - drift.now[i]) > 0.002) ? requestAnimationFrame(step) : 0;
+    });
+  }, [drift]);
+  useEffect(() => () => cancelAnimationFrame(drift.frame), [drift]);
+
   const look = (e: React.PointerEvent) => {
-    if (e.pointerType !== "mouse" || !set.current) return;
-    set.current.style.setProperty("--mx", ((e.clientX / innerWidth) * 2 - 1).toFixed(3));
-    set.current.style.setProperty("--my", ((e.clientY / innerHeight) * 2 - 1).toFixed(3));
+    if (e.pointerType !== "mouse") return;
+    drift.x = (e.clientX / innerWidth) * 2 - 1;
+    drift.y = (e.clientY / innerHeight) * 2 - 1;
+    catchUp();
   };
 
   const grab = (e: React.PointerEvent<HTMLDivElement>) => {
     const el = photo.current!, unit = set.current!.offsetWidth / 1200, x = e.clientX, y = e.clientY;
     touched.current = true;
     stop();
+    setDropped(false);
     el.setPointerCapture(e.pointerId);
     setHeld(true);
     const move = (m: PointerEvent) => { el.style.translate = `${m.clientX - x}px ${m.clientY - y}px`; };
@@ -143,10 +165,14 @@ export function Devices() {
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", drop);
       el.removeEventListener("pointercancel", drop);
-      el.style.translate = "";
       setHeld(false);
       const over: Place = (d.clientX - set.current!.getBoundingClientRect().left) / unit > GAP ? "phone" : "laptop";
+      // Both at once, so that it flies on from here instead of jumping back first.
+      el.dataset.held = "false";
+      el.style.translate = "";
+      setDropped(true);
       if (d.type === "pointerup") send(over);
+      later(() => setDropped(false), 950);
     };
     el.addEventListener("pointermove", move);
     el.addEventListener("pointerup", drop);
@@ -156,7 +182,7 @@ export function Devices() {
   /** Somebody who tabs into a part that isn't on show gets it. */
   const go = (i: number) => {
     const r = box.current!, way = r.offsetHeight - innerHeight;
-    if (i !== step) scrollTo({ top: r.offsetTop + (way * i) / (STEPS - 1) });
+    if (i !== step) scrollTo({ top: r.offsetTop + (way * i) / (STEPS - 1), behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
 
   const files = step < 2, says = [
@@ -205,7 +231,7 @@ export function Devices() {
       <div className="pin sticky top-0 flex h-svh flex-col overflow-clip pt-20 full:pt-24 short:grid short:grid-cols-[1fr_1.25fr] short:gap-4 short:pt-18">
         <div className="mx-auto grid w-full max-w-7xl flex-none px-5 md:px-8 short:pr-0">
           {says.map((s, i) => (
-            <div key={i} data-on={step === i} onFocus={() => go(i)} className="swap stays col-start-1 row-start-1 grid content-start gap-3 sm:gap-5 full:grid-cols-[1.45fr_1fr] full:gap-12 full:pt-3 [&>div]:full:pt-2">{s}</div>
+            <div key={i} data-on={step === i} data-past={i < step || undefined} onFocus={() => go(i)} className="turn col-start-1 row-start-1 grid content-start gap-3 sm:gap-5 full:grid-cols-[1.45fr_1fr] full:gap-12 full:pt-3 [&>div]:full:pt-2">{s}</div>
           ))}
         </div>
 
@@ -217,7 +243,7 @@ export function Devices() {
 
             <div className="laptop absolute inset-0">
               <div className="absolute left-60 top-30 h-474 w-720 bg-black round-24">
-                <div className="absolute inset-12 overflow-hidden round-13">
+                <div className="absolute inset-12 overflow-hidden bg-relay round-13">
                   <Wall x={72} y={42} />
                   <div className="absolute inset-x-0 top-0 flex h-24 items-center justify-end gap-12 bg-[#1448d6] px-14 type-12 font-medium">
                     <svg viewBox="42 28 40 48" className="h-14 w-14" aria-hidden="true"><path d={TRAIL[0]} fill="#fff" opacity=".6" /><path d={TRAIL[1]} fill="#fff" opacity=".8" /><circle cx="62" cy="48.4" r="16.5" fill="#fff" /></svg>
@@ -264,7 +290,7 @@ export function Devices() {
 
             <div className="phone absolute inset-0">
               <div className={`absolute left-900 top-20 h-495 w-236 bg-black round-46 ${ringing ? "animate-[shake_0.9s_linear_infinite]" : ""}`}>
-                <div className="absolute inset-9 overflow-hidden round-38">
+                <div className="absolute inset-9 overflow-hidden bg-relay round-38">
                   <Wall x={909} y={29} />
                   <div className="absolute inset-x-0 top-0 h-70 bg-linear-to-b from-[#0b2a86] to-transparent" />
                   <div className="swap absolute inset-0 bg-[#0b0d12]" data-on={ringing}>
@@ -297,9 +323,9 @@ export function Devices() {
               <span key={copies} aria-hidden="true" className="pointer-events-none absolute left-0 top-0 grid size-52 animate-[cross_0.8s_cubic-bezier(0.5,0,0.3,1)_forwards] place-items-center rounded-full bg-black opacity-0"><Copy className="size-24" /></span>
             )}
 
-            <div ref={photo} onPointerDown={files ? grab : undefined} data-on={files}
-              className={`swap absolute left-0 top-0 touch-none [--home:625] full:[--home:330] ${held ? "z-10 cursor-grabbing" : "cursor-grab"}`}>
-              <div className={held ? "" : "transition-transform duration-[900ms] ease-out"}
+            <div ref={photo} onPointerDown={files ? grab : undefined} data-on={files} data-held={held} data-dropped={dropped}
+              className={`swap photo absolute left-0 top-0 touch-none [--home:625] full:[--home:330] ${held ? "z-10 cursor-grabbing" : "cursor-grab"}`}>
+              <div
                 style={{ transform: `translate(calc(var(--spacing) * ${place === "laptop" ? "var(--home)" : 1018}), calc(var(--spacing) * ${place === "laptop" ? 230 : 250})) translate(-50%, -50%)` }}>
                 <div className={`w-160 bg-[#0d1017] p-8 shadow-[0_calc(var(--spacing)*10)_calc(var(--spacing)*30)_#0009] transition-[scale,opacity] duration-300 round-16 ${held ? "scale-108" : ""} ${moving ? "opacity-60" : ""}`}>
                   <Photo />
