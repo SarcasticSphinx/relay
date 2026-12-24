@@ -148,7 +148,7 @@ public class MainActivity extends Activity {
             ClipService.instance.guests.opened();
         }
         // For those who allowed Bluetooth before the direct connection was part of it. Android gives the rest without a question.
-        if (Edition.play(this) && PhoneLink.permitted(this) && !Direct.permitted(this) && !directRefused && !directAsked) {
+        if (!Edition.wantsPlace(this) && PhoneLink.permitted(this) && !Direct.permitted(this) && !directRefused && !directAsked) {
             directAsked = true;
             requestPermissions(Edition.nearby(this), 5);
         }
@@ -175,7 +175,7 @@ public class MainActivity extends Activity {
     /** Android no longer calls onBackPressed in apps made for its newest version. On the first page, Android itself closes Relay. */
     private void catchBack() {
         boolean on = !path.isEmpty();
-        if (on == catchesBack || !Edition.play(this)) return;
+        if (on == catchesBack || !Edition.play(this) || Old.TWELVE) return;
         catchesBack = on;
         if (on) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
         else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(back);
@@ -450,14 +450,14 @@ public class MainActivity extends Activity {
                 .toggle(s.notices).onClick(v -> {
                     // Android asks once; after that only its own settings can change this.
                     boolean first = Notices.prepare(this);
-                    if (Edition.play(this) && !s.notices && !noticesRefused) askForNotices();
-                    else if (!first) startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    if (Edition.play(this) && !Old.TWELVE && !s.notices && !noticesRefused) askForNotices();
+                    else if (!first || Old.TWELVE) startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                             .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
                 }));
         rows.add(row(R.drawable.ic_direct, Ui.Hue.CYAN, "Fast without shared Wi-Fi",
                 s.direct ? "Your phone and computer connect directly" : s.directPermitted ? "Turn on location to use this"
-                        : directRefused ? (Edition.play(this) ? "Allow nearby devices in Permissions first" : "Allow precise location in Permissions first")
-                        : Edition.play(this) ? "Connect your phone and computer directly" : "Android asks for location, which Relay never uses")
+                        : directRefused ? (!Edition.wantsPlace(this) ? "Allow nearby devices in Permissions first" : "Allow precise location in Permissions first")
+                        : !Edition.wantsPlace(this) ? "Connect your phone and computer directly" : "Android asks for location, which Relay never uses")
                 .toggle(s.direct).onClick(v -> {
                     // Android takes a permission back only in its own settings.
                     if (s.direct || directRefused) openAppSettings();
@@ -599,7 +599,7 @@ public class MainActivity extends Activity {
     /** The first time, Android wants the Mac to be there. */
     private void allowNotifications(State s) {
         CompanionDeviceManager companions = getSystemService(CompanionDeviceManager.class);
-        if (s.connected || companions != null && !companions.getMyAssociations().isEmpty()) setUpWhatsApp();
+        if (s.connected || companions != null && hasLink(companions)) setUpWhatsApp();
         else whatsAppNote = "Connect to your computer first";
     }
 
@@ -664,7 +664,8 @@ public class MainActivity extends Activity {
         header("What Relay can see", true);
         intro("Relay uses Android’s Accessibility service (AccessibilityService API) to work while you use other apps.");
         add(ui.group(List.of(
-                row(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "What you copy", "Relay notices when you copy text and sends it to the computer you paired. It leaves out what apps mark as private, such as passwords."),
+                row(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "What you copy", (Old.TWELVE ? "When you tap Copy or Cut, Relay reads the text and sends it to the computer you paired. It"
+                        : "Relay notices when you copy text and sends it to the computer you paired. It") + " leaves out what apps mark as private, such as passwords."),
                 row(R.drawable.ic_accessibility, Ui.Hue.CYAN, "Parts of the screen", "Which app is open, where the icons at the top are, and whether a text field is empty, to place Hungry Void and to fill in a login code when you ask for it. Relay doesn’t keep or send any of this."),
                 row(R.drawable.ic_ring, Ui.Hue.ORANGE, "What it shows over other apps", "Hungry Void around the camera, cards for files, and a screen to stop the ringing when you look for your phone."),
                 row(R.drawable.ic_shield, Ui.Hue.GREEN, "Who gets it", "Only the computer you paired, encrypted. Relay has no server, and its makers get nothing.")), new ArrayList<>()), 24);
@@ -847,7 +848,7 @@ public class MainActivity extends Activity {
     }
 
     private void askForNotices() {
-        if (Edition.play(this)) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 7);
+        if (Edition.play(this) && !Old.TWELVE) requestPermissions(new String[] {Manifest.permission.POST_NOTIFICATIONS}, 7);
     }
 
     private void openBluetooth() {
@@ -933,7 +934,7 @@ public class MainActivity extends Activity {
         ClipService s = ClipService.instance;
         whatsAppNote = null;
         if (s == null || companions == null) return;
-        if (!companions.getMyAssociations().isEmpty()) {
+        if (hasLink(companions)) {
             if (!notificationAccess(this)) companions.requestNotificationAccess(new ComponentName(this, CodeListener.class));
             show();
             return;
@@ -942,18 +943,18 @@ public class MainActivity extends Activity {
         show();
         s.link.setMacFindable(true);
         // Android's own search doesn't end when it finds nothing.
-        Runnable giveUp = () -> {
+        giveUp = () -> {
             finishActivity(3);
-            if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
-            whatsAppNote = NOT_LINKED;
-            show();
+            notLinked("nothing found");
         };
         AssociationRequest request = new AssociationRequest.Builder().setSingleDevice(true)
                 .addDeviceFilter(new BluetoothLeDeviceFilter.Builder().setScanFilter(new ScanFilter.Builder()
                         .setServiceUuid(new ParcelUuid(UUID.fromString("7B1E0004-5C0A-4B7E-9D43-C11BB21D6E01"))).build()).build())
                 .build();
-        companions.associate(request, getMainExecutor(), new CompanionDeviceManager.Callback() {
-            @Override public void onAssociationPending(IntentSender sender) {
+        CompanionDeviceManager.Callback answer = new CompanionDeviceManager.Callback() {
+            /** Later versions call this one, too. */
+            @SuppressWarnings("deprecation")
+            @Override public void onDeviceFound(IntentSender sender) {
                 try {
                     startIntentSenderForResult(sender, 3, null, 0, 0, 0);
                     getWindow().getDecorView().postDelayed(giveUp, 45_000);
@@ -963,19 +964,44 @@ public class MainActivity extends Activity {
             }
 
             @Override public void onAssociationCreated(AssociationInfo info) {
-                Log.i(PhoneLink.TAG, "linked with the Mac");
-                getWindow().getDecorView().removeCallbacks(giveUp);
-                if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
-                setUpWhatsApp();
+                linked();
             }
 
             @Override public void onFailure(CharSequence error) {
-                Log.w(PhoneLink.TAG, "linking failed: " + error);
-                getWindow().getDecorView().removeCallbacks(giveUp);
-                if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
-                whatsAppNote = NOT_LINKED;
-                show();
+                notLinked(error);
             }
-        });
+        };
+        if (Old.TWELVE) companions.associate(request, answer, null);
+        else companions.associate(request, getMainExecutor(), answer);
+    }
+
+    private Runnable giveUp;
+
+    private void linked() {
+        Log.i(PhoneLink.TAG, "linked with the Mac");
+        getWindow().getDecorView().removeCallbacks(giveUp);
+        if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
+        setUpWhatsApp();
+    }
+
+    private void notLinked(CharSequence why) {
+        Log.w(PhoneLink.TAG, "linking failed: " + why);
+        getWindow().getDecorView().removeCallbacks(giveUp);
+        if (ClipService.instance != null) ClipService.instance.link.setMacFindable(false);
+        whatsAppNote = NOT_LINKED;
+        show();
+    }
+
+    /** Only this tells on Android 12 how the linking went. */
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (!Old.TWELVE || request != 3 || giveUp == null) return;
+        if (result == RESULT_OK) linked();
+        else notLinked("not chosen");
+    }
+
+    @SuppressWarnings("deprecation")
+    private static boolean hasLink(CompanionDeviceManager companions) {
+        return Old.TWELVE ? !companions.getAssociations().isEmpty() : !companions.getMyAssociations().isEmpty();
     }
 }

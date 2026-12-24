@@ -97,7 +97,7 @@ public class CodeListener extends NotificationListenerService {
 
         CharSequence text = n.extras.getCharSequence(Notification.EXTRA_BIG_TEXT, n.extras.getCharSequence(Notification.EXTRA_TEXT));
         long time = posted.getPostTime();
-        Parcelable[] bundles = n.extras.getParcelableArray(Notification.EXTRA_MESSAGES, Parcelable.class);
+        Parcelable[] bundles = Old.array(n.extras, Notification.EXTRA_MESSAGES);
         if (bundles != null && bundles.length > 0) {
             List<Notification.MessagingStyle.Message> messages = Notification.MessagingStyle.Message.getMessagesFromBundleArray(bundles);
             if (!messages.isEmpty()) {

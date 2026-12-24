@@ -66,7 +66,7 @@ final class Direct {
     }
 
     static boolean allowed(Context c) {
-        return permitted(c) && (Edition.play(c) || c.getSystemService(LocationManager.class).isLocationEnabled());
+        return permitted(c) && (!Edition.wantsPlace(c) || c.getSystemService(LocationManager.class).isLocationEnabled());
     }
 
     /** True if one of these is in the phone's own network. Android always uses the same range for it. A Mac there also has an

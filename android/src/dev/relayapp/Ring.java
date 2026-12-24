@@ -278,7 +278,7 @@ final class Ring {
 
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
-            if (getRootSurfaceControl() != null) getRootSurfaceControl().setTouchableRegion(new Region());
+            if (!Old.TWELVE && getRootSurfaceControl() != null) getRootSurfaceControl().setTouchableRegion(new Region());
         }
 
         @Override protected void onDraw(Canvas c) {
@@ -302,7 +302,44 @@ final class Ring {
         p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
         p.setFitInsetsTypes(0);
         p.setTitle("Relay ring");
+        if (Old.TWELVE) p.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE; // see Touch
         return p;
+    }
+
+    /** Before Android 13, a window takes touches everywhere or nowhere. This empty one lies only where the ring wants them, and hands them on. */
+    private final class Touch extends View {
+        Touch() {
+            super(service);
+            setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        @Override public boolean dispatchTouchEvent(MotionEvent e) {
+            if (bar == null) return false;
+            MotionEvent there = MotionEvent.obtain(e);
+            there.setLocation(e.getRawX(), e.getRawY());
+            boolean handled = bar.onTouchEvent(there);
+            there.recycle();
+            return handled;
+        }
+    }
+
+    private Touch touch;
+
+    private void takeTouches(Rect at) {
+        if (!at.intersect(0, 0, service.getResources().getDisplayMetrics().widthPixels, 10_000) || bar == null) at.setEmpty();
+        if (at.isEmpty()) {
+            if (touch != null) windows.removeViewImmediate(touch);
+            touch = null;
+            return;
+        }
+        WindowManager.LayoutParams p = layer(at.height());
+        p.flags &= ~WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        p.width = at.width();
+        p.x = at.left;
+        p.y = at.top;
+        p.setTitle("Relay ring's touches");
+        if (touch != null) windows.updateViewLayout(touch, p);
+        else windows.addView(touch = new Touch(), p);
     }
 
     // ---- What there is to show
@@ -477,6 +514,7 @@ final class Ring {
         open = false;
         covered = 0;
         windows.removeViewImmediate(b);
+        if (touch != null) takeTouches(new Rect());
     }
 
     private abstract class Thing implements Large.Content {
@@ -729,7 +767,7 @@ final class Ring {
     }
 
     private static Bundle countdown(Notification n) {
-        ArrayList<Bundle> all = n.extras.getParcelableArrayList("android.metrics", Bundle.class);
+        ArrayList<Bundle> all = Old.parcelables(n.extras, "android.metrics", Bundle.class);
         if (all == null || all.isEmpty()) return null;
         int first = n.extras.getInt("android.metrics.criticalIndex", 0);
         Bundle value = all.get(first >= 0 && first < all.size() ? first : 0).getBundle("value");
@@ -740,7 +778,7 @@ final class Ring {
     private static String label(Notification n) {
         CharSequence s = n.extras.getCharSequence(Notification.EXTRA_TITLE);
         if (s == null || s.toString().isBlank()) {
-            ArrayList<Bundle> all = n.extras.getParcelableArrayList("android.metrics", Bundle.class);
+            ArrayList<Bundle> all = Old.parcelables(n.extras, "android.metrics", Bundle.class);
             int first = n.extras.getInt("android.metrics.criticalIndex", 0);
             s = all == null || all.isEmpty() ? null : all.get(first >= 0 && first < all.size() ? first : 0).getCharSequence("label");
         }
@@ -1607,7 +1645,7 @@ final class Ring {
         IntentFilter f = new IntentFilter(BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED);
         f.addAction(BluetoothLeAudio.ACTION_LE_AUDIO_CONNECTION_STATE_CHANGED);
         f.addAction(BATTERY);
-        service.registerReceiver(buds, f, Context.RECEIVER_EXPORTED); // only Android itself can send these
+        service.registerReceiver(buds, f, Old.TWELVE ? 0 : Context.RECEIVER_EXPORTED); // only Android itself can send these
         watchingBuds = true;
     }
 
@@ -1618,7 +1656,7 @@ final class Ring {
 
     private final BroadcastReceiver buds = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
-            BluetoothDevice d = i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
+            BluetoothDevice d = Old.parcelable(i, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice.class);
             Buds b = find(Buds.class);
             if (d == null) return;
             if (BATTERY.equals(i.getAction())) {
@@ -1808,7 +1846,7 @@ final class Ring {
         Torch(String camera) {
             this.camera = camera;
             try {
-                Integer n = cameras.getCameraCharacteristics(camera).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
+                Integer n = Old.TWELVE ? null : cameras.getCameraCharacteristics(camera).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL);
                 most = n == null ? 1 : n;
                 strength = most > 1 ? cameras.getTorchStrengthLevel(camera) : 1;
             } catch (CameraAccessException | RuntimeException e) {
@@ -2166,7 +2204,7 @@ final class Ring {
             int all = n.extras.getInt(Notification.EXTRA_PROGRESS_MAX), done = n.extras.getInt(Notification.EXTRA_PROGRESS);
             boolean known = !n.extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE);
             steps = 0;
-            ArrayList<Bundle> parts = n.extras.getParcelableArrayList("android.progressSegments", Bundle.class);
+            ArrayList<Bundle> parts = Old.parcelables(n.extras, "android.progressSegments", Bundle.class);
             if (parts != null && !parts.isEmpty()) {
                 all = 0;
                 for (Bundle b : parts) all += b.getInt("length");
@@ -2607,7 +2645,11 @@ final class Ring {
                 r.op(Math.round(middle - half), 0, Math.round(middle + half), Math.round(y + REACH * dp), Region.Op.UNION);
             }
             if (now != null && barThere && !asleep()) r.op(0, 0, 10_000, barHeight, Region.Op.UNION);
-            if (getRootSurfaceControl() != null && !r.equals(touchable)) getRootSurfaceControl().setTouchableRegion(touchable = r);
+            if (Old.TWELVE && !r.equals(touchable)) {
+                Rect at = r.getBounds();
+                touchable = r;
+                main.post(() -> takeTouches(at));
+            } else if (!Old.TWELVE && getRootSurfaceControl() != null && !r.equals(touchable)) getRootSurfaceControl().setTouchableRegion(touchable = r);
             invalidate();
         }
 

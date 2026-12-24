@@ -279,7 +279,7 @@ final class Files {
     private void copyFirst(Item f) throws IOException {
         File copy = File.createTempFile("share", null, service.getCacheDir());
         try (InputStream in = new ParcelFileDescriptor.AutoCloseInputStream(f.source); OutputStream out = new FileOutputStream(copy)) {
-            in.transferTo(out);
+            android.os.FileUtils.copy(in, out);
         } finally {
             f.source = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY);
             copy.delete(); // stays readable until closed

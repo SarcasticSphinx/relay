@@ -19,18 +19,29 @@ final class Edition {
         return c.getApplicationInfo().targetSdkVersion >= Build.VERSION_CODES.TIRAMISU;
     }
 
-    /** What finding computers nearby and a network of the phone's own need. Until Android 12, that was the location. */
+    /**
+     * Whether Android asks for the location before finding computers nearby and making a network of the phone's own. Since Android 13, apps
+     * made for it can say that they don't want to know the place.
+     */
+    static boolean wantsPlace(Context c) {
+        return !play(c) || Old.TWELVE;
+    }
+
+    /** What finding computers nearby and a network of the phone's own need. */
     static String[] nearby(Context c) {
-        return play(c) ? new String[] {Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.BLUETOOTH_SCAN}
+        if (!wantsPlace(c)) return new String[] {Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.BLUETOOTH_SCAN};
+        return play(c) ? new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.BLUETOOTH_SCAN}
                 : new String[] {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
     }
 
-    /** Relay can't work without Bluetooth. From Google Play, the same question of Android's covers the direct connection as well. */
+    /** Relay can't work without Bluetooth. From Google Play, the same question of Android's covers the direct connection as well,
+     * except on Android 12, where it would be about the location. */
     static String[] setup(Context c) {
         String[] own = {Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE};
         if (!play(c)) return own;
-        String[] all = Arrays.copyOf(own, 4);
-        System.arraycopy(nearby(c), 0, all, 2, 2);
+        String[] all = Arrays.copyOf(own, Old.TWELVE ? 3 : 4);
+        all[2] = Manifest.permission.BLUETOOTH_SCAN;
+        if (!Old.TWELVE) all[3] = Manifest.permission.NEARBY_WIFI_DEVICES;
         return all;
     }
 

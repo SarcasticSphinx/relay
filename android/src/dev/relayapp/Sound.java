@@ -78,6 +78,8 @@ final class Sound {
         int at = volume.getStreamVolume(AudioManager.STREAM_MUSIC);
         mute = at == 0 || volume.isStreamMute(AudioManager.STREAM_MUSIC);
         taken = 0;
+        // Android 12 does not say which one plays, so there it is taken as it is.
+        if (Old.TWELVE) return;
         for (AudioDeviceInfo d : volume.getAudioDevicesForAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())) {
             int type = d.getType();
             // Bluetooth devices mostly turn it down themselves, after this.

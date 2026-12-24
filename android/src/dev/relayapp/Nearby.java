@@ -81,14 +81,23 @@ final class Nearby {
             }
 
             @Override public void onServiceFound(NsdServiceInfo s) {
-                if (discovery == this) watch(s);
+                onMain(() -> {
+                    if (discovery == this) watch(s);
+                });
             }
 
             @Override public void onServiceLost(NsdServiceInfo s) {
-                forget(s.getServiceName());
+                onMain(() -> forget(s.getServiceName()));
             }
         };
-        nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, (android.net.Network) null, context.getMainExecutor(), discovery);
+        if (Old.TWELVE) nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, discovery);
+        else nsd.discoverServices(TYPE, NsdManager.PROTOCOL_DNS_SD, (android.net.Network) null, context.getMainExecutor(), discovery);
+    }
+
+    /** On Android 12, the answers come on another thread. */
+    private void onMain(Runnable r) {
+        if (Old.TWELVE) context.getMainExecutor().execute(r);
+        else r.run();
     }
 
     void stop() {
@@ -159,7 +168,7 @@ final class Nearby {
         NsdServiceInfo s = unresolved.remove();
         NsdManager.DiscoveryListener during = discovery;
         resolving = true;
-        nsd.resolveService(s, context.getMainExecutor(), new NsdManager.ResolveListener() {
+        NsdManager.ResolveListener answer = new NsdManager.ResolveListener() {
             @Override public void onServiceResolved(NsdServiceInfo now) {
                 resolving = false;
                 if (discovery == during && now.getHost() != null) found(s.getServiceName(), now, List.of(now.getHost()));
@@ -171,7 +180,17 @@ final class Nearby {
                 Log.w(PhoneLink.TAG, "the address of a Mac: " + error);
                 resolve();
             }
+        };
+        if (Old.TWELVE) nsd.resolveService(s, new NsdManager.ResolveListener() {
+            @Override public void onServiceResolved(NsdServiceInfo now) {
+                onMain(() -> answer.onServiceResolved(now));
+            }
+
+            @Override public void onResolveFailed(NsdServiceInfo now, int error) {
+                onMain(() -> answer.onResolveFailed(now, error));
+            }
         });
+        else nsd.resolveService(s, context.getMainExecutor(), answer);
     }
 
     private void forget(String name) {

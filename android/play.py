@@ -15,9 +15,11 @@ def one(elements, name):
     return found[0]
 
 
-for name in ["RECEIVE_SMS", "READ_EXTERNAL_STORAGE", "ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION", "BLUETOOTH", "BLUETOOTH_ADMIN"]:
+for name in ["RECEIVE_SMS", "READ_EXTERNAL_STORAGE", "BLUETOOTH", "BLUETOOTH_ADMIN"]:
     root.remove(one(root.findall("uses-permission"), P + name))
-root.remove(one(root.findall("uses-feature"), "android.hardware.location"))
+# Later versions don't tie a network of the phone's own to the location.
+for name in ["ACCESS_COARSE_LOCATION", "ACCESS_FINE_LOCATION"]:
+    one(root.findall("uses-permission"), P + name).set(A + "maxSdkVersion", "32")
 for name, more in {
     "BLUETOOTH_SCAN": {"usesPermissionFlags": "neverForLocation"},
     "NEARBY_WIFI_DEVICES": {"usesPermissionFlags": "neverForLocation"},

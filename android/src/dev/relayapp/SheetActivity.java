@@ -26,7 +26,7 @@ abstract class SheetActivity extends Activity {
     final void build() {
         getWindow().setDecorFitsSystemWindows(false);
         // Android no longer calls onBackPressed in apps made for its newest version.
-        if (Edition.play(this)) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
+        if (Edition.play(this) && !Old.TWELVE) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
         root = new FrameLayout(this);
         root.setBackground(new ColorDrawable(Color.BLACK));
         root.getBackground().setAlpha(0);

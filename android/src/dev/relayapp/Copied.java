@@ -1,5 +1,6 @@
 package dev.relayapp;
 
+import java.util.Arrays;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -95,7 +96,7 @@ record Copied(Kind kind, String title, String value) {
             Copied c = link(m.group().replaceAll("[.,;:!?)\\]}'’*।]+$", ""));
             if (c != null) return c;
         }
-        java.util.List<String> lines = text.lines().map(String::strip).filter(l -> !l.isEmpty()).collect(java.util.stream.Collectors.toList());
+        java.util.List<String> lines = Arrays.stream(text.split("\\R")).map(String::strip).filter(l -> !l.isEmpty()).collect(java.util.stream.Collectors.toList());
         for (int i = 0; i < lines.size(); i++) {
             Copied best = address(lines.get(i));
             // It can go on over the next lines, as far as they are only about the place, or begin after “Address:”.
@@ -151,7 +152,7 @@ record Copied(Kind kind, String title, String value) {
         Matcher l = LABEL.matcher(s);
         boolean told = l.lookingAt();
         String line = one(told ? s.substring(l.end()) : s), n = plain(LoginCode.asciiDigits(line));
-        if (line.lines().count() > 1 || OTHER.matcher(n).find() || MORE.matcher(n).find()) return null;
+        if (line.split("\\R").length > 1 || OTHER.matcher(n).find() || MORE.matcher(n).find()) return null;
         String words = TOWN.matcher(NEAR.matcher(n).replaceAll(" ")).replaceAll(" ");
         // A sentence has words that begin small.
         if (all(SMALL, words).stream().filter(w -> !USUAL.matcher(w).matches()).count() > 1) return null;

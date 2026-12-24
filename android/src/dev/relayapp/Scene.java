@@ -51,7 +51,9 @@ final class Scene extends View {
 
     private static String[] read(Context c, String file) {
         try (var in = c.getAssets().open(file)) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8).split("\n");
+            var all = new java.io.ByteArrayOutputStream();
+            android.os.FileUtils.copy(in, all);
+            return new String(all.toByteArray(), StandardCharsets.UTF_8).split("\n");
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }

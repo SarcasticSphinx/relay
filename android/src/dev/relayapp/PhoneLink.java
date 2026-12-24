@@ -165,10 +165,15 @@ final class PhoneLink {
         fast = false;
     }
 
+    @SuppressWarnings("deprecation")
+    private boolean handOver(byte[] part) {
+        if (!Old.TWELVE) return server.notifyCharacteristicChanged(mac, tx, false, part) == BluetoothStatusCodes.SUCCESS;
+        return tx.setValue(part) && server.notifyCharacteristicChanged(mac, tx, false);
+    }
+
     private void pump() {
         if (sending || mac == null || server == null || outgoing.isEmpty()) return;
-        int result = server.notifyCharacteristicChanged(mac, tx, false, outgoing.peek());
-        if (result == BluetoothStatusCodes.SUCCESS) {
+        if (handOver(outgoing.peek())) {
             outgoing.remove();
             sending = true;
         } else {

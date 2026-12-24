@@ -183,7 +183,7 @@ public class ShareActivity extends SheetActivity implements Visit.Screen {
      */
     private boolean asksForDirect() {
         if (Direct.permitted(this)) return false;
-        if (Edition.play(this)) {
+        if (!Edition.wantsPlace(this)) {
             // Android has already asked for nearby devices, and gives the rest of them without another question.
             if (asked) return false;
             asked = true;
@@ -393,10 +393,10 @@ public class ShareActivity extends SheetActivity implements Visit.Screen {
     private List<Uri> shared() {
         List<Uri> all = new ArrayList<>(), good = new ArrayList<>();
         if (Intent.ACTION_SEND.equals(getIntent().getAction())) {
-            Uri one = getIntent().getParcelableExtra(Intent.EXTRA_STREAM, Uri.class);
+            Uri one = Old.parcelable(getIntent(), Intent.EXTRA_STREAM, Uri.class);
             if (one != null) all.add(one);
         } else if (Intent.ACTION_SEND_MULTIPLE.equals(getIntent().getAction())) {
-            List<Uri> many = getIntent().getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class);
+            List<Uri> many = Old.parcelables(getIntent(), Intent.EXTRA_STREAM, Uri.class);
             if (many != null) all.addAll(many);
         }
         for (Uri u : all) {

@@ -6,7 +6,7 @@ for everything new.
 ## 2.9 (2026-12-25)
 
 ### New
-- Relay runs on Android 13, too.
+- Relay runs on Android 12 and 13, too.
 
 ### Changed
 - The switch for timers in Hungry Void only shows up on Android 17, because older versions don’t say when a timer ends.

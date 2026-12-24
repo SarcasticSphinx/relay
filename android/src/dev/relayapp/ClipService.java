@@ -31,6 +31,7 @@ import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -92,13 +93,16 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         screen.addAction(Intent.ACTION_SCREEN_ON);
         screen.addAction(Intent.ACTION_SCREEN_OFF);
         registerReceiver(screenChanged, screen);
-        registerReceiver(notice, new IntentFilter(Notices.CANCEL), RECEIVER_NOT_EXPORTED);
+        // Android 12 needs a permission that only Relay has, to keep other apps out.
+        if (Old.TWELVE) registerReceiver(notice, new IntentFilter(Notices.CANCEL), "dev.relayapp.OWN", null);
+        else registerReceiver(notice, new IntentFilter(Notices.CANCEL), RECEIVER_NOT_EXPORTED);
         // Only the phone itself holds BROADCAST_SMS, so other apps cannot send fake messages here.
         if (!Edition.play(this)) registerReceiver(textMessage, new IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION),
                 Manifest.permission.BROADCAST_SMS, null);
         instance = this;
         guests = new Guests(this);
         guests.update();
+        watchTaps();
         bluetooth.start();
         watchScreenshots();
         stateChanged();
@@ -370,6 +374,12 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     // ---- Noticing a copy on the phone
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            if (!saysCopy(e.getContentDescription()) && e.getText().stream().noneMatch(this::saysCopy)) return;
+            main.removeCallbacks(tappedCopy);
+            main.postDelayed(tappedCopy, 200); // some apps take a moment
+            return;
+        }
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED) {
             if (popupWindow == -1 || e.getWindowId() != popupWindow
                     || (e.getContentChangeTypes() & AccessibilityEvent.CONTENT_CHANGE_TYPE_CONTENT_DESCRIPTION) == 0) return;
@@ -385,6 +395,24 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         if (e.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !SYSTEM_UI.contentEquals(String.valueOf(e.getPackageName())))
             return;
         lookForPopup();
+    }
+
+    /** Android 12 shows no pop-up for a copy, so there it is the tap on a button for that. */
+    private void watchTaps() {
+        AccessibilityServiceInfo info = getServiceInfo();
+        if (!Old.TWELVE || info == null) return;
+        info.eventTypes |= AccessibilityEvent.TYPE_VIEW_CLICKED;
+        setServiceInfo(info);
+    }
+
+    private final Runnable tappedCopy = this::copied;
+    /** When what was read last had been copied. */
+    private long readCopy;
+
+    private boolean saysCopy(CharSequence label) {
+        if (label == null || label.length() > 40) return false;
+        String s = label.toString().trim().toLowerCase(Locale.ROOT), copy = getString(android.R.string.copy).toLowerCase(Locale.ROOT);
+        return s.equals(getString(android.R.string.cut).toLowerCase(Locale.ROOT)) || s.equals("cut") || s.contains(copy) || s.matches("(.*\\W)?copy(\\W.*)?");
     }
 
     private void lookForPopup() {
@@ -573,6 +601,12 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     }
 
     private String currentText() {
+        if (Old.TWELVE) {
+            // Android tells the user about reading it, so not for nothing.
+            ClipDescription d = clipboard.getPrimaryClipDescription();
+            if (d == null || d.getTimestamp() == readCopy) return null;
+            readCopy = d.getTimestamp();
+        }
         ClipData c = clipboard.getPrimaryClip();
         if (c == null || c.getItemCount() == 0) return null;
         PersistableBundle extras = c.getDescription().getExtras();
