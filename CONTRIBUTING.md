@@ -21,5 +21,5 @@ Only the keeper of the signing keys can do this, because updates must be signed 
 1. Raise the version in `mac/Info.plist`, `mac/Share/Info.plist` and `android/AndroidManifest.xml`. Windows takes it from the first one.
 2. Describe the version in `CHANGELOG.md`.
 3. When the tests on `main` have passed, run `./publish.sh`. It builds and signs the apps, takes the Windows installer that GitHub
-   built from the same commit, and makes a draft release with checksums.
+   built from the same commit, and makes a draft release with checksums. Its notes begin with who needs which file, and end with this version’s part of the changelog.
 4. Try the files from the draft, then publish it on GitHub.
