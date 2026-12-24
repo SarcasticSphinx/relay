@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>Relay</title>
+<!-- What Relay's windows show. The program calls render(view, state); a click is sent back with say({do: …}). -->
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fbfbfd; --card: #ffffff; --line: #e4e5ec; --ink: #1b1c22; --soft: #5d606e; --faint: #1b1c2212; --hover: #1b1c221c;
+  --blue: #1f5eff; --blue-text: #1a53e0; --metal: #2b2c33; --warn: #fff4e5; --warn-line: #f3d3a5; --bad: #b3261e; --off: #8b8e9b;
+  /* The guide's drawings */
+  --d-frame: #787a84; --d-screen: #faf8fe; --d-bar: #dfe3f2; --d-ink: #1b1c22; --d-soft: #b9bfd3; --d-primary: #3f5fb0;
+  --d-onprimary: #fff; --d-brand: #1f5eff; --d-trail: #bccfff; --d-trailend: #749bff; --d-mark: #e8710a; --d-white: #fff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1d22; --card: #26272e; --line: #373944; --ink: #ecebf1; --soft: #a9acba; --faint: #ffffff14; --hover: #ffffff24;
+    --blue: #1f5eff; --blue-text: #9db8ff; --metal: #dbdbdf; --warn: #3a2e1c; --warn-line: #6b5228; --bad: #ffb4ab; --off: #7d808e;
+    --d-frame: #8e909a; --d-screen: #1e1f25; --d-bar: #3a3f50; --d-ink: #e4e2e9; --d-soft: #646a7d; --d-primary: #b4c5ff;
+    --d-onprimary: #12275f; --d-mark: #ff9a4d;
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 "Segoe UI Variable Text", "Segoe UI", sans-serif; user-select: none; cursor: default; }
+html { overflow: hidden; }
+html.scrolls { overflow: auto; }
+h1, h2, p { margin: 0; }
+h1 { font-size: 18px; font-weight: 600; line-height: 1.3; }
+h2 { font-size: 14px; font-weight: 600; }
+.soft { color: var(--soft); }
+.small { font-size: 12px; }
+.grow { flex: 1; min-width: 0; }
+.row { display: flex; align-items: center; gap: 10px; }
+.cut { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.numbers { font-variant-numeric: tabular-nums; }
+[hidden] { display: none !important; }
+
+button { font: inherit; color: inherit; border: 0; background: none; padding: 0; }
+.pill { background: var(--faint); border-radius: 16px; height: 32px; padding: 0 16px; font-weight: 500; white-space: nowrap; }
+.pill:hover { background: var(--hover); }
+.pill.main { background: var(--blue); color: #fff; }
+.pill.main:hover { background: #3b72ff; }
+.pill:active { opacity: .75; }
+.link { color: var(--blue-text); border-radius: 4px; }
+.link:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--blue-text); outline-offset: 2px; }
+
+/* The window behind the icon */
+#home { padding: 16px; display: grid; gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.who { padding: 14px 16px; display: flex; align-items: center; gap: 14px; }
+.who svg { flex: none; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--off); flex: none; }
+.on .dot { background: #23a55a; }
+.notice { background: var(--warn); border-color: var(--warn-line); padding: 12px 14px; display: grid; gap: 10px; }
+#drop { border: 1.5px dashed color-mix(in srgb, var(--off) 55%, transparent); border-radius: 12px; padding: 20px 16px; text-align: center; display: grid; gap: 10px; justify-items: center; transition: border-color .15s, background .15s; }
+.dropping #drop { border-color: var(--blue); background: color-mix(in srgb, var(--blue) 10%, transparent); }
+#going { padding: 10px 14px; display: grid; gap: 8px; }
+#going .row { align-items: flex-start; }
+.set { display: flex; align-items: center; gap: 14px; padding: 11px 16px; }
+.set + .set { border-top: 1px solid var(--line); }
+.switch { flex: none; width: 40px; height: 20px; border-radius: 10px; border: 1.5px solid var(--off); position: relative; transition: background .15s; }
+.switch::after { content: ""; position: absolute; width: 12px; height: 12px; border-radius: 50%; left: 3px; top: 2.5px; background: var(--off); transition: transform .15s; }
+.switch[aria-checked=true] { background: var(--blue); border-color: var(--blue); }
+.switch[aria-checked=true]::after { background: #fff; transform: translateX(19px); }
+.links { display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0 4px; }
+
+/* Pairing */
+#pair { padding: 32px 28px; min-height: 280px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; }
+.code { font-size: 44px; font-weight: 600; letter-spacing: 2px; line-height: 1.2; font-variant-numeric: tabular-nums; user-select: text; }
+.spin { width: 28px; height: 28px; border-radius: 50%; border: 3px solid var(--faint); border-top-color: var(--blue); animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(1turn); } }
+.buttons { display: flex; gap: 8px; justify-content: center; margin-top: 4px; }
+
+/* Another phone asks */
+#ask { padding: 18px; display: flex; gap: 14px; }
+#ask > svg { flex: none; border-radius: 10px; }
+#ask .body { display: grid; gap: 10px; }
+#ask .code { font-size: 28px; letter-spacing: 1px; }
+#ask .buttons { justify-content: flex-end; }
+.bar { height: 6px; border-radius: 3px; background: var(--faint); overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--blue); border-radius: 3px; transition: width .2s linear; }
+label.check { display: flex; align-items: center; gap: 8px; }
+label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+
+/* Sending */
+#send { padding: 20px 16px 18px; position: relative; }
+.stage { display: flex; justify-content: center; align-items: flex-start; gap: 20px; }
+.stage.many { gap: 10px; }
+.files { width: 104px; text-align: center; flex: none; }
+.pile { height: 132px; display: grid; place-items: center; position: relative; transition: opacity .3s, transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.pile.away { opacity: .4; }
+.pointing .pile { transform: translateX(7px); }
+.pile img { max-width: 88px; max-height: 108px; grid-area: 1/1; z-index: 1; }
+.pile img.thumb { border-radius: 7px; box-shadow: 0 2px 8px #0003, 0 0 0 .5px #0004; }
+.pile s { grid-area: 1/1; width: 74px; height: 96px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 16%, var(--bg)); border: 1px solid color-mix(in srgb, var(--ink) 15%, transparent); transform: rotate(8deg); }
+.pile s + s { transform: rotate(4deg); background: color-mix(in srgb, var(--ink) 10%, var(--bg)); }
+.caption { margin-top: 12px; }
+.caption b { display: block; font-weight: 500; }
+.dots { height: 132px; display: flex; align-items: center; gap: 7px; flex: none; }
+.dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); opacity: .18; }
+.running .dots i { animation: run 1s infinite; }
+.running .dots i:nth-child(2) { animation-delay: .14s; }
+.running .dots i:nth-child(3) { animation-delay: .28s; }
+@keyframes run { 0%, 70%, 100% { opacity: .18; transform: none; } 35% { opacity: 1; transform: translateX(3px) scale(1.25); } }
+.phones { display: flex; gap: 4px; padding-top: 6px; margin-top: -6px; }
+.many .phones { overflow-x: auto; scrollbar-width: none; padding-right: 24px; margin-right: -16px; mask-image: linear-gradient(90deg, #000 86%, #0000); }
+.phone { width: 96px; flex: none; text-align: center; border-radius: 12px; }
+.phone:disabled { opacity: .45; }
+.phone:disabled.busy { opacity: 1; }
+.face { width: 64px; height: 132px; margin: 0 auto; border: 2.5px solid var(--metal); border-radius: 17px; padding: 2.5px; position: relative; transition: transform .3s cubic-bezier(.3, 1.6, .5, 1); }
+.face::before, .face::after { content: ""; position: absolute; right: -5.5px; width: 3px; border-radius: 0 2px 2px 0; background: var(--metal); top: 27px; height: 12px; }
+.face::after { top: 46px; height: 24px; }
+.screen { width: 100%; height: 100%; border-radius: 12px; background: #0b0c10; color: #fff; position: relative; overflow: hidden; display: grid; place-items: center; }
+.screen::after { content: ""; position: absolute; top: 6px; left: calc(50% - 3px); width: 6px; height: 6px; border-radius: 50%; background: #dbdbdf; }
+.fill { position: absolute; inset: 0; background: var(--blue); transform: translateY(100%); transition: transform .2s linear; }
+.sent .fill { transform: none !important; transition: transform .4s ease-in-out; }
+.breath { position: absolute; inset: 0; background: var(--blue); opacity: 0; }
+.preparing .breath { animation: breath 1.43s infinite; }
+@keyframes breath { 0%, 100% { opacity: .08; } 50% { opacity: .4; } }
+.mark { position: relative; font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.mark svg { display: block; }
+.arrow { position: absolute; opacity: 0; transform: translateX(-8px); transition: opacity .2s, transform .2s; }
+.phone.open:hover .face { transform: translateY(-4px); }
+.phone.open:hover .arrow { opacity: 1; transform: none; }
+.phone.open:hover .mark { opacity: 0; }
+.sent .face { animation: pop .4s; }
+@keyframes pop { 50% { transform: scale(1.05); } }
+.tick { stroke-dasharray: 30; animation: draw .3s .3s ease-out backwards; }
+@keyframes draw { from { stroke-dashoffset: 30; } }
+.nobody { opacity: .3; }
+#foot { margin-top: 18px; min-height: 32px; display: grid; gap: 10px; justify-items: center; align-content: center; text-align: center; }
+#foot .code { font-size: 32px; letter-spacing: 1px; }
+.flight { position: absolute; pointer-events: none; z-index: 5; width: 88px; height: 108px; display: grid; place-items: center; }
+.flight img { max-width: 88px; max-height: 108px; }
+
+/* How to connect */
+#guide { padding: 20px; display: grid; gap: 12px; }
+.step { display: flex; align-items: center; gap: 20px; padding: 16px; }
+.step svg { width: 224px; height: auto; flex: none; }
+.step h2 { margin-bottom: 6px; }
+.step p { user-select: text; }
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } .running .dots i { opacity: 1; } .preparing .breath { opacity: .3; } }
+@media (forced-colors: active) { .switch, .pill, .face { border: 1px solid; } .switch[aria-checked=true] { background: Highlight; } }
+</style>
+</head>
+<body>
+<main></main>
+<script>
+"use strict";
+const post = window.chrome && chrome.webview ? chrome.webview : { postMessage: s => console.log(s) };
+const say = m => post.postMessage(JSON.stringify(m));
+const act = (what, more) => () => say({ do: what, ...more });
+
+// el("div.card#x", {title: "…", onclick: f}, child, "text", …). Words are only ever set as text.
+function el(what, more, ...inside) {
+  const [, tag, rest] = /^([a-z0-9]*)(.*)$/.exec(what), e = document.createElement(tag || "div");
+  for (const [, kind, name] of rest.matchAll(/([.#])([\w-]+)/g)) kind === "#" ? e.id = name : e.classList.add(name);
+  for (const [k, v] of Object.entries(more || {})) k.startsWith("on") ? e[k] = v : v !== false && v != null && e.setAttribute(k, v === true ? "" : v);
+  e.append(...inside.flat().filter(x => x != null && x !== false));
+  return e;
+}
+const NS = "http://www.w3.org/2000/svg";
+function shape(tag, more, ...inside) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(more || {})) e.setAttribute(k, v);
+  e.append(...inside);
+  return e;
+}
+const svg = (w, h, ...inside) => shape("svg", { width: w, height: h, viewBox: `0 0 ${w} ${h}`, "aria-hidden": "true" }, ...inside);
+const stroke = (d, width = 2, cls = "") => shape("path", { d, fill: "none", stroke: "currentColor", "stroke-width": width, "stroke-linecap": "round", "stroke-linejoin": "round", class: cls });
+const logo = size => {
+  const s = svg(20, 20, shape("rect", { width: 20, height: 20, rx: 5.5, fill: "#1f5eff" }),
+    ...[[5.5, 13.17, 2.36, "#749bff"], [8.22, 11.25, 4.25, "#1f5eff"], [8.22, 11.25, 3.47, "#bccfff"], [12.22, 8.44, 5.36, "#1f5eff"], [12.22, 8.44, 4.58, "#fff"]]
+      .map(([cx, cy, r, fill]) => shape("circle", { cx, cy, r, fill })));
+  s.setAttribute("width", size);
+  s.setAttribute("height", size);
+  return s;
+};
+const spaced = code => code.slice(0, 3) + " " + code.slice(3);
+const codeBox = code => el("div.code", { "aria-label": [...code].join(" ") }, spaced(code));
+const main = document.querySelector("main");
+let view = "", root;
+
+// draw makes the parts of a view the first time; update only changes what is different, so that focus and animations stay.
+const views = {};
+function render(name, state) {
+  if (view !== name) {
+    view = name;
+    root = views[name].draw(state);
+    root.id = name;
+    main.replaceChildren(root);
+    document.documentElement.classList.toggle("scrolls", name === "guide");
+  }
+  views[name].update?.(state);
+  measure(true);
+}
+let told = 0;
+function measure(always) {
+  const height = Math.ceil(root.getBoundingClientRect().height);
+  if (always || height !== told) say({ do: "height", height: told = height });
+}
+new ResizeObserver(() => root && root.getBoundingClientRect().height !== told && measure()).observe(main);
+
+function set(e, text) { if (e.textContent !== text) e.textContent = text; }
+
+// ---- Home
+
+const toggle = (name, title, about) => {
+  const s = el("button.switch", { role: "switch", "aria-checked": "false", "aria-label": title, onclick: () => say({ do: "set", name, on: s.getAttribute("aria-checked") !== "true" }) });
+  return { switch: s, row: el("div.set", null, el("div.grow", null, el("div", null, title), about && el("div.small.soft", null, about)), s) };
+};
+
+views.home = {
+  draw() {
+    const p = this.p = {};
+    p.name = el("h1.cut");
+    p.status = el("span.cut");
+    p.ring = el("button.pill", { onclick: act("ring") });
+    p.pair = el("button.pill.main", { onclick: act("pair") }, "Pair with phone");
+    p.bluetooth = el("button.pill", { onclick: act("bluetooth") }, "Open settings");
+    p.who = el("section.card.who", null, svg(26, 44, shape("rect", { x: 1.5, y: 1.5, width: 23, height: 41, rx: 6, fill: "none", stroke: "currentColor", "stroke-width": 2.5 }), shape("circle", { cx: 13, cy: 8, r: 1.6, fill: "currentColor" })),
+      el("div.grow", null, p.name, el("div.row.soft", { style: "gap:7px" }, el("i.dot"), p.status)), p.ring, p.pair, p.bluetooth);
+    p.blocked = el("section.card.notice", null, el("div", null, el("h2", null, "Windows Firewall is in the way"), el("div.small", null, "It may keep phones from sending and getting files here. Windows asks for permission once.")),
+      el("div", null, el("button.pill.main", { onclick: act("firewall") }, "Allow Relay")));
+    p.drop = el("section", { id: "drop" }, el("div", null, "Drop files here to send them"), el("button.pill", { onclick: act("choose") }, "Choose files…"));
+    p.sending = el("div.grow");
+    p.receiving = el("div.grow");
+    p.sendingRow = el("div.row", null, p.sending, el("button.link", { onclick: act("stopSending") }, "Stop sending"));
+    p.receivingRow = el("div.row", null, p.receiving, el("button.link", { onclick: act("stopReceiving") }, "Stop receiving"));
+    p.going = el("section.card.numbers", { id: "going" }, p.sendingRow, p.receivingRow);
+    p.nearby = toggle("nearby", "Receive from other phones", "Phones with Relay on the same Wi-Fi can ask to send you files.");
+    p.pictures = toggle("pictures", "Copy pictures to your phone", "Screenshots and pictures you copy here can then be pasted there. Text always can.");
+    p.login = toggle("login", "Open when you sign in to Windows");
+    p.other = el("button.link", { onclick: act("pair") }, "Pair with a different phone");
+    p.forget = el("button.link", { onclick: act("forget") }, "Forget always accepted phones");
+    return el("div", null, p.who, p.blocked, p.drop, p.going, el("section.card", null, p.nearby.row, p.pictures.row, p.login.row),
+      el("div.links", null, p.other, el("button.link", { onclick: act("guide") }, "How to connect"), p.forget));
+  },
+  update(s) {
+    const p = this.p;
+    p.who.classList.toggle("on", s.connected);
+    set(p.name, s.paired ? s.phone : "No phone yet");
+    p.name.title = p.name.textContent;
+    set(p.status, s.connected && s.battery >= 0 ? `Connected, battery ${s.battery}%${s.charging ? ", charging" : ""}` : s.connected ? "Connected" : s.trouble ? s.status : s.again ? "Needs pairing again" : s.paired ? "Not nearby" : "Not paired");
+    p.ring.hidden = !(s.connected && s.battery >= 0);
+    set(p.ring, s.ringing ? "Stop ringing" : "Ring");
+    p.bluetooth.hidden = !s.trouble;
+    p.pair.hidden = s.trouble || s.paired && !s.again;
+    p.blocked.hidden = !s.blocked;
+    lines(p.sending, s.sending || []);
+    lines(p.receiving, s.receiving || []);
+    p.sendingRow.hidden = !(s.sending || []).length;
+    p.receivingRow.hidden = !(s.receiving || []).length;
+    p.going.hidden = p.sendingRow.hidden && p.receivingRow.hidden;
+    for (const n of ["nearby", "pictures", "login"]) p[n].switch.setAttribute("aria-checked", String(s[n]));
+    p.pictures.row.hidden = !s.paired;
+    p.other.hidden = !s.paired || s.again;
+    p.forget.hidden = !s.remembers;
+  },
+};
+function lines(e, all) {
+  while (e.children.length > all.length) e.lastChild.remove();
+  all.forEach((t, i) => set(e.children[i] || e.appendChild(el("div")), t));
+}
+
+// ---- Pairing
+
+views.pair = {
+  draw: () => el("div", { "aria-live": "polite" }),
+  update(s) {
+    const now = JSON.stringify(s);
+    if (now === root.dataset.now) return;
+    root.dataset.now = now;
+    const parts = {
+      waiting: () => [el("div.spin"), el("h1", null, "Looking for your phone"), el("p.soft", null, s.trouble ? s.trouble + ". Turn it on to connect." : "Open Relay on your phone, follow its steps, and keep it open nearby."),
+        el("div.buttons", null, s.trouble && el("button.pill.main", { onclick: act("bluetooth") }, "Open settings"), el("button.pill", { onclick: act("guide") }, "How to connect"))],
+      compare: () => [el("h1", null, "Does your phone show this code?"), codeBox(s.code), el("p.soft", null, "If it matches, confirm here and on your phone."),
+        el("div.buttons", null, el("button.pill", { onclick: act("different") }, "It’s different"), el("button.pill.main", { onclick: act("matches"), "data-first": true }, "It matches"))],
+      confirming: () => [el("div.spin"), el("h1", null, "Now confirm on your phone")],
+      done: () => [svg(44, 44, shape("circle", { cx: 22, cy: 22, r: 22, fill: "#23a55a" }), shape("path", { d: "M13 23l6.5 6.5L31.5 16", fill: "none", stroke: "#fff", "stroke-width": 3.5, "stroke-linecap": "round", "stroke-linejoin": "round" })),
+        el("h1", null, "Connected"), el("p.soft", null, "Copy on one device and paste on the other. Relay stays at the right end of the taskbar, behind the ^ arrow if you don’t see it."),
+        el("div.buttons", null, el("button.pill.main", { onclick: act("close"), "data-first": true }, "Done"))],
+    };
+    root.replaceChildren(...parts[s.phase]().filter(Boolean));
+    root.querySelector("[data-first]")?.focus({ focusVisible: false });
+  },
+};
+
+// ---- Another person's phone
+
+views.ask = {
+  draw() { return el("div", null, logo(44), el("div.grow.body")); },
+  update(s) {
+    const body = root.querySelector(".body");
+    if (root.dataset.phase === "receiving" && s.phase === "receiving") {
+      body.querySelector("i").style.width = s.part + "%";
+      set(body.querySelector(".numbers"), s.detail);
+      return;
+    }
+    root.dataset.phase = s.phase;
+    const parts = {
+      asking: () => {
+        const always = el("input", { type: "checkbox" });
+        return [el("h2", null, `${s.phone} wants to send you ${s.what}`), codeBox(s.code), el("p.soft", null, "Accept only if the phone shows the same code."),
+          el("label.check", null, always, "Always accept from this phone"),
+          el("div.buttons", null, el("button.pill", { onclick: act("decline") }, "Decline"), el("button.pill.main", { onclick: () => say({ do: "accept", on: always.checked }) }, "Accept"))];
+      },
+      receiving: () => [el("h2", null, `Receiving from ${s.phone}`), el("div.bar", null, el("i", { style: `width:${s.part}%` })), el("p.soft.numbers", null, s.detail),
+        el("div.buttons", null, el("button.pill", { onclick: act("close") }, "Hide"), el("button.pill", { onclick: act("cancel") }, "Cancel"))],
+      done: () => [el("h2", null, `Received from ${s.phone}`), el("p.soft.cut", { title: s.detail }, s.detail),
+        el("div.buttons", null, el("button.pill", { onclick: act("reveal") }, "Show in folder"), el("button.pill.main", { onclick: act("close") }, "Done"))],
+      stopped: () => [el("h2", null, `The transfer from ${s.phone} stopped`), el("p.soft", null, s.detail), el("div.buttons", null, el("button.pill", { onclick: act("close") }, "Done"))],
+    };
+    body.replaceChildren(...parts[s.phase]());
+  },
+};
+
+// ---- Sending
+
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+views.send = {
+  draw() {
+    const p = this.p = { faces: new Map(), moved: {} };
+    p.pile = el("div.pile");
+    p.name = el("b.cut");
+    p.size = el("span.soft.small");
+    p.phones = el("div.phones");
+    p.foot = el("footer", { id: "foot", "aria-live": "polite" });
+    p.stage = el("div.stage", null, el("div.files", null, p.pile, el("div.caption", null, p.name, p.size)), el("div.dots", { "aria-hidden": "true" }, el("i"), el("i"), el("i")), p.phones);
+    p.phones.addEventListener("wheel", e => { if (!e.deltaX) p.phones.scrollLeft += e.deltaY; }, { passive: true });
+    return el("div", { onpointerenter: act("pointer", { on: true }), onpointerleave: act("pointer", { on: false }) }, p.stage, p.foot);
+  },
+  face(d) {
+    const f = { fill: el("div.fill"), mark: el("div.mark"), name: el("b.cut"), detail: el("span.soft.small") };
+    f.button = el("button.phone", { onclick: () => f.open && say({ do: "send", id: d.id }) },
+      el("div.face", null, el("div.screen", null, el("div.breath"), f.fill, f.mark, svgArrow())), el("div.caption", null, f.name, f.detail));
+    f.button.onpointerenter = f.button.onpointerleave = e => root.classList.toggle("pointing", e.type === "pointerenter" && f.open);
+    return f;
+  },
+  update(s) {
+    const p = this.p, busy = s.devices.some(d => d.state && !d.over), any = s.devices.some(d => d.enabled);
+    set(p.name, s.name);
+    p.name.title = s.name;
+    set(p.size, s.size);
+    p.count = s.count;
+    if (!p.pile.children.length) this.picture();
+    p.pile.classList.toggle("away", s.devices.some(d => d.state === "moving" || d.state === "sent"));
+    p.stage.classList.toggle("running", busy || !any);
+    p.stage.classList.toggle("many", s.devices.length > 2);
+    for (const [id, f] of p.faces) if (!s.devices.some(d => d.id === id)) { f.button.remove(); p.faces.delete(id); }
+    p.nobody?.remove();
+    p.nobody = null;
+    if (!s.devices.length) p.phones.append(p.nobody = el("div.phone.nobody", { role: "img", "aria-label": "Looking for phones" }, el("div.face", null, el("div.screen"))));
+    s.devices.forEach((d, i) => {
+      let f = p.faces.get(d.id);
+      if (!f) p.faces.set(d.id, f = this.face(d));
+      if (p.phones.children[i] !== f.button) p.phones.insertBefore(f.button, p.phones.children[i] || null);
+      const at = d.state && !d.over;
+      f.open = d.enabled && !at && d.state !== "sent";
+      f.button.disabled = !d.enabled && !at;
+      f.button.className = ["phone", f.open && "open", at && "busy", d.state === "sent" && "sent", ["connecting", "comparing", "waiting"].includes(d.state) && "preparing"].filter(Boolean).join(" ");
+      set(f.name, d.name);
+      f.name.title = d.name;
+      const detail = { comparing: "Compare codes", waiting: "Waiting…", failed: "Not sent" }[d.state] || d.detail;
+      set(f.detail, detail);
+      f.button.setAttribute("aria-label", `${d.name}, ${{ connecting: "Connecting", moving: d.part + "%", sent: "Sent" }[d.state] || detail}`);
+      f.fill.style.transform = d.state === "moving" ? `translateY(${100 - d.part}%)` : "";
+      const mark = d.state === "moving" ? d.part + "%" : d.state === "sent" ? "tick" : d.state === "failed" ? "!" : "";
+      if (f.shown !== mark) { f.shown = mark; f.mark.replaceChildren(mark === "tick" ? svg(21, 18, stroke("M1.5 9.5l6 6L19.5 2.5", 3, "tick")) : mark); }
+      if (d.state === "moving" && d.part !== p.moved[d.id]) { p.moved[d.id] = d.part; this.fly(f.button); }
+    });
+    this.foot(s, s.devices.find(d => d.id === s.shown && d.state));
+  },
+  foot(s, d) {
+    const foot = this.p.foot, kind = !d ? "hint" : d.state === "comparing" ? "code" + d.code : "state" + d.over;
+    if (foot.dataset.kind !== kind) {
+      foot.dataset.kind = kind;
+      const cancel = () => el("button.pill", { onclick: () => say({ do: "cancel", id: s.shown }) }, "Cancel");
+      if (!d) foot.replaceChildren(el("div.soft.words"));
+      else if (d.state === "comparing") {
+        foot.replaceChildren(el("h2", null, `Does ${d.name} show this code?`), codeBox(d.code), el("div.soft", null, "Only send if it’s the same. The phone has to accept, too."),
+          el("div.buttons", null, cancel(), el("button.pill.main", { onclick: () => say({ do: "confirm", id: s.shown }), "data-first": true }, "Send")));
+        foot.querySelector("[data-first]").focus({ focusVisible: false });
+      } else foot.replaceChildren(...[el("div.row", null, el("div.words.numbers"), !d.over && cancel()), el("div.soft.small.tip")].map(e => e));
+    }
+    const words = foot.querySelector(".words"), tip = foot.querySelector(".tip");
+    if (words) { set(words, d ? d.text : s.hint); words.classList.toggle("soft", !d || d.state !== "failed"); }
+    if (tip) { set(tip, d.tip); tip.hidden = !d.tip; }
+  },
+  // The program sends the picture of the first file as soon as it has one.
+  picture(url, thumb) {
+    const p = this.p;
+    if (url) p.url = { url, thumb };
+    if (!p.pile) return;
+    p.pile.replaceChildren(...(p.count > 1 ? [el("s"), el("s")] : []), ...(p.url ? [el("img" + (p.url.thumb ? ".thumb" : ""), { src: p.url.url, alt: "" })] : []));
+  },
+  // The files are to be seen flying into the phone.
+  fly(to) {
+    const p = this.p;
+    if (!p.url || still.matches || document.hidden || (p.flying || 0) > 3) return;
+    const box = root.getBoundingClientRect(), a = p.pile.getBoundingClientRect(), b = to.querySelector(".face").getBoundingClientRect();
+    const e = root.appendChild(el("div.flight", null, el("img", { src: p.url.url, alt: "" })));
+    p.flying = (p.flying || 0) + 1;
+    const x = a.left - box.left + a.width / 2 - 44, y = a.top - box.top + a.height / 2 - 54, far = b.left + b.width / 2 - a.left - a.width / 2;
+    e.animate([{ transform: `translate(${x}px,${y}px)`, opacity: 1 }, { transform: `translate(${x + far * .5}px,${y - 18}px) scale(.8)`, opacity: 1, offset: .45 },
+      { transform: `translate(${x + far * .85}px,${y - 6}px) scale(.5)`, opacity: 1, offset: .8 }, { transform: `translate(${x + far}px,${y}px) scale(.4)`, opacity: 0 }], { duration: 560, easing: "ease-in-out" })
+      .onfinish = () => { e.remove(); p.flying--; };
+  },
+};
+const svgArrow = () => { const s = svg(18, 14, stroke("M1.5 7h15M11 1.5L16.5 7 11 12.5", 2.5)); s.setAttribute("class", "arrow"); return s; };
+function picture(url, thumb) { views.send.picture(url, thumb); }
+
+// ---- How to connect: guide/steps.txt and guide/scenes.txt, as in the other apps
+
+function scene(all, name) {
+  const paint = c => `var(--d-${c})`, n = w => w.map(Number);
+  const draw = shapes => shapes.map(w => {
+    const box = () => { const [x, y, width, height, rx] = n(w.slice(1, 6)); return { x, y, width, height, rx }; };
+    switch (w[0]) {
+      case "rect": return shape("rect", { ...box(), fill: paint(w[6]) });
+      case "ring": return shape("rect", { ...box(), fill: "none", stroke: paint(w[7]), "stroke-width": w[6] });
+      case "dot": return shape("circle", { cx: w[1], cy: w[2], r: w[3], fill: paint(w[4]) });
+      case "line": return shape("polyline", { points: w.slice(3).join(" "), fill: "none", stroke: paint(w[2]), "stroke-width": w[1], "stroke-linecap": "round", "stroke-linejoin": "round" });
+      case "text": case "left": return shape("text", { x: w[1], y: w[2], "font-size": w[3], fill: paint(w[4]), "font-weight": 600, "text-anchor": w[0] === "text" ? "middle" : "start", "dominant-baseline": "central" }, w.slice(5).join(" "));
+      case "use": return shape("g", { transform: `translate(${w[2]} ${w[3]}) scale(${w[4]})` }, ...draw(all[w[1]] || []));
+    }
+    return "";
+  });
+  return svg(320, 180, ...draw(all[name] || []));
+}
+views.guide = {
+  draw(s) {
+    const all = {};
+    let now;
+    for (const l of s.scenes.split("\n")) {
+      const w = l.trim().split(" ");
+      if (!w[0] || w[0] === "#") continue;
+      if (w[0] === "def" || w[0] === "scene") now = all[w[1]] = []; else now.push(w);
+    }
+    const steps = s.steps.split("\n").filter(l => l.startsWith("windows|")).map(l => l.trim().split("|"));
+    return el("div", null, steps.map(([, name, title, text], i) => el("section.card.step", null, scene(all, name), el("div.grow", null, el("h2", null, `${i + 1}. ${title}`), el("p.soft", null, text)))));
+  },
+};
+
+// ---- For all of them
+
+addEventListener("keydown", e => { if (e.key === "Escape") say({ do: "close" }); });
+let over = 0;
+const hasFiles = e => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+addEventListener("dragenter", e => { e.preventDefault(); over++; if (view === "home" && hasFiles(e)) document.body.classList.add("dropping"); });
+addEventListener("dragleave", () => { if (--over <= 0) { over = 0; document.body.classList.remove("dropping"); } });
+addEventListener("dragover", e => { e.preventDefault(); e.dataTransfer.dropEffect = view === "home" && hasFiles(e) ? "copy" : "none"; });
+addEventListener("drop", e => {
+  e.preventDefault();
+  over = 0;
+  document.body.classList.remove("dropping");
+  if (view === "home" && e.dataTransfer.files.length) post.postMessageWithAdditionalObjects(JSON.stringify({ do: "drop" }), e.dataTransfer.files);
+});
+say({ do: "ready" });
+</script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+# Illustrations for the guide, 320 x 180 units. Drawn by Scene.java (phone), Scene.swift (Mac) and make-guide.py (PDF).
+# rect x y w h radius colour | ring x y w h radius width colour | dot x y radius colour | line width colour x y x y ...
+# text x y size colour words (centred) | left x y size colour words | use name x y scale
+def laptop
+rect 10 0 130 84 8 frame
+rect 14 4 122 76 5 screen
+rect 14 4 122 7 3 bar
+rect 0 84 150 7 3.5 frame
+def phone
+rect 0 0 52 100 10 frame
+rect 3 3 46 94 7.5 screen
+def relay
+rect 0 0 20 20 5.5 brand
+dot 5.5 13.17 2.36 trailend
+dot 8.22 11.25 4.25 brand
+dot 8.22 11.25 3.47 trail
+dot 12.22 8.44 5.36 brand
+dot 12.22 8.44 4.58 white
+def bigphone
+rect 90 18 140 200 18 frame
+rect 95 23 130 200 14 screen
+def window
+rect 50 24 220 132 12 bar
+dot 63 36 3 soft
+dot 73 36 3 soft
+dot 83 36 3 soft
+scene drag
+use window 0 0 1
+use relay 84 60 2.2
+text 106 122 10 ink Relay
+line 3 primary 146 82 180 82
+line 3 primary 172 74 180 82 172 90
+rect 197 59 20 12 4 primary
+rect 197 64 44 34 6 primary
+text 219 122 10 ink Applications
+scene gate
+use window 0 0 1
+text 160 37 10 ink Privacy & Security
+rect 66 58 188 74 10 screen
+use relay 78 70 1.3
+left 114 77 10 ink Relay was blocked
+rect 114 88 84 5 2.5 soft
+rect 162 104 82 19 9.5 primary
+text 203 113.5 9.5 onprimary Open Anyway
+scene cable
+use laptop 30 38 1
+use phone 238 34 1
+use relay 95 66 1
+use relay 254 72 1
+line 3.5 primary 180 126 206 126 206 152 264 152 264 137
+scene access
+use bigphone 0 0 1
+text 160 43 10.5 ink Accessibility
+rect 103 59 114 36 10 bar
+use relay 110 67 1
+left 137 77 10.5 ink Relay
+rect 184 69.5 26 15 7.5 primary
+dot 202 77 5.2 onprimary
+rect 103 98 114 36 10 bar
+dot 120 116 10 soft
+rect 137 112.5 44 7 3.5 soft
+rect 103 137 114 60 10 bar
+dot 120 155 10 soft
+rect 137 151.5 34 7 3.5 soft
+scene restricted
+use bigphone 0 0 1
+left 106 43 10.5 ink App info
+dot 210 37.5 1.7 ink
+dot 210 43 1.7 ink
+dot 210 48.5 1.7 ink
+ring 201 31 18 24 9 2 mark
+rect 105 62 113 25 8 primary
+text 161.5 74.5 7.9 onprimary Allow restricted settings
+use relay 142 101 1.8
+text 160 151 10.5 ink Relay
+scene open
+rect 40 26 240 190 12 frame
+rect 45 31 230 190 8 screen
+rect 45 31 230 17 6 bar
+dot 201.54 43.35 2.14 ink
+dot 204.01 41.61 4.06 bar
+dot 204.01 41.61 3.15 ink
+dot 207.64 39.07 5.07 bar
+dot 207.64 39.07 4.16 ink
+ring 194 32 22 15 5 1.8 mark
+rect 236 37.5 28 4 2 soft
+rect 160 54 104 66 9 bar
+left 171 67 9 ink Not paired
+rect 165 77 94 16 6 primary
+left 171 85 9 onprimary Pair with phone…
+left 171 105 9 ink How to connect…
+scene near
+use laptop 34 42 1
+use phone 236 38 1
+use relay 99 72 1
+use relay 252 78 1
+dot 190 88 2 primary
+dot 230 88 2 primary
+dot 210 88 13 primary
+line 1.8 onprimary 205.2 83.2 214.8 92.8 210 97.6 210 78.4 214.8 83.2 205.2 92.8
+scene code
+use laptop 34 42 1
+use phone 236 38 1
+text 109 78 17 ink 482 913
+rect 80 93 58 16 8 primary
+text 109 101 8.5 onprimary It matches
+text 262 74 9.6 ink 482 913
+rect 241 90 42 15 7.5 primary
+text 262 97.5 6.3 onprimary It matches
+scene share
+use phone 34 38 1
+use laptop 138 42 1
+rect 41 48 38 46 4 bar
+dot 51 59 4 mark
+line 2.5 soft 45 88 56 74 64 82 69 77 75 88
+rect 41 106 38 20 7 primary
+use relay 46 109 0.7
+left 63 116 7 onprimary Relay
+line 3 primary 98 82.5 134 82.5
+line 3 primary 128 76.5 134 82.5 128 88.5
+rect 180 59 66 50 5 bar
+dot 196 73 5 mark
+line 3 soft 187 103 205 83 218 95 225 88 239 103
+scene copy
+use phone 34 38 1
+use laptop 138 42 1
+rect 41 52 38 5 2.5 soft
+rect 41 61 26 5 2.5 soft
+rect 41 74 38 17 6 primary
+text 60 82.5 9.5 onprimary Hello
+rect 41 99 38 5 2.5 soft
+line 3 primary 98 82.5 134 82.5
+line 3 primary 104 76.5 98 82.5 104 88.5
+line 3 primary 128 76.5 134 82.5 128 88.5
+rect 180 62 66 5 2.5 soft
+rect 180 74 66 18 6 primary
+text 213 83 10.5 onprimary Hello
+rect 180 99 44 5 2.5 soft
+scene files
+use laptop 30 42 1
+use phone 238 38 1
+rect 88 56 34 42 5 primary
+line 2.5 onprimary 96 70 114 70
+line 2.5 onprimary 96 78 114 78
+line 2.5 onprimary 96 86 107 86
+line 3 primary 186 88 222 88
+line 3 primary 216 82 222 88 216 94
+rect 243 43 42 22 11 primary
+dot 252 54 5 onprimary
+rect 260 52.5 18 3 1.5 onprimary
+scene sharemenu
+rect 84 20 152 140 14 bar
+rect 96 31 18 22 3 screen
+left 121 38 9.5 ink Holiday.pdf
+rect 121 46 44 4 2 soft
+line 1 soft 96 62 224 62
+dot 105 78 8 soft
+left 121 78 11 ink AirDrop
+rect 91 92 138 25 8 primary
+use relay 97 96.5 0.8
+left 121 104.5 11 onprimary Relay
+dot 105 131 8 soft
+rect 121 128 48 6 3 soft
+scene nearby
+use phone 34 38 1
+rect 39 47 42 10 4 bar
+rect 39 76 42 16 5 bar
+use relay 42 78.5 0.55
+rect 56 82.5 20 3 1.5 soft
+rect 39 95 42 16 5 primary
+dot 47.5 103 4.5 onprimary
+rect 56 101.5 20 3 1.5 onprimary
+rect 39 114 42 14 5 bar
+rect 56 119.5 15 3 1.5 soft
+line 3 primary 98 82.5 130 82.5
+line 3 primary 124 76.5 130 82.5 124 88.5
+use laptop 138 42 1
+rect 164 57 98 60 7 bar
+text 213 72 13 ink 482 913
+rect 170 90 38 17 6 soft
+text 189 99 8 screen Decline
+rect 213 90 43 17 6 primary
+text 234.5 99 8 onprimary Accept
+scene choose
+use window 0 0 1
+rect 66 62 31 42 4 primary
+rect 72 70 19 2.5 1.2 onprimary
+rect 72 76 19 2.5 1.2 onprimary
+rect 72 82 12 2.5 1.2 onprimary
+text 81.5 124 7 ink Holiday.mov
+dot 109 82 2 soft
+dot 116 82 2 soft
+dot 123 82 2 soft
+rect 136 52 30 61 8 frame
+rect 138.5 54.5 25 56 6 screen
+dot 151 59 1.5 frame
+text 151 124 7 ink Pixel 8a
+rect 181 52 30 61 8 frame
+rect 183.5 54.5 25 56 6 screen
+dot 196 59 1.5 frame
+text 196 124 7 ink Sam’s Pixel
+rect 227 52 30 61 8 frame
+rect 229.5 54.5 25 56 6 screen
+dot 242 59 1.5 frame
+text 242 124 7 ink Rafi’s phone
+line 2.4 primary 191 84 201 84
+line 2.4 primary 197 80 201 84 197 88
+ring 174 46 44 87 9 2 mark
+scene taskbar
+rect 40 -40 240 190 12 frame
+rect 45 -40 230 185 8 screen
+rect 45 119 230 26 6 bar
+line 2 soft 176 134 180 130 184 134
+use relay 192 123.5 0.85
+ring 189 120.5 23 23 6 1.8 mark
+rect 221 130 14 4 2 soft
+rect 240 127 28 3 1.5 soft
+rect 246 133 22 3 1.5 soft
+rect 150 32 112 74 9 bar
+left 161 47 9 ink No phone yet
+rect 160 58 92 18 9 primary
+text 206 67 8.5 onprimary Pair with phone
+rect 161 86 64 4 2 soft

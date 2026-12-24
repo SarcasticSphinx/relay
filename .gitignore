@@ -2,6 +2,8 @@
 android-sdk/
 build/
 /Relay/
+windows/*.syso
+windows/winres/relay.ico
 .DS_Store
 .claude/
 
