@@ -293,7 +293,7 @@ public class MainActivity extends Activity {
                 new Ui.Tile(R.drawable.ic_mac, Ui.Hue.CYAN, mac.name(), macSays(s, mac)).strong(mac.connected()).onClick(v -> go("mac")),
                 new Ui.Tile(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", !s.ring ? "Off" : ring.isEmpty() ? "Nothing chosen" : sentence(ring))
                         .toggle(s.ring, v -> toggleRing(v, s)).onClick(v -> go("camera")),
-                new Ui.Tile(R.drawable.ic_files, Ui.Hue.GREEN, "Files", s.guests ? "From computers nearby" : "From your computer").onClick(v -> go("files")),
+                new Ui.Tile(R.drawable.ic_files, Ui.Hue.GREEN, "Files", s.guests ? "Computers nearby" : "From your computer").onClick(v -> go("files")),
                 new Ui.Tile(R.drawable.ic_codes, Ui.Hue.BLUE, "Login codes", codes).onClick(v -> go("codes")),
                 new Ui.Tile(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "Clipboard", copies).onClick(v -> go("clipboard")),
                 new Ui.Tile(R.drawable.ic_screenshot, Ui.Hue.YELLOW, "Screenshots", photosRefused && !s.screenshots ? "Allow photos in Permissions first" : "Copy to your computer")
@@ -301,7 +301,7 @@ public class MainActivity extends Activity {
                             tick(v, !s.screenshots);
                             toggleScreenshots();
                         }),
-                new Ui.Tile(R.drawable.ic_add, null, "Pair a computer", null).onClick(v -> go("pair")),
+                new Ui.Tile(R.drawable.ic_add, null, "Pair another", null).onClick(v -> go("pair")),
                 new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help")));
     }
 
@@ -345,14 +345,14 @@ public class MainActivity extends Activity {
     private Group group(String place, State s) {
         return switch (place) {
             case "mac" -> new Group("Your computer", List.of(new Part(null, deviceRows(s)), new Part(null, List.of(
-                    choice(R.drawable.ic_ringing, Ui.Hue.ORANGE, "Ring this phone", "Your computer can find it, even on silent", s.mayRing, ClipService.MAY_RING))),
+                    choice(R.drawable.ic_ringing, Ui.Hue.ORANGE, "Ring this phone", "Find it, even on silent", s.mayRing, ClipService.MAY_RING))),
                     new Part(null, List.of(row(R.drawable.ic_add, Ui.Hue.ORANGE, "Pair with a different computer", null).onClick(v -> go("pair"))))), null);
             case "camera" -> new Group("Hungry Void", ringParts(s), "Tap the camera to open what it shows, or hold it for a card. Swipe the top bar right to hide it and left to bring it back.");
             case "files" -> new Group("Files", List.of(new Part(null, fileRows(s))), "Files and photos you share to Relay go to your computer’s Downloads.");
             case "codes" -> new Group("Login codes", List.of(new Part(null, codeRows(s))), "Relay copies only the code to your computer. It never keeps the message.");
             case "clipboard" -> new Group("Clipboard", List.of(new Part(null, List.of(
-                    choice(R.drawable.ic_to_mac, Ui.Hue.BLUE, "Phone to computer", "Copy here, paste on your computer", s.copiesOut, ClipService.COPIES_OUT),
-                    choice(R.drawable.ic_from_mac, Ui.Hue.VIOLET, "Computer to phone", "Copy on your computer, paste here", s.copiesIn, ClipService.COPIES_IN)))),
+                    choice(R.drawable.ic_to_mac, Ui.Hue.BLUE, "Phone to computer", "Copy here, paste there", s.copiesOut, ClipService.COPIES_OUT),
+                    choice(R.drawable.ic_from_mac, Ui.Hue.VIOLET, "Computer to phone", "Copy there, paste here", s.copiesIn, ClipService.COPIES_IN)))),
                     "To send one screenshot, choose Share, then Relay. It replaces what’s on your computer’s clipboard.");
             case "help" -> new Group("Help", List.of(new Part(null, List.of(
                     row(R.drawable.ic_help, Ui.Hue.BLUE, "How to connect", "Step by step, with pictures").onClick(v -> go("guide")),
