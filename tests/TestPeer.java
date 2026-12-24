@@ -113,7 +113,8 @@ public class TestPeer {
         } catch (Exception e) { out.println("ERR"); }
     }
 
-    /** A network that is good, or takes a while to work (“late”), or cuts or freezes every connection after about 3 MB (or, as in “cut:90”, 90 MB). */
+    /** A network that is good, or takes a while to work (“late”), or cuts or freezes every connection after about 3 MB (or, as in “cut:90”, 90 MB),
+     *  or freezes the first one just before the end of a file of 2 MB (“end”). */
     static final class Network implements Closeable {
         final int port;
         final String kind;
@@ -152,7 +153,7 @@ public class TestPeer {
             door.close();
             java.net.Socket mac = new java.net.Socket("127.0.0.1", port);
             open.add(side); open.add(mac);
-            java.util.concurrent.atomic.AtomicLong left = new java.util.concurrent.atomic.AtomicLong(most + connections * 77_777L);
+            java.util.concurrent.atomic.AtomicLong left = new java.util.concurrent.atomic.AtomicLong(!kind.equals("end") ? most + connections * 77_777L : connections == 1 ? 1_940_000 : Long.MAX_VALUE);
             pass(side, mac, left);
             pass(mac, side, left);
             return phone;
@@ -167,12 +168,13 @@ public class TestPeer {
                         greeted = true;
                         if (kind.equals("slow")) Thread.sleep(n / 1500);
                         if (left.addAndGet(-n) < 0) {
-                            if (kind.equals("freeze")) return; // open, but nothing arrives any more
+                            if (kind.equals("freeze") || kind.equals("end")) return; // open, but nothing arrives any more
                             break;
                         }
                         to.getOutputStream().write(b, 0, n);
                     }
                 } catch (IOException | InterruptedException ignored) {}
+                if (kind.equals("end") && left.get() < 0) return; // not even that the other side has hung up
                 try { from.close(); to.close(); } catch (IOException ignored) {}
             });
             t.setDaemon(true);
@@ -232,6 +234,7 @@ public class TestPeer {
                             ahead[1] = n;
                         });
                         f.still = 1000;
+                        f.saving = 3000;
                         f.patience = 5000;
                         boolean reached;
                         if (w[0].equals("PUT")) try (FileInputStream i = new FileInputStream(w[5])) { reached = f.put(i.getChannel()); }

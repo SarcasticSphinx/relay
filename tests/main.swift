@@ -227,6 +227,7 @@ for (what, data) in [("a file", film), ("an empty file", Data()), ("exactly one 
     let up = transfer(Data(data), toMac: true), down = transfer(Data(data), toMac: false)
     check("\(what) reaches the Mac whole", up == ("OK", true, true)); check("\(what) reaches the phone whole", down == ("OK", true, true))
 }
+check("a file reaches the Mac whole when the network freezes at its very end", transfer(long.prefix(2_000_000), toMac: true, network: "end") == ("OK", true, true) && connections == 2)
 for toMac in [true, false] {
     let slow = transfer(film, toMac: toMac, network: "slow"), where_ = toMac ? "Mac" : "phone"
     check("what is shown as sent is already on the \(where_), \(shown)", slow == ("OK", true, true) && shown.ahead == 0 && shown.steps >= 10 && shown.last >= film.count * 9 / 10)

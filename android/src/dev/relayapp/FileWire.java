@@ -87,6 +87,8 @@ final class FileWire {
     long eager = 0;
     /** How long a connection may stand still, in ms. */
     int still = 10_000;
+    /** How long the Mac may take to save the file, in ms. */
+    int saving = 30_000;
     private volatile Lane[] lanes = {};
     private volatile boolean over, reached, met;
     private volatile IOException problem;
@@ -164,7 +166,7 @@ final class FileWire {
                 else while (lane.moved < lane.size && in.available() >= 9) if (in.readByte() == SO_FAR) there(lane, in.readLong()); else throw new Fatal("bad answer", null);
                 tell();
             } while (lane.moved < lane.size);
-            lane.socket.setSoTimeout(Math.max(30_000, still)); // the Mac is saving
+            lane.socket.setSoTimeout(Math.max(saving, still));
             finish(lane, own);
         });
     }
