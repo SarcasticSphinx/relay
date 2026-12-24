@@ -23,7 +23,9 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.PathMeasure;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.Typeface;
@@ -38,6 +40,7 @@ import android.media.session.MediaSessionManager;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -149,6 +152,7 @@ final class Ring {
         forgetMusic();
         forgetTorch();
         forgetBuds();
+        align(false);
         main.removeCallbacksAndMessages(null);
         things.clear();
         now = null;
@@ -159,6 +163,144 @@ final class Ring {
     /** Notification access was given. */
     void linked() {
         if (isOn()) start();
+    }
+
+    // ---- Where the camera is
+
+    private static final String SYSTEM_UI = "com.android.systemui";
+
+    /** As Hole finds it, and then as the user moved it. */
+    Hole camera() {
+        Display d = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        float width = service.getResources().getDisplayMetrics().widthPixels, real = width;
+        for (Display.Mode m : d.getSupportedModes()) real = Math.max(real, Math.min(m.getPhysicalWidth(), m.getPhysicalHeight()));
+        DisplayCutout cut = d.getCutout();
+        List<float[]> missing = new ArrayList<>();
+        if (cut != null && cut.getCutoutPath() != null && !cut.getBoundingRectTop().isEmpty()) {
+            RectF top = new RectF(cut.getBoundingRectTop());
+            top.inset(-2, -2);
+            PathMeasure m = new PathMeasure(cut.getCutoutPath(), true);
+            do {
+                float[] o = new float[128], at = new float[2];
+                for (int i = 0; i < 64 && m.getLength() > 0; i++) {
+                    m.getPosTan(m.getLength() * i / 64, at, null);
+                    o[2 * i] = at[0];
+                    o[2 * i + 1] = at[1];
+                }
+                RectF b = new RectF(o[0], o[1], o[0], o[1]);
+                for (int i = 2; i < 128; i += 2) b.union(o[i], o[i + 1]);
+                if (top.contains(b)) missing.add(o);
+            } while (m.nextContour());
+            if (missing.isEmpty()) {
+                Rect r = cut.getBoundingRectTop();
+                missing.add(new float[] {r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom});
+            }
+        }
+        Hole h = Hole.find(missing, width, real, dp, guarded(), Build.DEVICE, Build.MODEL);
+        SharedPreferences p = service.prefs();
+        String on = here();
+        return h.by(p.getFloat("cameraRight" + on, 0), p.getFloat("cameraDown" + on, 0), p.getFloat("cameraLarger" + on, 0), dp);
+    }
+
+    /** What the phone's own bar keeps free for the camera, which on many phones is more exact than what apps are told. */
+    private String guarded() {
+        try {
+            Resources r = service.getPackageManager().getResourcesForApplication(SYSTEM_UI);
+            int id = r.getIdentifier("config_frontBuiltInDisplayCutoutProtection", "string", SYSTEM_UI);
+            return id == 0 ? null : r.getString(id);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** A phone that folds has two screens, each with a camera of its own. */
+    private String here() {
+        Display d = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+        return " " + d.getMode().getPhysicalWidth() + "x" + d.getMode().getPhysicalHeight();
+    }
+
+    boolean movedByHand() {
+        SharedPreferences p = service.prefs();
+        String on = here();
+        return p.getFloat("cameraRight" + on, 0) != 0 || p.getFloat("cameraDown" + on, 0) != 0 || p.getFloat("cameraLarger" + on, 0) != 0;
+    }
+
+    /** By this much more, in dp; all zeros put it back where Relay found the camera. */
+    void moveBy(float right, float down, float larger) {
+        SharedPreferences p = service.prefs();
+        String on = here();
+        boolean back = right == 0 && down == 0 && larger == 0;
+        p.edit().putFloat("cameraRight" + on, back ? 0 : limit(p.getFloat("cameraRight" + on, 0) + right, 400))
+                .putFloat("cameraDown" + on, back ? 0 : limit(p.getFloat("cameraDown" + on, 0) + down, 60))
+                .putFloat("cameraLarger" + on, back ? 0 : limit(p.getFloat("cameraLarger" + on, 0) + larger, 8)).apply();
+        if (still != null) still.look();
+    }
+
+    private static float limit(float v, float most) {
+        return Math.max(-most, Math.min(most, v));
+    }
+
+    /** Only a still ring, while it is aligned by hand. */
+    void align(boolean on) {
+        if (on == (still != null) || on && !visible()) return;
+        if (on) {
+            hide();
+            still = new Still();
+            windows.addView(still, layer(still.high()));
+        } else {
+            windows.removeViewImmediate(still);
+            still = null;
+        }
+        update();
+    }
+
+    private Still still;
+
+    private final class Still extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private Hole hole = camera();
+
+        Still() {
+            super(service);
+        }
+
+        int high() {
+            return Math.round(hole.y() + 40 * dp);
+        }
+
+        void look() {
+            hole = camera();
+            windows.updateViewLayout(this, layer(high()));
+            invalidate();
+        }
+
+        @Override protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (getRootSurfaceControl() != null) getRootSurfaceControl().setTouchableRegion(new Region());
+        }
+
+        @Override protected void onDraw(Canvas c) {
+            c.translate(hole.x(), hole.y());
+            c.scale(dp, dp);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(2.7f);
+            paint.setColor(LILAC);
+            c.drawCircle(0, 0, hole.r() / dp + 3.5f, paint);
+        }
+    }
+
+    /** As wide as the screen and over the phone's own bar. */
+    private WindowManager.LayoutParams layer(int high) {
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, high,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
+        p.gravity = Gravity.TOP | Gravity.LEFT;
+        p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        p.setFitInsetsTypes(0);
+        p.setTitle("Relay ring");
+        return p;
     }
 
     // ---- What there is to show
@@ -268,7 +410,7 @@ final class Ring {
 
     /** Whether it is on the screen, or would be. */
     boolean visible() {
-        return isOn() && service.files.unlocked()
+        return isOn() && still == null && service.files.unlocked()
                 && service.getResources().getConfiguration().orientation != Configuration.ORIENTATION_LANDSCAPE;
     }
 
@@ -299,7 +441,7 @@ final class Ring {
             return;
         }
         onCard = now;
-        large = new Large(service, now, now instanceof Code ? 20_000 : 8000, this::shrunk);
+        large = new Large(service, camera(), now, now instanceof Code ? 20_000 : 8000, this::shrunk);
         large.show();
         update();
     }
@@ -1226,7 +1368,7 @@ final class Ring {
 
         /** On the left, unless there is not enough room for it and more on the right. */
         private boolean onRight() {
-            return bar != null && room != null && bar.x - room[0] < 60 * dp && room[1] - bar.x > bar.x - room[0];
+            return bar != null && !bar.away && room != null && bar.x - room[0] < 60 * dp && room[1] - bar.x > bar.x - room[0];
         }
 
         @Override int left() {
@@ -2224,7 +2366,7 @@ final class Ring {
 
         /** One of the two sides: how far out its end is, how fast it moves, and where it should be. */
         private final class Side {
-            float out, speed, to, end;
+            float out, speed, to, end, narrow = NARROW;
             boolean back;
 
             /** Where the end belongs for these contents. */
@@ -2249,8 +2391,14 @@ final class Ring {
                 return hit;
             }
 
+            /** Where its contents are: in the drop they stay in their place, and it opens around them. */
+            float at() {
+                return away ? to - closer : out;
+            }
+
             /** How well its contents can be seen. */
             float seen() {
+                if (away) return to == 0 ? 0 : Math.max(0, Math.min(1, (drop - 0.78f) / 0.2f)); // only once they fit into it
                 return to == 0 ? 0 : Math.max(0, Math.min(1, back ? (out / to - 0.45f) / 0.45f : (out / to - 0.6f) / 0.35f));
             }
         }
@@ -2260,7 +2408,8 @@ final class Ring {
         private final Path shape = new Path(), wave = new Path();
         /** The middle of the camera in pixels, and its radius. */
         private float x, y, hole;
-        private final float ring;
+        private float ring, width;
+        private boolean away;
         /** The black around the ring, which needs more room while the ring moves with the sound. */
         private float body, turns, small = 1;
         /** The words are on the left of the camera, and the sign on its right. */
@@ -2268,6 +2417,10 @@ final class Ring {
         /** How high each of the lines is, from 0 to 1. */
         private final float[] line = new float[7];
         private final Side a = new Side(), b = new Side();
+        /** Beside a camera in a corner: how far the drop is on its way to its place, from 0 to 1, and how fast it moves. */
+        private float drop, hurry;
+        /** The two ends of the drop, as if the camera were in it; how much closer its two sides are then; and its middle on the screen. */
+        private float from, until, closer, middle;
         /** What is drawn: the thing before, until it has gone back into the camera. */
         private Thing shown;
         /** What the ring showed before, while the new one goes around it; and how far that is, from 0 to 1. */
@@ -2292,8 +2445,6 @@ final class Ring {
         Bar() {
             super(service);
             findCamera();
-            ring = hole + 3.5f;
-            body = ring + 3.6f;
             shown = now;
             full = now == null ? 0 : now.part();
             text.setTypeface(Typeface.create("variable-title-medium", Typeface.NORMAL));
@@ -2302,32 +2453,34 @@ final class Ring {
             text.setColor(0xFFFFFFFF);
         }
 
+        /** Beside a camera in a corner there is no room, so what it shows goes to the free part of the phone's bar. */
         private void findCamera() {
-            Display d = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-            DisplayCutout cut = d.getCutout();
-            Path path = cut == null ? null : cut.getCutoutPath();
-            RectF r = new RectF();
-            if (path != null) path.computeBounds(r, true);
-            float screen = service.getResources().getDisplayMetrics().widthPixels;
-            // Without a camera in the middle of the top edge, there would be no room on its two sides.
-            if (r.isEmpty() || Math.abs(r.centerX() - screen / 2) > 24 * dp) r.set(screen / 2 - 14 * dp, 12 * dp, screen / 2 + 14 * dp, 40 * dp);
-            x = r.centerX();
-            y = r.centerY();
-            hole = Math.min(r.width(), r.height()) / 2 / dp;
+            Hole h = camera();
+            width = service.getResources().getDisplayMetrics().widthPixels;
+            x = h.x();
+            y = h.y();
+            hole = h.r() / dp;
+            ring = hole + 3.5f;
+            body = ring + 3.6f;
+            away = Math.min(x, width - x) < 110 * dp;
         }
 
-        /** As wide as the screen, but it takes touches only where there is something. */
+        /** It takes touches only where there is something. */
         WindowManager.LayoutParams place() {
-            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, Math.round(y + 28 * dp),
-                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
-                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                            | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, PixelFormat.TRANSLUCENT);
-            p.gravity = Gravity.TOP | Gravity.LEFT;
-            p.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-            p.setFitInsetsTypes(0);
-            p.setTitle("Relay ring");
-            return p;
+            return layer(Math.round(y + 28 * dp));
+        }
+
+        /** Another screen of a phone that folds, or another resolution. */
+        @Override protected void onConfigurationChanged(Configuration c) {
+            super.onConfigurationChanged(c);
+            float was = x, high = y;
+            findCamera();
+            if (was == x && high == y || !isAttachedToWindow()) return;
+            a.out = b.out = drop = 0;
+            room = service.barRoom();
+            windows.updateViewLayout(this, place());
+            touchable = null;
+            changed();
         }
 
         @Override protected void onAttachedToWindow() {
@@ -2386,7 +2539,12 @@ final class Ring {
                 left = Math.max(left, a.to + a.end + 6);
                 right = Math.max(right, b.to + b.end + 6);
             }
+            if (away) left = right = REACH;
             Region r = now == null ? new Region() : new Region(Math.round(x - left * dp), 0, Math.round(x + right * dp), Math.round(y + REACH * dp));
+            if (away && open && now != null && a.to + b.to > 0) {
+                float half = ((until - from) / 2 + 6) * dp;
+                r.op(Math.round(middle - half), 0, Math.round(middle + half), Math.round(y + REACH * dp), Region.Op.UNION);
+            }
             if (now != null && barThere && !asleep()) r.op(0, 0, 10_000, barHeight, Region.Op.UNION);
             if (getRootSurfaceControl() != null && !r.equals(touchable)) getRootSurfaceControl().setTouchableRegion(touchable = r);
             invalidate();
@@ -2408,6 +2566,10 @@ final class Ring {
         /** Makes room for what `shown` has on its two sides. */
         private void measure() {
             if (shown == null || shown != now) return;
+            if (away) {
+                apart();
+                return;
+            }
             if (shown.loose()) {
                 boolean sign = shown.sign() != 0;
                 // The words go where they fit, and get a little smaller where they do not.
@@ -2442,6 +2604,44 @@ final class Ring {
             }
         }
 
+        /** The same for the drop, which has no camera between its two sides. */
+        private void apart() {
+            turned = flipped = false;
+            // Without a way to ask, there is a clock on the left and some icons on the right.
+            float start = room != null ? room[0] : (x < width / 2 ? 110 : 80) * dp, stop = room != null ? room[1] : width - (x < width / 2 ? 90 : 120) * dp;
+            if (x < width / 2) start = Math.max(start, x + (body + 4) * dp);
+            else stop = Math.min(stop, x - (body + 4) * dp);
+            float free = (stop - start) / dp - 6;
+            small = 1;
+            for (int i = 0; i < 2; i++) { // again if the words have to get smaller
+                if (shown.loose()) {
+                    a.fit(0, false, shown.sign() != 0);
+                    b.fit(wide(shown.after()) * small, false, false);
+                } else {
+                    a.fit(wide(shown.before()) * small, shown.left() != 0, false);
+                    b.fit(wide(shown.after()) * small, shown.right() != 0 || shown.dances(), false);
+                }
+                if (shown.loose() && shown.sign() != 0) a.end = AROUND; // the sign needs some room in a round end
+                boolean words = shown.after() != null || shown.before() != null;
+                closer = words ? 20 : PLACE - 17;
+                from = a.to > 0 ? -a.to - a.end + closer : inner(b) - closer;
+                until = b.to > 0 ? b.to + b.end - closer : -inner(a) + closer;
+                float letters = wide(shown.before()) + wide(shown.after());
+                if (until - from <= free || letters == 0) break;
+                small = Math.max(0.75f, 1 - (until - from - free) / letters);
+            }
+            // What stays there must not cover an icon.
+            if (stays(shown) && until - from > free + 1) a.to = b.to = 0;
+            float half = (until - from) / 2 * dp;
+            middle = Math.max(start + 3 * dp + half, Math.min(stop - 3 * dp - half, width / 2));
+            if (2 * half > free * dp) middle = (start + stop) / 2;
+        }
+
+        /** Where the contents of a side begin, with the black around them. */
+        private float inner(Side s) {
+            return s.to == PLACE || s.to == SIGN ? s.to - AROUND : WORDS - 8;
+        }
+
         // ---- Drawing
 
         @Override protected void onDraw(Canvas c) {
@@ -2463,7 +2663,7 @@ final class Ring {
             }
             measure();
             boolean same = shown == now, out = open && same && !gone && shown.ready();
-            boolean hit = settle(a, out ? a.to : 0, dt) | settle(b, out ? b.to : 0, dt);
+            boolean hit = away ? go(out && a.to + b.to > 0, dt) : settle(a, out ? a.to : 0, dt) | settle(b, out ? b.to : 0, dt);
             // The ring waits until both sides are nearly back.
             if (same && shown.born == 0 && !gone && large == null) shown.born = SystemClock.uptimeMillis();
             float goal = now != null && !gone && large == null && !asleep() ? 1 : a.out + b.out > 3 ? there : 0;
@@ -2493,7 +2693,7 @@ final class Ring {
             }
             if (!sounds && !(onCard instanceof Music)) sound.stop();
 
-            boolean moving = a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || old != null || calm != null && calm[0] > 0.01f || full != part || sounds && dancing();
+            boolean moving = away && (drop != (out && a.to + b.to > 0 ? 1 : 0)) || a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || old != null || calm != null && calm[0] > 0.01f || full != part || sounds && dancing();
             if (moving || there > 0 && shown.next() == 1) postInvalidateOnAnimation();
             else if (there > 0) postInvalidateDelayed(shown.next());
         }
@@ -2548,6 +2748,28 @@ final class Ring {
             return false;
         }
 
+        /** The drop leaves the camera and comes back into it. Its two sides come out of it on the way. */
+        private boolean go(boolean out, float dt) {
+            float goal = out ? 1 : 0, fast = hurry, was = drop;
+            if (dt > 1) {
+                drop = goal;
+                hurry = 0;
+            } else for (int i = 0; i < 4; i++) {
+                hurry += ((goal - drop) * 170 - hurry * (out ? 21 : 26)) * dt / 4;
+                drop += hurry * dt / 4;
+            }
+            if (drop < 0 || Math.abs(goal - drop) < 0.001f && Math.abs(hurry) < 0.02f) {
+                drop = drop < 0 ? 0 : goal;
+                hurry = 0;
+            }
+            for (Side s : new Side[] {a, b}) {
+                s.back = !out;
+                s.speed = 0;
+                s.out = s.to * Math.min(1, drop);
+            }
+            return !out && was > 0 && drop == 0 && fast < -0.3f;
+        }
+
         private static float near(float goal, float v) {
             return Math.abs(goal - v) < 0.01f ? goal : v;
         }
@@ -2560,14 +2782,22 @@ final class Ring {
                 size *= back < 0 ? 1 + 0.2f * (float) Math.sin(gulp / 0.35f * Math.PI / 2) : 1.2f + (0.7f * hole / body - 1.2f) * back * back * back;
             }
             shape.rewind();
-            half(a, b, 1);
-            half(b, a, -1);
+            if (away) neck();
+            else {
+                half(a, b, 1);
+                half(b, a, -1);
+            }
             shape.close();
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xFF000000);
             c.save();
             c.scale(size, size);
             c.drawPath(shape, paint);
+            if (away) {
+                c.save();
+                c.scale(1 / size, 1 / size);
+                drop(c);
+            }
             if (shown.loose()) {
                 Side sign = turned ? b : a, words = turned ? a : b;
                 if (shown.sign() != 0 && sign.seen() > 0) {
@@ -2576,7 +2806,7 @@ final class Ring {
                     d.setAlpha(Math.round(255 * sign.seen()));
                     d.setBounds(-85, -85, 85, 85);
                     c.save();
-                    c.translate((turned ? 1 : -1) * (sign.out - 0.5f), 0);
+                    c.translate((turned ? 1 : -1) * (sign.at() - 0.5f), 0);
                     c.scale(0.1f, 0.1f);
                     d.draw(c);
                     c.restore();
@@ -2587,6 +2817,7 @@ final class Ring {
                 if (b.seen() > 0) side(c, b, shown.after(), right(), 1, 2);
                 if (b.seen() > 0 && shown.dances()) lines(c, b, dt);
             }
+            if (away) c.restore();
 
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
@@ -2648,6 +2879,31 @@ final class Ring {
             return wave;
         }
 
+        /** The black around the ring, and a neck to the drop while that is close. */
+        private void neck() {
+            Side to = new Side(), none = new Side();
+            float far = Math.abs((middle - x) / dp * drop);
+            none.end = to.end = NARROW;
+            to.narrow = 0.5f; // it gets thinner until it breaks
+            if (far > 0 && far < reach(body, to.narrow) + reach(AROUND, to.narrow)) {
+                to.end = AROUND;
+                to.out = far;
+            }
+            half(middle < x ? to : none, middle < x ? none : to, 1);
+            half(middle < x ? none : to, middle < x ? to : none, -1);
+        }
+
+        /** It is round on its way, and as wide as what it has to show once it is nearly there. Everything after this is drawn in it. */
+        private void drop(Canvas c) {
+            float half = AROUND + ((until - from) / 2 - AROUND) * Math.max(0, Math.min(1, (drop - 0.35f) / 0.45f));
+            c.translate((middle - x) / dp * drop, 0);
+            if (drop > 0) c.drawRoundRect(-half, -AROUND, half, AROUND, AROUND, AROUND, paint);
+            slice.rewind();
+            slice.addRoundRect(-half, -AROUND, half, AROUND, AROUND, AROUND, Path.Direction.CW);
+            c.clipPath(slice);
+            c.translate(-(from + until) / 2, 0);
+        }
+
         /**
          * Half of the black shape, clockwise: from the camera along a curve into the narrow part, around the end, and
          * back. `way` is 1 for the left side and -1 for the right one, which is the same turned around.
@@ -2675,7 +2931,7 @@ final class Ring {
 
         /** Half the height of the narrow part, the radius of the end, and how much of the way the two curves take. */
         private float[] curves(Side s) {
-            float h = NARROW, r = s.end;
+            float h = s.narrow, r = s.end;
             if (s.out < reach(body, r)) {
                 // Not far enough out for a narrow part: a round end that grows out of the camera.
                 h = r = (float) Math.sqrt((body + CURVE) * (body + CURVE) - s.out * s.out) - CURVE;
@@ -2716,7 +2972,7 @@ final class Ring {
             for (int i = 0; i < line.length; i++) {
                 // Each takes a little of the ones beside it, so that they move like one wave.
                 float high = 0.6f * line[i] + 0.2f * (line[Math.max(0, i - 1)] + line[Math.min(6, i + 1)]);
-                float half = size * (SHORT + (LONG - SHORT) * high - THICK) / 2, at = s.out + (i - 3) * NEXT * size;
+                float half = size * (SHORT + (LONG - SHORT) * high - THICK) / 2, at = s.at() + (i - 3) * NEXT * size;
                 c.drawLine(at, -half, at, half, paint);
             }
         }
@@ -2727,11 +2983,11 @@ final class Ring {
                 text.setTextSize(15 * small);
                 text.setAlpha(alpha);
                 text.setTextAlign(way < 0 ? Paint.Align.RIGHT : Paint.Align.LEFT);
-                c.drawText(words, way * (WORDS + (s.out - s.to) * 0.6f), -(text.ascent() + text.descent()) / 2, text);
+                c.drawText(words, way * (WORDS - (away ? closer : (s.to - s.out) * 0.6f)), -(text.ascent() + text.descent()) / 2, text);
                 text.setTextSize(15);
             }
             if (icon == 0) return;
-            float at = way * s.out;
+            float at = way * s.at();
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(shown.color());
             paint.setAlpha(alpha);
@@ -2776,7 +3032,11 @@ final class Ring {
                 downY = e.getRawY();
                 moved = pulled = false;
                 float at = (e.getX() - x) / dp;
-                pressed = !open || shown != now ? 0 : at < -22 && at > -a.to - a.end - 6 && left() != 0 ? flipped ? 2 : 1 : at > 22 && at < b.to + b.end + 6 && right() != 0 ? 2 : 0;
+                if (away) {
+                    float in = (e.getX() - middle) / dp + (from + until) / 2;
+                    pressed = !open || shown != now || in < from - 6 || in > until + 6 ? 0
+                            : left() != 0 && Math.abs(in + a.to - closer) < 22 ? 1 : right() != 0 && Math.abs(in - b.to + closer) < 22 ? 2 : 0;
+                } else pressed = !open || shown != now ? 0 : at < -22 && at > -a.to - a.end - 6 && left() != 0 ? flipped ? 2 : 1 : at > 22 && at < b.to + b.end + 6 && right() != 0 ? 2 : 0;
                 onCamera = pressed == 0 && Math.abs(at) <= REACH;
                 if (open) main.removeCallbacks(shut);
                 if (onCamera) postDelayed(held, 500);
@@ -2822,6 +3082,7 @@ final class Ring {
             if (button == 0 && !onCamera) return;
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
             // The side of the button gives way, and springs back.
+            if (away && button != 0) hurry -= 1.4f;
             if (button == 1) {
                 a.speed -= 230;
                 now.pressLeft();

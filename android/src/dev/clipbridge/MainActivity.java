@@ -27,6 +27,7 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.FrameLayout;
+import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -43,7 +44,7 @@ public class MainActivity extends Activity {
     /** Everything the screen depends on. */
     static final class State {
         boolean permitted, running, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound,
-                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves, ringRoutes, ringTorch, ringRides, ringPower, ringBuds, ringCopied;
+                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves, ringRoutes, ringTorch, ringRides, ringPower, ringBuds, ringCopied, ringMoved;
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -81,6 +82,7 @@ public class MainActivity extends Activity {
             s.ringPower = service.wants(Ring.POWER);
             s.ringBuds = service.wants(Ring.BUDS);
             s.ringCopied = service.wants(Ring.COPIED);
+            s.ringMoved = service.ring.movedByHand();
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -89,7 +91,7 @@ public class MainActivity extends Activity {
         @Override public String toString() {
             return permitted + " " + running + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
                     + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + copiesOut + copiesIn + mayRing
-                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + ringRoutes + ringTorch + ringRides + ringPower + ringBuds + ringCopied + " " + code + devices;
+                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + ringRoutes + ringTorch + ringRides + ringPower + ringBuds + ringCopied + ringMoved + " " + code + devices;
         }
     }
 
@@ -102,6 +104,8 @@ public class MainActivity extends Activity {
     /** The pages opened from the first one, the current one last. */
     private final ArrayList<String> path = new ArrayList<>();
     private String shown, screen, actionsShown;
+    /** How far down each page was, for when the user comes back to it. */
+    private final java.util.HashMap<String, Integer> places = new java.util.HashMap<>();
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
     private boolean permissionRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
@@ -147,6 +151,7 @@ public class MainActivity extends Activity {
         resumed = false;
         ClipService.onChange = () -> {};
         ClipService.pairingScreenOpen = false;
+        if (ClipService.instance != null) ClipService.instance.ring.align(false);
         super.onPause();
     }
 
@@ -176,6 +181,7 @@ public class MainActivity extends Activity {
         State s = State.read(this);
         boolean pairing = s.permitted && s.running && s.bluetoothOn && s.code == null && (!s.paired || place().equals("pair"));
         ClipService.pairingScreenOpen = pairing && resumed;
+        if (ClipService.instance != null) ClipService.instance.ring.align(resumed && s.code == null && s.ring && place().equals("align"));
         String now = s + " " + path + permissionRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
         if (now.equals(shown)) return;
         shown = now;
@@ -189,6 +195,10 @@ public class MainActivity extends Activity {
             open("pair", path.size(), () -> showPairAgain(s), pairAgainRows(s));
         } else if (s.permitted && s.running && s.paired) {
             if (resumed && !pairing) Notices.prepare(this);
+            if (place.equals("align") && s.ring) {
+                open("align", path.size(), this::showAlign, List.of());
+                return;
+            }
             Group group = group(place, s);
             if (group != null) {
                 List<Ui.Row> rows = group.rows();
@@ -216,6 +226,8 @@ public class MainActivity extends Activity {
         int scrolled = scroll == null ? 0 : scroll.getScrollY();
         ScrollView old = scroll;
         boolean forward = newDepth >= depth;
+        if (screen != null) places.put(screen, scrolled);
+        Integer before = forward ? null : places.get(name);
         screen = name;
         depth = newDepth;
         rowViews.clear();
@@ -241,6 +253,7 @@ public class MainActivity extends Activity {
             scroll.post(() -> scroll.scrollTo(0, scrolled));
             return;
         }
+        if (before != null) scroll.post(() -> scroll.scrollTo(0, before));
         float side = ui.dp(forward ? 64 : -64);
         old.animate().alpha(0).translationX(-side / 2).setDuration(120).setInterpolator(Ui.EASE).withEndAction(() -> stage.removeView(old));
         scroll.setAlpha(0);
@@ -483,7 +496,9 @@ public class MainActivity extends Activity {
                             if (s.sound) flip(v, Ring.MOVES, !s.ringMoves);
                             else if (soundRefused) openAppSettings();
                             else requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 6);
-                        }))));
+                        }))),
+                new Part("Place", List.of(row(R.drawable.ic_align, Ui.Hue.BLUE, "Align with the camera", s.ringMoved ? "Moved by you" : "Placed automatically")
+                        .enabled(s.ring).onClick(v -> go("align")))));
     }
 
     private Ui.Row shows(int icon, Ui.Hue hue, String title, String summary, State s, boolean on, String key) {
@@ -619,6 +634,55 @@ public class MainActivity extends Activity {
         if (matches) path.clear();
         else path.remove("guide");
         if (ClipService.instance != null) ClipService.instance.confirmCode(matches);
+    }
+
+    // ---- Aligning the ring by hand, for a phone that says something wrong about its camera
+
+    private void showAlign() {
+        header("Align with the camera", true);
+        intro("Relay puts the ring around the camera by itself. If it’s a little off on your phone, move it here until it sits evenly around the camera.");
+        GridLayout cross = new GridLayout(this);
+        cross.setColumnCount(3);
+        put(cross, R.drawable.ic_up, "Up", 0, 1, 0, -STEP, 0);
+        put(cross, R.drawable.ic_left, "Left", 1, 0, -STEP, 0, 0);
+        put(cross, R.drawable.ic_reset, "Back to where Relay found the camera", 1, 1, 0, 0, 0);
+        put(cross, R.drawable.ic_right, "Right", 1, 2, STEP, 0, 0);
+        put(cross, R.drawable.ic_down, "Down", 2, 1, 0, STEP, 0);
+        LinearLayout size = new LinearLayout(this);
+        size.setOrientation(LinearLayout.VERTICAL);
+        size.setGravity(Gravity.CENTER_HORIZONTAL);
+        size.addView(mover(R.drawable.ic_add, "Bigger", 0, 0, STEP), new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)));
+        TextView t = ui.text("Size", 14, "variable-body-medium", R.color.summary);
+        t.setPadding(0, ui.dp(10), 0, ui.dp(10));
+        size.addView(t, new LinearLayout.LayoutParams(-2, -2));
+        size.addView(mover(R.drawable.ic_minus, "Smaller", 0, 0, -STEP), new LinearLayout.LayoutParams(ui.dp(56), ui.dp(56)));
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER);
+        row.addView(cross);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMarginStart(ui.dp(40));
+        row.addView(size, p);
+        add(row, 32);
+        LinearLayout end = new LinearLayout(this);
+        end.setGravity(Gravity.CENTER);
+        end.addView(ui.button("Done", true, v -> goBack()));
+        add(end, 32);
+    }
+
+    /** In dp, which is about one pixel. */
+    private static final float STEP = 0.5f;
+
+    private void put(GridLayout in, int icon, String says, int row, int column, float right, float down, float larger) {
+        GridLayout.LayoutParams p = new GridLayout.LayoutParams(GridLayout.spec(row), GridLayout.spec(column));
+        p.width = p.height = ui.dp(56);
+        p.setMargins(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+        in.addView(mover(icon, says, right, down, larger), p);
+    }
+
+    private View mover(int icon, String says, float right, float down, float larger) {
+        return ui.roundButton(icon, says, () -> {
+            if (ClipService.instance != null) ClipService.instance.ring.moveBy(right, down, larger);
+        });
     }
 
     // ---- Page parts
