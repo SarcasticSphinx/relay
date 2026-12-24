@@ -6,6 +6,8 @@ import { SAID } from "./said";
 import still from "./still.jpg";
 
 const large = () => new URL("./large.mp4", import.meta.url).href, small = () => new URL("./small.mp4", import.meta.url).href;
+/** Where the sound begins to rise. At 0, browsers take the film for a silent one, let it start, and pause it as soon as it can be heard. */
+const QUIET = 0.01;
 const round = "btn btn-ink grid size-12 shrink-0 place-items-center";
 
 /**
@@ -41,7 +43,7 @@ export function Film() {
     stopped.current = false;
     if (v.paused) {
       mute(!loud.current);
-      v.volume = 0;
+      v.volume = QUIET;
     }
     try {
       await v.play();
@@ -69,7 +71,7 @@ export function Film() {
     const full = () => { v.controls = document.fullscreenElement === v; };
     const touched = (e: Event) => {
       if (!loud.current || !v.muted || v.paused || buttons.current!.contains(e.target as Node) || navigator.userActivation?.isActive === false) return;
-      v.volume = 0;
+      v.volume = QUIET;
       mute(false);
       setSound(true);
       fade(1);
