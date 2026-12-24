@@ -21,6 +21,7 @@ for everything new.
 
 ### Fixed
 - The phone sometimes said that a tiny file had failed although it had arrived.
+- A large file sent from the phone over Bluetooth sometimes didn’t arrive.
 
 ## 2.7 (2026-12-23)
 - Choose where files go in one window on the Mac, and send them to other people’s phones, too.

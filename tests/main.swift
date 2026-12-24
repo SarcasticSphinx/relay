@@ -302,6 +302,22 @@ v = visit(network: "air", port: airDoor)
 check("a phone without a shared network sends everything over Bluetooth", v.last == "OK" && v.contains("PLACE ") && arrived() && ended == true)
 check("with the same code on both screens", asked.first.map { "NCODE " + $0.code } == v.first && v.first!.count == 12)
 check("the Mac knows why there is no faster way, and leaves nothing behind", joined == ["1  "] && left == 1)
+do { // Several connections start at once, and the first bytes of a later one can be quicker.
+    let (listener, port) = Wire.listen()!
+    var pair: [Int32] = [-1, -1]; socketpair(AF_UNIX, SOCK_STREAM, 0, &pair)
+    let mux = Mux(Air(pair[1]))!; mux.lead(to: port)
+    let packets: [(UInt8, String)] = [(2, "two"), (1, "one"), (2, "!"), (5, "five"), (4, ""), (3, "three"), (3, ""), (3, "late"), (4, "late"), (6, "six")]
+    for (n, s) in packets { try! Wire.write(pair[0], Data([n, 0, UInt8(s.utf8.count)]) + Data(s.utf8)) }
+    var got: [String] = []
+    while true {
+        var p = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+        guard poll(&p, 1, 500) > 0 else { break }
+        let c = accept(listener, nil, nil); usleep(100_000); var b = [UInt8](repeating: 0, count: 99)
+        got.append(String(decoding: b[0..<max(0, recv(c, &b, 99, MSG_DONTWAIT))], as: UTF8.self)); close(c)
+    }
+    check("files' connections over Bluetooth may start in any order: \(got)", got.sorted() == ["five", "one", "six", "three", "two!"])
+    mux.close(); close(mux.talk); close(pair[0]); close(listener)
+}
 joined = []; v = visit(network: "airnet", port: airDoor)
 check("a phone's own network is used for the files", v.last == "OK" && v.contains("PLACE 127.0.0.1") && arrived() && joined == ["0 DIRECT-ab-Relay secret23"] && left == 2)
 v = visit(network: "airlost", says: "watch", port: airDoor)

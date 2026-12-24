@@ -11,8 +11,10 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Several connections over a single one that is not a network, such as a Bluetooth channel (see PROTOCOL.md): what a phone
@@ -28,6 +30,8 @@ final class Mux implements Closeable {
     private final Closeable channel;
     /** This side's ends, by number. */
     private final Map<Integer, Socket> open = new HashMap<>();
+    /** Those that have no number yet, because nothing has gone through them. */
+    private final Set<Socket> fresh = new HashSet<>();
     private int last;
     private boolean over;
     /** The first connection, for the talk. All others end with it. */
@@ -43,12 +47,8 @@ final class Mux implements Closeable {
 
     /** A connection for a file. It leads to where the Mac hands it out or takes it. Null when there is no way any more. */
     Socket open() throws IOException {
-        int n;
-        synchronized (this) {
-            if (over) return null;
-            n = last = last % 255 + 1;
-        }
-        return add(n);
+        if (isOver()) return null;
+        return add(-1);
     }
 
     private Socket add(int n) throws IOException {
@@ -74,7 +74,8 @@ final class Mux implements Closeable {
                 ours.close();
                 return theirs;
             }
-            open.put(n, ours);
+            if (n < 0) fresh.add(ours);
+            else open.put(n, ours);
         }
         Socket s = ours;
         thread(() -> write(n, s));
@@ -87,8 +88,26 @@ final class Mux implements Closeable {
         b[0] = (byte) n;
         try {
             InputStream from = s.getInputStream();
-            for (int length; (length = from.read(b, 3, PACKET)) > 0; ) send(b, length);
+            for (int length; (length = from.read(b, 3, PACKET)) > 0; ) {
+                if (n < 0) synchronized (out) {
+                    // The number comes with the first bytes, because the Mac expects the numbers in order.
+                    synchronized (this) {
+                        if (!fresh.remove(s)) break;
+                        n = last = last % 255 + 1;
+                        open.put(n, s);
+                    }
+                    b[0] = (byte) n;
+                    send(b, length);
+                } else send(b, length);
+            }
         } catch (IOException ignored) {
+        }
+        if (n < 0) {
+            synchronized (this) {
+                fresh.remove(s);
+            }
+            shut(s);
+            return;
         }
         boolean told;
         synchronized (this) {
@@ -148,7 +167,9 @@ final class Mux implements Closeable {
             if (over) return;
             over = true;
             all = new ArrayList<>(open.values());
+            all.addAll(fresh);
             open.clear();
+            fresh.clear();
         }
         shut(channel);
         // What has arrived can still be read.

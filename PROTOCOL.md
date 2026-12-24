@@ -156,4 +156,5 @@ a connection. Number 0 is the talk above, `RLY1` or `RLP1`, and ends all others 
    `11` above. The Mac joins it and answers `port (2) | addresses`, its own there, or none if there is no network or it could not join.
 
 With an address, the files go over that network. Without one, or once the address has not worked for 10 seconds, the phone opens a further
-connection on the channel for each one it needs, with the next number each time. The Mac leads it to the port it named, and to no other.
+connection on the channel for each one it needs, with the next number each time (after 255 comes 1). When several start at once, their first
+bytes may arrive in another order. The Mac leads them to the port it named, and to no other.

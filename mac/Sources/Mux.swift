@@ -20,6 +20,8 @@ final class Mux {
     /// This side's ends, by number.
     private var open: [UInt8: Int32] = [:]
     private var last: UInt8 = 0, over = false, port: UInt16?
+    /// Numbers before `last` that nothing has come from yet: when several start at once, a later one can be quicker.
+    private var late: Set<UInt8> = []
 
     init?(_ channel: ByteChannel) {
         var pair: [Int32] = [-1, -1]
@@ -80,18 +82,29 @@ final class Mux {
     private func deliver(_ n: UInt8, _ data: Data) {
         if data.isEmpty {
             // Held so that nobody closes it, and another one gets its number, in between.
-            return lock.withLock { if let c = open.removeValue(forKey: n) { shutdown(c, SHUT_WR) } }
+            return lock.withLock {
+                if let c = open.removeValue(forKey: n) { shutdown(c, SHUT_WR) } else { _ = isNew(n) }
+            }
         }
         guard let c = lock.withLock({ open[n] }) ?? join(n) else { return }
         try? Wire.write(c, data)
     }
 
+    /// True once for each connection. With the lock held.
+    private func isNew(_ n: UInt8) -> Bool {
+        guard n > 0 else { return false }
+        if late.remove(n) != nil { return true }
+        // The numbers go round, so one that is a little further on is new, and any other is old.
+        guard (1...16).contains((Int(n) - Int(last) + 255) % 255) else { return false }
+        while last % 255 + 1 != n { last = last % 255 + 1; late.insert(last) }
+        last = n
+        return true
+    }
+
     /// The phone's next connection for a file.
     private func join(_ n: UInt8) -> Int32? {
         guard let port = lock.withLock({ () -> UInt16? in
-            guard n == last % 255 + 1 else { return nil } // the rest of one that has ended
-            last = n
-            return port
+            isNew(n) ? port : nil // or the rest of one that has ended
         }) else { return nil }
         let c = socket(AF_INET, SOCK_STREAM, 0)
         guard c >= 0 else { return nil }
