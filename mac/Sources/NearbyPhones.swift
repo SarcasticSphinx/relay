@@ -179,6 +179,9 @@ final class RequestModel: ObservableObject {
 struct RequestView: View {
     @ObservedObject var model: RequestModel
     private var phone: String { model.request.phone }
+    private var step: Int {
+        switch model.phase { case .asking: 0; case .receiving: 1; case .done: 2; case .stopped: 3 }
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 14) {
@@ -219,6 +222,7 @@ struct RequestView: View {
                     HStack { Spacer(); Button("Done") { model.close() }.buttonStyle(.borderedProminent) }
                 }
             }
+            .appearing(step)
         }
         .fixedSize(horizontal: false, vertical: true)
         .buttonBorderShape(.capsule).controlSize(.large)

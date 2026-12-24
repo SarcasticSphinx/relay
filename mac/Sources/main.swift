@@ -54,12 +54,32 @@ struct PairingView: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .padding(EdgeInsets(top: 8, leading: 28, bottom: 24, trailing: 28))
+        .appearing(step)
         .frame(width: 400, height: 320)
     }
 
+    private var step: Int {
+        switch model.phase { case .waiting: 0; case .compare: 1; case .confirming: 2; case .done: 3 }
+    }
     private var phone: some View { Image(systemName: "smartphone").symbolRenderingMode(.monochrome).font(.system(size: 44, weight: .light)).foregroundStyle(.tint).padding(.bottom, 4).accessibilityHidden(true) }
     private func title(_ words: String) -> some View { Text(words).font(.title2.weight(.semibold)) }
     private func about(_ words: String) -> some View { Text(words).foregroundStyle(.secondary) }
+}
+
+extension View {
+    /// What a window says next glides in. The old words are gone at once, so the two never lie over each other.
+    func appearing(_ step: Int) -> some View { modifier(Appearing(step: step, shown: step)) }
+}
+
+private struct Appearing: ViewModifier {
+    let step: Int
+    @State var shown: Int
+    @Environment(\.accessibilityReduceMotion) private var still
+    func body(content: Content) -> some View {
+        content
+            .opacity(shown == step ? 1 : 0).offset(y: shown == step || still ? 0 : 8)
+            .onChange(of: step) { withAnimation(.easeOut(duration: 0.25)) { shown = step } }
+    }
 }
 
 /// Lengths and states only, never the copied text.

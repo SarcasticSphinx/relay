@@ -392,7 +392,7 @@ views.ask = {
         el("div.buttons", null, button("Hide", "close"), button("Cancel", "cancel"))],
       done: () => ["check", el("h2", null, `Received from ${s.phone}`), el("p.soft.cut", { title: s.detail }, s.detail),
         el("div.buttons", null, button("Show in folder", "reveal"), button("Done", "close", ".main"))],
-      stopped: () => ["info", el("h2", null, `The transfer from ${s.phone} stopped`), el("p.soft", null, s.detail), el("div.buttons", null, button("Done", "close"))],
+      stopped: () => ["info", el("h2", null, `The transfer from ${s.phone} stopped`), el("p.soft", null, s.detail), el("div.buttons", null, button("Done", "close", ".main"))],
     };
     const [name, ...rest] = parts[s.phase]();
     root.querySelector(".at").replaceChildren(icon(name, 24));
