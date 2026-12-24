@@ -428,6 +428,8 @@ final class Ring {
         } else if (!show) hide();
         if (bar != null && stays(now) && !open && !gone && large == null && covered == 0) open(true, 0);
         if (bar != null) bar.changed();
+        // Also when the phone was locked as the song began, or something else was there first.
+        if (introduces() && !main.hasCallbacks(introduce)) main.postDelayed(introduce, 1200);
     }
 
     /** Shows what there is on a card, which grows out of the camera. */
@@ -1010,16 +1012,18 @@ final class Ring {
                 }, m, m.starts() ? 8000 : 700);
             }
             update();
-            main.removeCallbacks(introduce);
-            if (music.on && !service.prefs().getBoolean("soundShown", false)) main.postDelayed(introduce, 1200);
         }
     }
 
     /** The first time a song plays, its card opens by itself, because nobody would know about the offer that comes with it. */
     private final Runnable introduce = this::introduce;
 
+    private boolean introduces() {
+        return music != null && now == music && music.on && large == null && !gone && visible() && !service.prefs().getBoolean("soundShown", false) && music.offer() != null;
+    }
+
     private void introduce() {
-        if (music == null || now != music || music.offer() == null || large != null || gone || !visible()) return;
+        if (!introduces()) return;
         service.prefs().edit().putBoolean("soundShown", true).apply();
         expand();
     }
@@ -1265,7 +1269,7 @@ final class Ring {
         /** Until the user has answered once. After that, there is the switch in Relay. */
         @Override public String[] offer() {
             if (!on() || Sound.permitted(service) || !service.wants(MOVES) || service.prefs().getBoolean("soundAsked", false)) return null;
-            return new String[] {"Move with the music", "Needs the microphone permission"};
+            return new String[] {"Move with the music", "See your song in the ring"};
         }
 
         @Override public void offer(boolean taken) {

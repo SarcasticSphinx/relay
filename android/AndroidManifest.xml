@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.relayapp"
-    android:versionCode="15" android:versionName="2.8.1">
+    android:versionCode="16" android:versionName="2.8.2">
     <uses-sdk android:minSdkVersion="34" android:targetSdkVersion="30" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
     <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
@@ -61,8 +61,9 @@
         </activity>
         <activity android:name=".OpenActivity" android:exported="false" android:theme="@style/Invisible"
             android:excludeFromRecents="true" android:taskAffinity="" />
-        <activity android:name=".SoundActivity" android:exported="false" android:theme="@style/Invisible"
-            android:excludeFromRecents="true" android:taskAffinity="" />
+        <activity android:name=".SoundActivity" android:exported="false" android:theme="@style/Sheet"
+            android:excludeFromRecents="true" android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale|uiMode|keyboard|keyboardHidden|navigation" />
         <provider android:name=".Pictures" android:authorities="dev.relayapp.pictures" android:exported="false"
             android:grantUriPermissions="true" />
         <service android:name=".ClipService" android:exported="false" android:label="Relay"

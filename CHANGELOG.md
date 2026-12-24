@@ -3,6 +3,16 @@
 What changed for the people who use Relay. All apps share one version number. Older versions work with newer ones, but update both sides
 for everything new.
 
+## 2.8.2 (2026-12-25)
+
+### Changed
+- “Fast without shared Wi-Fi” is on from the start in Relay from Google Play. Allowing Bluetooth covers it, so there is nothing else to
+  turn on.
+- “Move with the music” says why Android asks for the permission before it does.
+
+### Fixed
+- If the phone was locked when the first song began, the offer to move with the music did not appear.
+
 ## 2.8.1 (2026-12-25)
 
 ### Changed

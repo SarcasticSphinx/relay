@@ -110,7 +110,7 @@ public class MainActivity extends Activity {
     private final java.util.HashMap<String, Integer> places = new java.util.HashMap<>();
     private int depth;
     private android.graphics.Insets bars = android.graphics.Insets.NONE;
-    private boolean permissionRefused, noticesRefused, smsRefused, photosRefused, directRefused, resumed, soundRefused;
+    private boolean permissionRefused, noticesRefused, smsRefused, photosRefused, directRefused, directAsked, resumed, soundRefused;
     /** Shown while linking for WhatsApp codes, or when it failed. */
     private String whatsAppNote;
 
@@ -145,6 +145,11 @@ public class MainActivity extends Activity {
         if (ClipService.instance != null) {
             ClipService.instance.watchScreenshots();
             ClipService.instance.guests.opened();
+        }
+        // For those who allowed Bluetooth before the direct connection was part of it. Android gives the rest without a question.
+        if (Edition.play(this) && PhoneLink.permitted(this) && !Direct.permitted(this) && !directRefused && !directAsked) {
+            directAsked = true;
+            requestPermissions(Edition.nearby(this), 5);
         }
         show();
     }
@@ -831,7 +836,7 @@ public class MainActivity extends Activity {
 
     private void allowBluetooth() {
         if (permissionRefused) openAppSettings();
-        else requestPermissions(new String[] {Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.BLUETOOTH_ADVERTISE}, 1);
+        else requestPermissions(Edition.setup(this), 1);
     }
 
     private void askForNotices() {

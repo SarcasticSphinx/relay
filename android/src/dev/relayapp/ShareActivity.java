@@ -1,12 +1,7 @@
 package dev.relayapp;
 
-import android.animation.ValueAnimator;
-import android.app.Activity;
 import android.content.Intent;
 import android.database.Cursor;
-import android.graphics.Color;
-import android.graphics.drawable.ColorDrawable;
-import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -15,9 +10,7 @@ import android.os.SystemClock;
 import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
-import android.view.WindowInsets;
 import android.widget.FrameLayout;
-import android.window.OnBackInvokedDispatcher;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -32,28 +25,25 @@ import java.util.function.Consumer;
  * its clipboard, files in its Downloads, and a single photo in both; text goes straight to its clipboard. Another Mac gets
  * files, once its user has accepted them.
  */
-public class ShareActivity extends Activity implements Visit.Screen {
+public class ShareActivity extends SheetActivity implements Visit.Screen {
     private final Handler main = new Handler(Looper.getMainLooper());
     private ClipService service;
-    private Ui ui;
     private Nearby nearby;
     private List<Uri> uris;
     /** Null until they are open. */
     private List<Files.Item> items;
     private Consumer<List<Files.Item>> whenOpen;
-    private boolean handedOver, leaving, lookedLong;
+    private boolean handedOver, lookedLong;
     /** How long to look for the paired computer on the Wi-Fi, in ms, since when that goes on, and whether a file waits for it. */
     private static final long LOOK = 3000;
     private long nearbySince;
-    private boolean deciding;
+    private boolean deciding, asked;
     private Visit visit;
     /** The other Mac that was chosen. */
     private String chosen;
     /** From a target in Android's share sheet: a Mac to send to as soon as it is found. */
     private String wanted;
 
-    private FrameLayout root;
-    private LinearLayout sheet, page;
     private TextView summary, hint;
     private FrameLayout list;
     private String listed;
@@ -192,7 +182,15 @@ public class ShareActivity extends Activity implements Visit.Screen {
      * otherwise this goes on with the file by itself.
      */
     private boolean asksForDirect() {
-        if (Direct.permitted(this) || service.prefs().getBoolean("directAsked", false)) return false;
+        if (Direct.permitted(this)) return false;
+        if (Edition.play(this)) {
+            // Android has already asked for nearby devices, and gives the rest of them without another question.
+            if (asked) return false;
+            asked = true;
+            requestPermissions(Edition.nearby(this), 5);
+            return true;
+        }
+        if (service.prefs().getBoolean("directAsked", false)) return false;
         // The two may be on the same Wi-Fi and still not reach each other, as in some hotels.
         if (!service.prefs().getBoolean("directMissed", false)) {
             Boolean shares = sharesNetwork();
@@ -207,8 +205,8 @@ public class ShareActivity extends Activity implements Visit.Screen {
         }
         prepare();
         start("Send files faster?");
-        page.addView(ui.text("Relay can connect your phone and computer directly. " + (Edition.play(this) ? "Android will ask for permission to find nearby devices."
-                : "Android will ask for your location, which Relay never uses."), 16, "variable-body-large", R.color.summary));
+        page.addView(ui.text("Relay can connect your phone and computer directly. "
+                + "Android will ask for your location, which Relay never uses.", 16, "variable-body-large", R.color.summary));
         buttons("Not now", v -> {
             service.prefs().edit().putBoolean("directAsked", true).apply();
             toPaired();
@@ -297,86 +295,14 @@ public class ShareActivity extends Activity implements Visit.Screen {
         leave();
     }
 
-    // ---- The sheet
-
-    private void build() {
-        getWindow().setDecorFitsSystemWindows(false);
-        // Android no longer calls onBackPressed in apps made for its newest version.
-        if (Edition.play(this)) getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
-        root = new FrameLayout(this);
-        root.setBackground(new ColorDrawable(Color.BLACK));
-        root.getBackground().setAlpha(0);
-        root.setOnClickListener(v -> leave());
-        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        sheet = new LinearLayout(this);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setClickable(true); // a tap here doesn't close it
-        GradientDrawable back = new GradientDrawable();
-        float r = ui.dp(28);
-        back.setColor(ui.color(R.color.page));
-        back.setCornerRadii(new float[] {r, r, r, r, 0, 0, 0, 0});
-        sheet.setBackground(back);
-        page = new LinearLayout(this);
-        page.setOrientation(LinearLayout.VERTICAL);
-        sheet.addView(page, new LinearLayout.LayoutParams(-1, -2));
-        FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        p.width = Math.min(getResources().getDisplayMetrics().widthPixels, ui.dp(560));
-        root.addView(sheet, p);
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            android.graphics.Insets bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            sheet.setPadding(ui.dp(16), ui.dp(24), ui.dp(16), ui.dp(20) + bars.bottom);
-            p.topMargin = bars.top + ui.dp(40);
-            sheet.setLayoutParams(p);
-            return insets;
-        });
-        setContentView(root);
-        sheet.setVisibility(View.INVISIBLE);
-        sheet.post(() -> {
-            sheet.setVisibility(View.VISIBLE);
-            sheet.setTranslationY(sheet.getHeight());
-            sheet.animate().translationY(0).setDuration(450).setInterpolator(Ui.EASE);
-            dim(0, 110, 300);
-        });
-    }
-
-    private void dim(int from, int to, long ms) {
-        ValueAnimator a = ValueAnimator.ofInt(from, to);
-        a.setDuration(ms);
-        a.addUpdateListener(v -> root.getBackground().setAlpha((int) v.getAnimatedValue()));
-        a.start();
-    }
-
-    /** Slides away and closes. */
-    private void leave() {
-        if (leaving) return;
-        leaving = true;
+    @Override void onLeave() {
         if (visit != null) visit.cancel();
-        if (root == null) {
-            finish();
-            return;
-        }
-        dim(root.getBackground().getAlpha(), 0, 200);
-        sheet.animate().translationY(sheet.getHeight()).setDuration(220).setInterpolator(new android.view.animation.AccelerateInterpolator()).withEndAction(this::finish);
     }
 
-    @Override public void onBackPressed() {
-        if (root == null) super.onBackPressed();
-        else leave();
-    }
-
-    /** An empty page with a title. */
-    private void start(String title) {
+    @Override void start(String title) {
         list = null;
         summary = hint = null;
-        page.removeAllViews();
-        TextView t = ui.title(title);
-        t.setPadding(ui.dp(8), 0, ui.dp(8), ui.dp(8));
-        page.addView(t);
-        if (sheet.isLaidOut()) {
-            page.setAlpha(0);
-            page.animate().alpha(1).setDuration(250).setInterpolator(Ui.EASE);
-        }
-        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        super.start(title);
     }
 
     private void showWaiting(String title, String detail) {
@@ -389,24 +315,6 @@ public class ShareActivity extends Activity implements Visit.Screen {
         p.setMargins(ui.dp(8), ui.dp(16), ui.dp(8), 0);
         page.addView(bar, p);
         buttons("Cancel", v -> leave(), null, null);
-    }
-
-    private void buttons(String left, View.OnClickListener onLeft, String right, View.OnClickListener onRight) {
-        for (int i = 1; i < page.getChildCount(); i++) {
-            View v = page.getChildAt(i);
-            if (v instanceof TextView) v.setPadding(ui.dp(8), v.getPaddingTop(), ui.dp(8), v.getPaddingBottom());
-        }
-        LinearLayout row = new LinearLayout(this);
-        row.setGravity(Gravity.END);
-        row.addView(ui.button(left, false, onLeft));
-        if (right != null) {
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
-            p.setMarginStart(ui.dp(8));
-            row.addView(ui.button(right, true, onRight), p);
-        }
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-        p.topMargin = ui.dp(24);
-        page.addView(row, p);
     }
 
     private void showList() {
