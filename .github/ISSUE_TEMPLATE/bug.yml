@@ -1,0 +1,37 @@
+name: Something doesn’t work
+description: Tell us what went wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Please leave out private things, such as login codes, messages or names of devices. For security problems, use “Report a vulnerability” instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it, too?
+      placeholder: |
+        1. Copy a link on the phone
+        2. …
+  - type: dropdown
+    id: computer
+    attributes:
+      label: Computer
+      options: [Mac, Windows PC, It’s only about the phone]
+    validations: { required: true }
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      placeholder: Relay 2.8, macOS 15 or Windows 11, Android 16
+    validations: { required: true }
+  - type: input
+    id: phone
+    attributes:
+      label: Phone model
+      placeholder: Pixel 8a
+    validations: { required: true }

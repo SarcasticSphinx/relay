@@ -1,0 +1,63 @@
+name: Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac-android:
+    name: Mac and Android
+    runs-on: macos-26
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Versions agree
+        run: tests/versions.sh
+      - name: Tests
+        run: tests/run.sh
+      - name: Android app
+        run: |
+          sdk=${ANDROID_HOME:-$HOME/Library/Android/sdk}
+          yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0" > /dev/null
+          mkdir -p android-sdk
+          ln -s "$sdk/platforms/android-36" android-sdk/platform
+          ln -s "$sdk/build-tools/36.0.0" android-sdk/build-tools
+          android/build.sh
+      - name: Mac app
+        run: mac/build.sh
+
+  windows:
+    name: Windows
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: windows/go.mod, cache-dependency-path: windows/go.sum }
+      - name: Tests
+        shell: powershell
+        run: .\windows\test.ps1
+      - name: Installer
+        shell: powershell
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis --yes --no-progress }
+          .\windows\build.ps1
+          if (-not (Test-Path 'windows\build\Relay for Windows.exe')) { throw 'There is no installer' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: windows/build/Relay for Windows.exe
+          if-no-files-found: error

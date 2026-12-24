@@ -1,11 +1,25 @@
 # Relay
 
-Copy on your Mac and paste on your Android phone, or the other way around. Relay runs quietly on both and connects them directly, without
-an account or a server.
+[![Tests](https://github.com/SarcasticSphinx/relay/actions/workflows/tests.yml/badge.svg)](https://github.com/SarcasticSphinx/relay/actions/workflows/tests.yml)
+[![Release](https://img.shields.io/github/v/release/SarcasticSphinx/relay)](https://github.com/SarcasticSphinx/relay/releases/latest)
+
+Copy on your computer and paste on your Android phone, or the other way around. Relay runs quietly on both and connects them directly, without
+an account or a server. It works with Macs and Windows PCs.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-dark.png">
+  <img src="docs/images/mac-light.png" width="380" alt="Relay’s window on the Mac: the connected phone with its battery level, and tiles for ringing it, Downloads, files, pictures and receiving">
+</picture>
+
+**[Download the latest version](https://github.com/SarcasticSphinx/relay/releases/latest)** ·
+[Specifications](docs/SPECIFICATIONS.md) · [Changelog](CHANGELOG.md) · [Protocol](PROTOCOL.md) · [Contributing](CONTRIBUTING.md) ·
+[Security](SECURITY.md)
+
+## What it does
 
 - **Clipboard:** text, over Bluetooth. In both directions, or only the one you choose in the Android app. Screenshots too, if
-  you turn that on: in the Android app for the phone’s, in Relay’s menu for the Mac’s.
-- **Files:** choose Share > Relay on either device, or drop a file on Relay’s menu bar icon, and pick where it goes. Your own devices
+  you turn that on: in the Android app for the phone’s, in Relay’s window for the computer’s.
+- **Files:** choose Share > Relay on either device, or drop a file on Relay’s window or menu bar icon, and pick where it goes. Your own devices
   have nothing to accept. Relay takes the fastest way there is: your Wi-Fi, a direct connection between the two when they share none, or
   Bluetooth. Files arrive in Downloads, and carry on by themselves if the connection drops.
 - **Other phones and Macs:** both lists also show other people’s devices with Relay nearby. Both compare a code, and the receiver
@@ -36,8 +50,7 @@ an account or a server.
     permission for that, but Relay never listens to the microphone.
 
 On Windows, Relay does the same from its icon at the right end of the taskbar: drop files on its window, or right-click them and choose Send
-with Relay (on Windows 11 under Show more options). A phone stays paired with one computer at a time, a Mac or a PC. The Android app
-calls either one a Mac. Phones that aren’t yours need the same Wi-Fi as the PC, because Windows has no way for apps to exchange files
+with Relay (on Windows 11 under Show more options). A phone stays paired with one computer at a time, a Mac or a PC. Phones that aren’t yours need the same Wi-Fi as the PC, because Windows has no way for apps to exchange files
 with them over Bluetooth alone; your own phone doesn’t need any.
 
 Everything is encrypted with keys that only the two devices have. [PROTOCOL.md](PROTOCOL.md) describes how.
@@ -67,6 +80,8 @@ You need Xcode’s command line tools, a JDK (17 or later) and Python 3. Put the
 This fills `Relay/` with the Mac app, the Android app and an illustrated setup guide as a PDF. The first build creates signing
 keys for both apps. Keep them, because updates must be signed with the same ones, and never publish them.
 
+`publish.sh` turns this into a draft release on GitHub; see [CONTRIBUTING.md](CONTRIBUTING.md#releasing).
+
 Run the tests, in which the Mac’s real protocol code talks to the phone’s:
 
 ```bash
@@ -94,3 +109,4 @@ On a Mac (`brew install go makensis`), run `windows/build.sh`; `release.sh` does
 - `windows-test/`: the first try-out of Bluetooth on Windows, which the app has replaced
 - `guide/`: the setup guide and the illustrations that all apps share
 - `tests/`: the tests
+- `docs/`: the specifications and pictures

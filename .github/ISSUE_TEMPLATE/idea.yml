@@ -1,0 +1,13 @@
+name: An idea
+description: Suggest something new or better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like to do?
+    validations: { required: true }
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it today?
