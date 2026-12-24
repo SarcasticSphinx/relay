@@ -31,7 +31,7 @@ Utility. No to violence, sexuality, language, drugs and gambling. Users can send
 - Does it collect or share personal or sensitive data through it? Answer **yes** and choose what fits copied text, because it goes to the user’s own computer. The screen in the app says so as well.
 > Relay connects a phone and the user’s own computer. The AccessibilityService API is used to (1) notice when the user copies text, so that it can be pasted on the paired computer; (2) show Relay’s own controls over other apps: a ring around the front camera, cards for files, and a screen to stop the phone ringing; (3) see where the status bar icons are and which app is in front, so that the ring covers nothing; and (4) type a login code into an empty field after the user taps a button. Copied text goes only to the computer the user paired, end-to-end encrypted. Nothing else that is seen on the screen is stored or sent. The service never acts by itself beyond these fixed rules.
 
-**The video** (`videos/accessibility.mp4`, for YouTube, unlisted) shows, in one go:
+**The video** (`videos/accessibility.mp4`; both videos go to Google Drive, “Anyone with the link”, Viewer) shows, in one go:
 1. Open Relay for the first time and allow nearby devices.
 2. Tap Open Accessibility. Show all of "What Relay can see".
 3. Tap Not now, to show that nothing is turned on.
@@ -42,7 +42,7 @@ Utility. No to violence, sexuality, language, drugs and gambling. Users can send
 ## Foreground service: connected device
 > While a file goes between the phone and the computer the user paired, or one nearby that the user accepted, a notification shows the progress and a Cancel button. Without it, Android could cut the transfer off when the screen turns off. The user starts every transfer. The service ends with it.
 
-The video (`videos/connected-device.mp4`): send a file from the computer, show the notification with its progress, turn the screen off and on, and show the file in Downloads.
+The video (`videos/connected-device.mp4`): open Relay for the first time, allow nearby devices and pair with the computer in the app, as Google asks; then send a file from the computer, show the notification with its progress, turn the screen off and on, and show the file in Downloads.
 
 ## The rest
 Not a government, news, health or financial app. No advertising ID.
