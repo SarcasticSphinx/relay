@@ -5,15 +5,16 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
+import android.os.Build;
 import android.util.Log;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import org.json.JSONException;
@@ -49,6 +50,9 @@ final class Nearby {
     private final Runnable onChange;
     private final Map<String, Mac> found = new HashMap<>();
     private final Map<String, NsdManager.ServiceInfoCallback> watched = new HashMap<>();
+    /** Before Android 14, addresses are asked for one at a time. */
+    private final ArrayDeque<NsdServiceInfo> unresolved = new ArrayDeque<>();
+    private boolean resolving;
     private NsdManager.DiscoveryListener discovery;
     /** Over Bluetooth, by id. */
     private final Map<String, Mac> heard = new HashMap<>();
@@ -95,7 +99,8 @@ final class Nearby {
         } catch (IllegalArgumentException ignored) { // it never started
         }
         discovery = null;
-        for (String name : new ArrayList<>(watched.keySet())) unwatch(name);
+        unresolved.clear();
+        if (Build.VERSION.SDK_INT >= 34) for (String name : new ArrayList<>(watched.keySet())) unwatch(name);
     }
 
     /** By name. */
@@ -112,6 +117,11 @@ final class Nearby {
 
     /** A service has a name first; its address follows, and may change. */
     private void watch(NsdServiceInfo s) {
+        if (Build.VERSION.SDK_INT < 34) {
+            unresolved.add(s);
+            resolve();
+            return;
+        }
         String name = s.getServiceName();
         if (watched.containsKey(name)) return;
         NsdManager.ServiceInfoCallback callback = new NsdManager.ServiceInfoCallback() {
@@ -121,11 +131,7 @@ final class Nearby {
 
             @Override public void onServiceUpdated(NsdServiceInfo now) {
                 if (discovery == null) return;
-                String[] addresses = now.getHostAddresses().stream().filter(a -> a instanceof Inet4Address).map(InetAddress::getHostAddress).toArray(String[]::new);
-                String id = attribute(now, "id");
-                if (addresses.length == 0 || id == null || !id.matches("[0-9a-f]{16}")) return;
-                found.put(name, new Mac(id, NearbySession.clean(name), attribute(now, "p"), addresses, now.getPort(), null, 0));
-                onChange.run();
+                found(name, now, now.getHostAddresses());
             }
 
             @Override public void onServiceLost() {
@@ -138,8 +144,39 @@ final class Nearby {
         nsd.registerServiceInfoCallback(s, context.getMainExecutor(), callback);
     }
 
+    private void found(String name, NsdServiceInfo s, List<InetAddress> at) {
+        String[] addresses = at.stream().filter(a -> a instanceof Inet4Address).map(InetAddress::getHostAddress).toArray(String[]::new);
+        String id = attribute(s, "id");
+        if (addresses.length == 0 || id == null || !id.matches("[0-9a-f]{16}")) return;
+        found.put(name, new Mac(id, NearbySession.clean(name), attribute(s, "p"), addresses, s.getPort(), null, 0));
+        onChange.run();
+    }
+
+    /** Android 13 answers only one question at a time, and only once. */
+    @SuppressWarnings("deprecation")
+    private void resolve() {
+        if (resolving || discovery == null || unresolved.isEmpty()) return;
+        NsdServiceInfo s = unresolved.remove();
+        NsdManager.DiscoveryListener during = discovery;
+        resolving = true;
+        nsd.resolveService(s, context.getMainExecutor(), new NsdManager.ResolveListener() {
+            @Override public void onServiceResolved(NsdServiceInfo now) {
+                resolving = false;
+                if (discovery == during && now.getHost() != null) found(s.getServiceName(), now, List.of(now.getHost()));
+                resolve();
+            }
+
+            @Override public void onResolveFailed(NsdServiceInfo now, int error) {
+                resolving = false;
+                Log.w(PhoneLink.TAG, "the address of a Mac: " + error);
+                resolve();
+            }
+        });
+    }
+
     private void forget(String name) {
-        unwatch(name);
+        unresolved.removeIf(s -> s.getServiceName().equals(name));
+        if (Build.VERSION.SDK_INT >= 34) unwatch(name);
         if (found.remove(name) != null) onChange.run();
     }
 
@@ -169,7 +206,7 @@ final class Nearby {
 
     private static String tag(String what, byte[] key) {
         try {
-            return HexFormat.of().formatHex(Arrays.copyOf(Crypto.sha256(what.getBytes(StandardCharsets.UTF_8), key), 8));
+            return Crypto.hex(Arrays.copyOf(Crypto.sha256(what.getBytes(StandardCharsets.UTF_8), key), 8));
         } catch (GeneralSecurityException e) {
             return "";
         }
@@ -197,7 +234,7 @@ final class Nearby {
             JSONObject o = new JSONObject(prefs.getString(list, "{}"));
             for (String id : (Iterable<String>) o::keys) {
                 JSONObject m = o.getJSONObject(id);
-                all.add(new Kept(id, m.getString("name"), HexFormat.of().parseHex(m.getString("key"))));
+                all.add(new Kept(id, m.getString("name"), Crypto.unhex(m.getString("key"))));
             }
         } catch (JSONException | IllegalArgumentException e) {
             Log.w(PhoneLink.TAG, "kept Macs: " + e.getClass().getSimpleName());
@@ -214,8 +251,8 @@ final class Nearby {
     static synchronized void keep(SharedPreferences prefs, String list, String id, String name, byte[] key) {
         try {
             JSONObject o = new JSONObject();
-            for (Kept k : kept(prefs, list)) if (!k.id.equals(id)) o.put(k.id, new JSONObject().put("name", k.name).put("key", HexFormat.of().formatHex(k.key)));
-            if (key != null) o.put(id, new JSONObject().put("name", name).put("key", HexFormat.of().formatHex(key)));
+            for (Kept k : kept(prefs, list)) if (!k.id.equals(id)) o.put(k.id, new JSONObject().put("name", k.name).put("key", Crypto.hex(k.key)));
+            if (key != null) o.put(id, new JSONObject().put("name", name).put("key", Crypto.hex(key)));
             prefs.edit().putString(list, o.toString()).apply();
         } catch (JSONException e) {
             throw new IllegalStateException(e);

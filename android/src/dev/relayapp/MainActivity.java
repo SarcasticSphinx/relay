@@ -16,6 +16,7 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelUuid;
 import android.provider.Settings;
@@ -563,7 +564,7 @@ public class MainActivity extends Activity {
     }
 
     private static void tick(View v, boolean on) {
-        v.performHapticFeedback(on ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.TOGGLE_OFF);
+        v.performHapticFeedback(Build.VERSION.SDK_INT < 34 ? HapticFeedbackConstants.CLOCK_TICK : on ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.TOGGLE_OFF);
     }
 
     private void showSetup(State s) {

@@ -13,7 +13,6 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.security.GeneralSecurityException;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -189,7 +188,7 @@ final class Guests {
     private String ownId() {
         SharedPreferences p = service.prefs();
         String id = p.getString("nearbyId", null);
-        if (id == null) p.edit().putString("nearbyId", id = HexFormat.of().formatHex(Crypto.random(8))).apply();
+        if (id == null) p.edit().putString("nearbyId", id = Crypto.hex(Crypto.random(8))).apply();
         return id;
     }
 
@@ -227,7 +226,7 @@ final class Guests {
         GuestWire w = null;
         try {
             SharedPreferences prefs = service.prefs();
-            w = new GuestWire(s, id -> Nearby.keptKey(prefs, Nearby.SENDERS, HexFormat.of().formatHex(id)));
+            w = new GuestWire(s, id -> Nearby.keptKey(prefs, Nearby.SENDERS, Crypto.hex(id)));
             GuestWire mac = w;
             int answer = !Files.hasRoom(w.size) ? NearbySession.FULL : w.code != null ? ask(w, from)
                     : onMain(() -> !service.files.unlocked() ? NearbySession.LOCKED : service.files.expect(mac) ? NearbySession.ACCEPT : NearbySession.BUSY);
@@ -236,7 +235,7 @@ final class Guests {
             w.answer(answer);
             if (answer > NearbySession.ALWAYS) return false;
             List<NearbySession.Item> files = w.files(air == null ? null : service.direct::forVisitor);
-            if (answer == NearbySession.ALWAYS) Nearby.keep(prefs, Nearby.SENDERS, HexFormat.of().formatHex(NearbySession.id(w.keep)), w.mac, w.keep);
+            if (answer == NearbySession.ALWAYS) Nearby.keep(prefs, Nearby.SENDERS, Crypto.hex(NearbySession.id(w.keep)), w.mac, w.keep);
             main.post(() -> service.files.receive(mac, files, air == null ? new String[] {from} : mac.addresses, air));
             return true;
         } catch (IOException | GeneralSecurityException | RuntimeException e) {

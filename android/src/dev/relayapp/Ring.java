@@ -1234,8 +1234,7 @@ final class Ring {
             if (playing == null) playing = player.getSessionActivity();
             if (playing == null) return;
             try {
-                playing.send(service, 0, null, null, null, null, ActivityOptions.makeBasic()
-                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+                playing.send(service, 0, null, null, null, null, mayOpen());
             } catch (PendingIntent.CanceledException e) {
                 Log.i(PhoneLink.TAG, "Spotify took its link back");
             }
@@ -1939,12 +1938,17 @@ final class Ring {
             PendingIntent i = notice.contentIntent;
             if (i == null) return;
             try {
-                i.send(service, 0, null, null, null, null, ActivityOptions.makeBasic()
-                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle());
+                i.send(service, 0, null, null, null, null, mayOpen());
             } catch (PendingIntent.CanceledException e) {
                 Log.i(PhoneLink.TAG, "the app took its link back");
             }
         }
+    }
+
+    /** Since Android 14, whoever follows a link has to say that it may open an app. */
+    private static android.os.Bundle mayOpen() {
+        return Build.VERSION.SDK_INT < 34 ? null : ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle();
     }
 
     private void route(StatusBarNotification posted) {

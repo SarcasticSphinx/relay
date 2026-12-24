@@ -123,7 +123,7 @@ final class Ui {
             x.post(new Runnable() {
                 @Override public void run() {
                     if (!x.isPressed() || !x.isAttachedToWindow()) return;
-                    x.performHapticFeedback(HapticFeedbackConstants.SEGMENT_FREQUENT_TICK);
+                    x.performHapticFeedback(android.os.Build.VERSION.SDK_INT < 34 ? HapticFeedbackConstants.CLOCK_TICK : HapticFeedbackConstants.SEGMENT_FREQUENT_TICK);
                     action.run();
                     x.postDelayed(this, 60);
                 }

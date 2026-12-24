@@ -95,7 +95,7 @@ record Copied(Kind kind, String title, String value) {
             Copied c = link(m.group().replaceAll("[.,;:!?)\\]}'’*।]+$", ""));
             if (c != null) return c;
         }
-        java.util.List<String> lines = text.lines().map(String::strip).filter(l -> !l.isEmpty()).toList();
+        java.util.List<String> lines = text.lines().map(String::strip).filter(l -> !l.isEmpty()).collect(java.util.stream.Collectors.toList());
         for (int i = 0; i < lines.size(); i++) {
             Copied best = address(lines.get(i));
             // It can go on over the next lines, as far as they are only about the place, or begin after “Address:”.
@@ -154,12 +154,19 @@ record Copied(Kind kind, String title, String value) {
         if (line.lines().count() > 1 || OTHER.matcher(n).find() || MORE.matcher(n).find()) return null;
         String words = TOWN.matcher(NEAR.matcher(n).replaceAll(" ")).replaceAll(" ");
         // A sentence has words that begin small.
-        if (SMALL.matcher(words).results().filter(w -> !USUAL.matcher(w.group()).matches()).count() > 1) return null;
+        if (all(SMALL, words).stream().filter(w -> !USUAL.matcher(w).matches()).count() > 1) return null;
         return adds(n, told) ? new Copied(Kind.ADDRESS, line, line) : null;
     }
 
     private static boolean known(String line) {
         return KNOWN_PART.matcher(plain(LoginCode.asciiDigits(one(line))).replace(", ", " ")).matches();
+    }
+
+    /** Everything in it that matches. Java's own Matcher.results came with Android 14. */
+    private static java.util.List<String> all(Pattern p, String s) {
+        java.util.List<String> all = new java.util.ArrayList<>();
+        for (Matcher m = p.matcher(s); m.find();) all.add(m.group());
+        return all;
     }
 
     private static String one(String s) {
@@ -169,14 +176,14 @@ record Copied(Kind kind, String title, String value) {
     /** Whether there is enough in it that only addresses have. */
     private static boolean adds(String n, boolean told) {
         boolean street = PLACE.matcher(n).find(), named = false, known = true;
-        int areas = (int) Math.min(2, NEAR.matcher(n).results().map(m -> m.group().toLowerCase(java.util.Locale.ROOT)).distinct().count()), town = TOWN.matcher(n).find() ? 1 : 0;
+        int areas = (int) Math.min(2, all(NEAR, n).stream().map(w -> w.toLowerCase(java.util.Locale.ROOT)).distinct().count()), town = TOWN.matcher(n).find() ? 1 : 0;
         String[] parts = n.split(", ?");
         for (int i = 0; i < parts.length; i++) {
             if (KNOWN_PART.matcher(parts[i].strip()).matches()) continue;
             known = false;
             named |= i > 0 && !PLACE.matcher(parts[i]).find() && NAME.matcher(parts[i].strip()).matches();
         }
-        int sum = (told ? 2 : 0) + (street ? 2 : 0) + (int) Math.min(2, INSIDE.matcher(n).results().count()) + areas + town + (POST.matcher(n).find() ? 1 : 0) + (named ? 1 : 0);
+        int sum = (told ? 2 : 0) + (street ? 2 : 0) + Math.min(2, all(INSIDE, n).size()) + areas + town + (POST.matcher(n).find() ? 1 : 0) + (named ? 1 : 0);
         return (areas + town > 0 || street && named) && sum >= (known ? 2 : 3);
     }
 

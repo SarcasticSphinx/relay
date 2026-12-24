@@ -18,7 +18,7 @@ cp ../guide/scenes.txt ../guide/steps.txt $OUT/assets/
 $BT/aapt2 compile --dir res -o $OUT/res.zip
 $BT/aapt2 link -A $OUT/assets -I $JAR --manifest $MANIFEST --java $OUT/gen -o $OUT/base.apk $OUT/res.zip
 javac -nowarn -Xlint:-options -source 17 -target 17 -classpath $JAR -d $OUT/classes src/dev/relayapp/*.java $OUT/gen/dev/relayapp/*.java
-$BT/d8 --release --min-api 34 --lib $JAR --output $OUT $OUT/classes/dev/relayapp/*.class
+$BT/d8 --release --min-api 33 --lib $JAR --output $OUT $OUT/classes/dev/relayapp/*.class
 (cd $OUT && zip -q -j base.apk classes.dex)
 $BT/zipalign -f 4 $OUT/base.apk $OUT/aligned.apk
 # relay.keystore says that an app is this Relay, on GitHub as on Google Play. upload.keystore only tells Google who sends it. Both are made

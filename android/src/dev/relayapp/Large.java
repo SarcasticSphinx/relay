@@ -380,7 +380,8 @@ final class Large extends FrameLayout {
             int now = Math.round(part * STEPS);
             if (moved && what == MotionEvent.ACTION_MOVE && now != step) {
                 step = now;
-                performHapticFeedback(now == 0 || now == STEPS ? android.view.HapticFeedbackConstants.VIRTUAL_KEY : android.view.HapticFeedbackConstants.SEGMENT_TICK);
+                performHapticFeedback(now == 0 || now == STEPS ? android.view.HapticFeedbackConstants.VIRTUAL_KEY 
+                        : android.os.Build.VERSION.SDK_INT < 34 ? android.view.HapticFeedbackConstants.CLOCK_TICK : android.view.HapticFeedbackConstants.SEGMENT_TICK);
             }
             if (what == MotionEvent.ACTION_CANCEL) held = -1;
             else if (!later) to.accept(part);

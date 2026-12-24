@@ -30,6 +30,24 @@ final class Crypto {
         return b.array();
     }
 
+    // Java's own HexFormat came with Android 14.
+    static String hex(byte[] b) {
+        StringBuilder s = new StringBuilder(b.length * 2);
+        for (byte v : b) s.append(Character.forDigit(v >> 4 & 15, 16)).append(Character.forDigit(v & 15, 16));
+        return s.toString();
+    }
+
+    static byte[] unhex(String s) {
+        if (s.length() % 2 != 0) throw new IllegalArgumentException("odd length");
+        byte[] b = new byte[s.length() / 2];
+        for (int i = 0; i < b.length; i++) {
+            int high = Character.digit(s.charAt(2 * i), 16), low = Character.digit(s.charAt(2 * i + 1), 16);
+            if (high < 0 || low < 0) throw new IllegalArgumentException("not hexadecimal");
+            b[i] = (byte) (high << 4 | low);
+        }
+        return b;
+    }
+
     static byte[] sha256(byte[]... parts) throws GeneralSecurityException {
         return MessageDigest.getInstance("SHA-256").digest(concat(parts));
     }
