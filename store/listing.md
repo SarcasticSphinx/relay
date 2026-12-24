@@ -12,7 +12,7 @@
 
 Your phone and your laptop, fused.
 
-They sit next to each other all day and act like strangers. Relay makes them one: what you start on one is ready on the other, and what matters right now shows up around your phone’s camera. No account, no cloud, no cable.
+They sit next to each other all day and act like strangers. Relay makes them one: what you start on one is ready on the other, and what matters right now shows up around your phone’s camera. No ads, no middleman, no cable.
 
 HUNGRY VOID: YOUR CAMERA COMES ALIVE
 A ring around the front camera opens when there is something to see, and disappears when there isn’t.
@@ -36,10 +36,10 @@ PEOPLE NEARBY
 Send files to friends and colleagues who have Relay. You both compare a code, and nothing arrives until they accept.
 
 NO MIDDLEMAN
-Your paired devices talk directly, encrypted with keys only they have. No server, no ads, no tracking.
+Your paired devices talk directly, encrypted with keys only they have. No ads, no tracking.
 
 GET BOTH HALVES
-Relay needs its free app on your Mac or Windows PC: github.com/SarcasticSphinx/relay
+Relay needs its other half on your Mac or Windows PC: github.com/SarcasticSphinx/relay
 
 ACCESSIBILITY SERVICE
 Relay uses Android’s AccessibilityService API to show Hungry Void and other cards over your apps, to notice when you copy text, and to fill in a login code when you tap the button for it. What you copy goes only to the computer you paired. Relay doesn’t keep or send anything else it sees on the screen. It asks for your agreement first.
