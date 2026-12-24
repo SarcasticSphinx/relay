@@ -436,7 +436,53 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         else {
             boolean sends = wants(COPIES_OUT) && prefs.getString("key", null) != null;
             if (!wants(COPIES_OUT)) link.keptCopy();
-            if (sends || ring.wantsCopies()) readClipboard(sends);
+            if (sends || ring.wantsCopies()) look(sends, true);
+        }
+    }
+
+    /** Android tells the user each time an app reads the clipboard, but not when its own preview is enough. */
+    private void look(boolean sends, boolean again) {
+        String text = previewed();
+        if (text != null) {
+            Log.i(TAG, "saw copy: " + (text.isEmpty() ? "no text" : text.length() + " characters"));
+            take(text, sends);
+        } else if (again && popupWindow != -1) main.postDelayed(() -> look(sends, false), 150);
+        else readClipboard(sends);
+    }
+
+    private void take(String text, boolean sends) {
+        if (sends) link.localCopy(text);
+        ring.copied(text, false);
+    }
+
+    /** As much as the pop-up shows of a copy. */
+    private static final int PREVIEW = 500;
+
+    /** The whole text in the pop-up; empty if it is a picture or a secret, and null if the pop-up does not tell. */
+    private String previewed() {
+        for (AccessibilityWindowInfo w : getWindows()) {
+            if (w.getId() != popupWindow) continue;
+            AccessibilityNodeInfo root = w.getRoot();
+            if (root == null) return null;
+            for (AccessibilityNodeInfo n : find(root, "text_preview")) {
+                if (!n.refresh() || !n.isVisibleToUser() || n.getText() == null) continue;
+                String s = n.getText().toString();
+                return s.isEmpty() || s.length() >= PREVIEW || s.equals(copiedWord()) ? null : s;
+            }
+            for (String id : new String[] {"hidden_preview", "image_preview"})
+                for (AccessibilityNodeInfo n : find(root, id)) if (n.isVisibleToUser()) return "";
+        }
+        return null;
+    }
+
+    /** What the pop-up says instead of something that it cannot show. */
+    private String copiedWord() {
+        try {
+            android.content.res.Resources r = getPackageManager().getResourcesForApplication(SYSTEM_UI);
+            int id = r.getIdentifier("clipboard_overlay_text_copied", "string", SYSTEM_UI);
+            return id == 0 ? "Copied" : r.getString(id);
+        } catch (PackageManager.NameNotFoundException | android.content.res.Resources.NotFoundException e) {
+            return "Copied";
         }
     }
 
@@ -485,8 +531,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
                 String text = currentText();
                 main.post(readTimeout);
                 Log.i(TAG, "read copy: " + (text == null ? "no text" : text.length() + " characters"));
-                if (sends) link.localCopy(text);
-                ring.copied(text, false);
+                take(text, sends);
             }
         };
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(1, 1,

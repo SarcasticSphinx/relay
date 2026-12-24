@@ -1224,10 +1224,9 @@ final class Ring {
             return Math.max(0, Math.min(1, (until - SystemClock.elapsedRealtime()) / (float) COPY_LIFE));
         }
 
-        /** On the left, unless only the right has room for it. */
+        /** On the left, unless there is not enough room for it and more on the right. */
         private boolean onRight() {
-            float need = 60 * dp, x = bar == null ? 0 : bar.x;
-            return bar != null && room != null && x - room[0] < need && room[1] - x >= need;
+            return bar != null && room != null && bar.x - room[0] < 60 * dp && room[1] - bar.x > bar.x - room[0];
         }
 
         @Override int left() {
@@ -2435,6 +2434,12 @@ final class Ring {
                 b.to = middle;
                 if (b.end < 10.5f) b.fit(0, false, false);
             } else b.fit(wide(shown.after()), right() != 0, false);
+            if (shown instanceof Copy && room != null) { // closer to the camera where an icon would be under it, or not at all
+                Side s = left() != 0 ? a : b;
+                float free = (s == a ? x - room[0] : room[1] - x) / dp - 0.5f - s.end;
+                if (free < ring + 2.2f + AROUND) s.fit(0, false, false);
+                else s.to = Math.min(s.to, free);
+            }
         }
 
         // ---- Drawing

@@ -24,7 +24,8 @@ an account or a server.
   - For 8 seconds, a tap on the button of a copied link opens it, of a number the dialer (it never calls by itself), and of
     an address the way there in Google Maps. For a minute, a tap on the camera brings the button back if nothing else is
     showing. In what you copy on the phone, it also finds them inside a longer message. Relay recognizes these on the
-    phone itself, and leaves all other text alone.
+    phone itself, and leaves all other text alone. It reads a copy from Android’s own preview of it, so Android’s “Relay pasted from
+    your clipboard” only appears for text of 500 characters or more, or when that preview does not show the text.
   - Directions stay out beside the camera until they end or you close them. While Android itself shows their arrow next to
     the clock, Relay only shows how far it is.
   - Timers need Google’s Clock on Android 17. For timers, music, directions and deliveries, Relay reads the
