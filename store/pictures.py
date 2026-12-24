@@ -1,4 +1,4 @@
-"""Makes the icon and the banner for Google Play, and the picture for links to GitHub, from Relay's logo and social.html: python3 store/pictures.py. Needs rsvg-convert and Swift."""
+"""Makes the icon, the banner and the screenshots for Google Play, and the picture for links to GitHub, from Relay's logo, social.html and screens.html: python3 store/pictures.py. Needs rsvg-convert and Swift."""
 import re
 import shutil
 import subprocess
@@ -24,3 +24,21 @@ shutil.copy(social, here / "../website/public/social.png")
 subprocess.run(["sips", "-Z", "1024", str(social), "--out", str(here / "banner.png")], check=True, capture_output=True)
 subprocess.run(["sips", "-c", "500", "1024", "-s", "format", "jpeg", "-s", "formatOptions", "95", str(here / "banner.png"), "--out", str(here / "banner.jpg")], check=True, capture_output=True)
 (here / "banner.png").unlink()
+
+
+# Google Play's screenshots, 1080 x 1920, around real ones from a Pixel 8a (screens/raw), in the order of the store page.
+page = (here / "screens.html").read_text()
+for number, (name, headline) in enumerate([
+    ("main", "Phone &<br>laptop, fused."),
+    ("file", "Big files,<br>sent across."),
+    ("copied", "Copy a number.<br>Tap to call."),
+    ("timer", "Hold the camera<br>for your timer."),
+    ("torch", "And for just<br>enough light."),
+    ("void", "You pick what<br>it shows."),
+], 1):
+    one, png = here / f"{name}.html", here / f"{name}.png"
+    one.write_text(page.replace("NAME", name).replace("HEADLINE", headline))
+    subprocess.run(["swift", str(here / "snap.swift"), str(one), str(png)], check=True)
+    subprocess.run(["sips", "-s", "format", "jpeg", "-s", "formatOptions", "95", str(png), "--out", str(here / f"screens/{number}-{name}.jpg")], check=True, capture_output=True)
+    one.unlink()
+    png.unlink()

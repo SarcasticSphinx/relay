@@ -6,7 +6,7 @@
 
 **Category:** Tools. **Privacy policy:** https://github.com/SarcasticSphinx/relay/blob/main/PRIVACY.md
 
-**Pictures:** `icon.png` and `banner.jpg` (made by `pictures.py`), and 2 to 8 screenshots of the phone.
+**Pictures:** `icon.png`, `banner.jpg`, and the six phone screenshots in `screens/`, in the order of their numbers. `pictures.py` makes all of them; the screenshots are real ones from a Pixel 8a, in `screens/raw/`.
 
 **Full description** (4000 at most):
 

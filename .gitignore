@@ -7,6 +7,9 @@ windows/winres/relay.ico
 .DS_Store
 .claude/
 
+# Google's reviewers watch these on YouTube
+store/videos/
+
 # Private: whoever has these can make apps that pass as this Relay
 *.keystore
 signing.keychain-db
