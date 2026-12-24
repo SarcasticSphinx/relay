@@ -40,6 +40,24 @@ export class Side {
   }
 }
 
+/** A value that starts and stops softly on its way to the next one, and can change its mind on the way. */
+export class Soft {
+  at = 0;
+  speed = 0;
+
+  /** Returns whether it still moves. */
+  step(goal: number, dt: number, jump = false) {
+    // The exact answer for a spring that doesn't bounce, so that it is the same at any frame rate.
+    const pull = 13, off = this.at - goal, push = (this.speed + pull * off) * dt, left = Math.exp(-pull * dt);
+    this.at = goal + (off + push) * left;
+    this.speed = (this.speed - pull * push) * left;
+    if (!jump && (Math.abs(this.at - goal) > 0.0005 || Math.abs(this.speed) > 0.005)) return true;
+    this.at = goal;
+    this.speed = 0;
+    return false;
+  }
+}
+
 /** How far from the middle of a circle the curve from it to a line `h` away ends. */
 const reach = (r: number, h: number) => Math.sqrt(Math.max(0, (r + CURVE) ** 2 - (h + CURVE) ** 2));
 const deg = (up: number, along: number) => (Math.atan2(up, along) * 180) / Math.PI;
@@ -90,8 +108,9 @@ const WAVES = [7, 9, 11, 14, 18], TURN = [0.9, -1.3, 1.7, -2.1, 2.6], HIGH = [1.
 /** A part of the ring, pushed out and in by the notes: low ones make a few wide waves, high ones many small ones. */
 export function waves(notes: number[], from: number, to: number, time: number) {
   let d = "";
-  for (let i = Math.round(from * 180); i <= Math.round(to * 180); i++) {
-    const at = (Math.PI * 2 * i) / 180;
+  const steps = Math.max(1, Math.ceil((to - from) * 180));
+  for (let i = 0; i <= steps; i++) {
+    const at = Math.PI * 2 * (from + ((to - from) * i) / steps);
     let r = RING + 0.8 * notes[0];
     for (let g = 0; g < 5; g++) r += notes[g] * HIGH[g] * Math.sin(WAVES[g] * at + time * TURN[g]);
     r = Math.max(HOLE + 1.3, Math.min(RING + 3.7, r));
