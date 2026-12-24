@@ -20,6 +20,8 @@ import java.util.UUID;
 final class PhoneLink {
     static final String TAG = "Relay";
     private static final UUID SERVICE = UUID.fromString("7B1E0001-5C0A-4B7E-9D43-C11BB21D6E01");
+    /** Empty, and last in the list. macOS takes the last service for a changed one when another comes after it, and would let go of the link. */
+    private static final UUID LAST = UUID.fromString("7B1E0008-5C0A-4B7E-9D43-C11BB21D6E01");
     private static final UUID RX = UUID.fromString("7B1E0002-5C0A-4B7E-9D43-C11BB21D6E01");
     private static final UUID TX = UUID.fromString("7B1E0003-5C0A-4B7E-9D43-C11BB21D6E01");
     private static final UUID CCCD = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
@@ -48,7 +50,7 @@ final class PhoneLink {
     /** The same connection seen as a client: Android tells only clients the packet size reliably, and lets only them set the pace. */
     private BluetoothGatt pace;
     private boolean fast;
-    private final Runnable slowDown = () -> setPace(false);
+    private final Runnable slowDown = this::slowDown;
 
     PhoneLink(Context context, Listener listener) {
         this.context = context;
@@ -136,6 +138,12 @@ final class PhoneLink {
         main.postDelayed(slowDown, 4000);
     }
 
+    /** Not while a picture is still on its way. */
+    private void slowDown() {
+        if (outgoing.isEmpty()) setPace(false);
+        else main.postDelayed(slowDown, 1000);
+    }
+
     private void setPace(boolean quick) {
         if (pace == null || quick == fast) return;
         fast = quick;
@@ -181,7 +189,11 @@ final class PhoneLink {
     /** Bluetooth calls these on its own threads; everything is moved to the main thread, in order. */
     private final BluetoothGattServerCallback callback = new BluetoothGattServerCallback() {
         @Override public void onServiceAdded(int status, BluetoothGattService s) {
-            main.post(PhoneLink.this::advertise);
+            main.post(() -> {
+                boolean first = SERVICE.equals(s.getUuid());
+                if (first && server != null && server.addService(new BluetoothGattService(LAST, BluetoothGattService.SERVICE_TYPE_PRIMARY))) return;
+                advertise();
+            });
         }
 
         @Override public void onConnectionStateChange(BluetoothDevice d, int status, int state) {

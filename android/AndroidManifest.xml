@@ -61,6 +61,8 @@
         </activity>
         <activity android:name=".OpenActivity" android:exported="false" android:theme="@style/Invisible"
             android:excludeFromRecents="true" android:taskAffinity="" />
+        <activity android:name=".SoundActivity" android:exported="false" android:theme="@style/Invisible"
+            android:excludeFromRecents="true" android:taskAffinity="" />
         <provider android:name=".Pictures" android:authorities="dev.relayapp.pictures" android:exported="false"
             android:grantUriPermissions="true" />
         <service android:name=".ClipService" android:exported="false" android:label="Relay"

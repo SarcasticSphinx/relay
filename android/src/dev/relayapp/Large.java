@@ -115,6 +115,14 @@ final class Large extends FrameLayout {
             return 0;
         }
 
+        /** Two lines about something that can be turned on, for a card of its own below this one; or null. */
+        default String[] offer() {
+            return null;
+        }
+
+        /** The user wants it, or doesn't. */
+        default void offer(boolean taken) {}
+
         /** Two lines beside the only button, or null. */
         default String[] foot() {
             return null;
@@ -139,6 +147,15 @@ final class Large extends FrameLayout {
     /** Over the picture and the words, over the bar, and over the big slider, which are only drawn. */
     private final View link, seek, slider;
     private final ImageButton heart;
+    /** The offer below the card, with a small ring that shows it, what closes it, and how far it is out, from 0 to 1. */
+    private final String[] offer;
+    private final View take;
+    private final ImageButton refuse;
+    private float offered, beat;
+    private ValueAnimator offering;
+    private static final int OFFER = 68, APART = 8;
+    /** The card comes first, so that each can be read by itself. */
+    private final Runnable bring = () -> offer(1, 560, Popup.OPEN, null);
     private int hearted = -1;
     /** Where the finger holds the bar, or -1; and where the bar is drawn, which glides there after a tap. */
     private float held = -1, shows = -1;
@@ -172,7 +189,8 @@ final class Large extends FrameLayout {
         super(service);
         this.at = at;
         this.content = content;
-        this.stay = stay;
+        offer = content.offer();
+        this.stay = offer == null ? stay : stay + 4000; // there is more to read
         this.gone = gone;
         windows = service.getSystemService(WindowManager.class);
         ui = new Ui(service);
@@ -228,6 +246,33 @@ final class Large extends FrameLayout {
             invalidate();
         });
         addView(heart, new LayoutParams(ui.dp(BUTTON), ui.dp(BUTTON)));
+        take = new View(service);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setCornerRadius(ui.dp(OFFER) / 2f);
+        pill.setColor(-1);
+        take.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, pill));
+        take.setVisibility(GONE);
+        take.setOnClickListener(v -> {
+            if (closing) return;
+            content.offer(true);
+            leave();
+        });
+        addView(take, new LayoutParams(0, 0));
+        refuse = new ImageButton(service);
+        refuse.setImageResource(R.drawable.ic_ring_close);
+        refuse.setImageTintList(ColorStateList.valueOf(DETAIL));
+        refuse.setPadding(ui.dp(15), ui.dp(15), ui.dp(15), ui.dp(15));
+        refuse.setScaleType(ImageButton.ScaleType.FIT_CENTER);
+        refuse.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), null, round(-1)));
+        refuse.setContentDescription("Not now");
+        refuse.setVisibility(GONE);
+        refuse.setOnClickListener(v -> {
+            if (closing) return;
+            content.offer(false);
+            withdraw();
+        });
+        addView(refuse, new LayoutParams(ui.dp(48), ui.dp(48)));
+        if (offer != null) take.setContentDescription(offer[0] + ". " + offer[1]);
         refresh();
         setContentDescription(content.title() + ". " + content.second());
     }
@@ -235,6 +280,7 @@ final class Large extends FrameLayout {
     void show() {
         windows.addView(this, place());
         move(0, 1, 620, Popup.OPEN, null);
+        if (offer != null) postDelayed(bring, 900);
         rest();
     }
 
@@ -242,6 +288,11 @@ final class Large extends FrameLayout {
     void close() {
         closing = true;
         removeCallbacks(leave);
+        removeCallbacks(bring);
+        if (offering != null) {
+            offering.removeAllListeners();
+            offering.cancel();
+        }
         if (moving != null) {
             moving.removeAllListeners();
             moving.cancel();
@@ -249,10 +300,41 @@ final class Large extends FrameLayout {
         if (getParent() != null) windows.removeViewImmediate(this);
     }
 
+    /** Brings the offer out from behind the card, or back. */
+    private void offer(float to, long time, android.view.animation.Interpolator how, Runnable then) {
+        if (offering != null) offering.cancel();
+        take.setVisibility(to == 1 ? VISIBLE : GONE);
+        refuse.setVisibility(to == 1 ? VISIBLE : GONE);
+        offering = ValueAnimator.ofFloat(offered, to);
+        offering.setDuration(time);
+        offering.setInterpolator(how);
+        offering.addUpdateListener(a -> {
+            offered = (float) a.getAnimatedValue();
+            invalidate();
+        });
+        if (then != null) offering.addListener(new AnimatorListenerAdapter() {
+            @Override public void onAnimationEnd(Animator x) {
+                then.run();
+            }
+        });
+        offering.start();
+    }
+
+    private void withdraw() {
+        offer(0, 260, Popup.BACK, () -> {
+            if (getParent() == null || closing) return;
+            WindowManager.LayoutParams p = (WindowManager.LayoutParams) getLayoutParams();
+            p.height = margin + height + ui.dp(12); // what is below the card can be touched again
+            windows.updateViewLayout(this, p);
+        });
+    }
+
     void leave() {
         if (closing) return;
         closing = true;
         removeCallbacks(leave);
+        removeCallbacks(bring);
+        if (offered > 0) offer(0, 200, Popup.BACK, null); // back behind the card first
         move(open, 0, 420, Popup.BACK, gone);
     }
 
@@ -291,7 +373,7 @@ final class Large extends FrameLayout {
         corner = Math.max(ui.dp(28), c == null ? 0 : c.getRadius() - margin);
         height = top + ui.dp(bare ? 94 : 40 + (bar ? 32 : 6) + 10 + BUTTON + 18);
         // Only as high as the card, because the window takes every touch.
-        WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + ui.dp(12),
+        WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + ui.dp(offer == null ? 12 : APART + OFFER + 12),
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                         | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -514,6 +596,7 @@ final class Large extends FrameLayout {
         float x = middle + (getWidth() / 2f - middle) * part - w / 2, r = Math.min(h / 2, ring / 2 + (corner - ring / 2) * part), visible = Math.max(0, Math.min(1, (open - 0.6f) / 0.35f));
         c.save();
         c.translate(0, drag);
+        if (offered > 0) offer(c, wide, y + h, dt);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(CARD);
         c.drawRoundRect(x, y, x + w, y + h, r, r, paint);
@@ -563,10 +646,48 @@ final class Large extends FrameLayout {
         heart.setTranslationX(Math.round(start + wide - ui.dp(45) - ui.dp(BUTTON) / 2f));
         heart.setTranslationY(Math.round(y + height - ui.dp(BUTTON + 18) + drag));
         heart.setAlpha(visible);
+        float low = y + h + ui.dp(APART) + drag;
+        put(take, start, low, wide, ui.dp(OFFER));
+        refuse.setTranslationX(Math.round(start + wide - ui.dp(58)));
+        refuse.setTranslationY(Math.round(low + ui.dp(10)));
+        refuse.setAlpha(Math.max(0, Math.min(1, (offered - 0.6f) / 0.35f)));
         if (!moving.isRunning() && !closing) {
-            if (content.next() == 1 || picture != null && seen < 1 || bar && (Math.abs(shows - at()) > 0.001f || thick > 0.01f && thick < 0.99f || waves(notes))) postInvalidateOnAnimation();
+            if (content.next() == 1 || offered > 0 && ValueAnimator.areAnimatorsEnabled() || picture != null && seen < 1 || bar && (Math.abs(shows - at()) > 0.001f || thick > 0.01f && thick < 0.99f || waves(notes))) postInvalidateOnAnimation();
             else postInvalidateDelayed(content.next());
         }
+    }
+
+    /** It grows out from behind the card, as the card does out of the camera. `y` is where the card ends. */
+    private void offer(Canvas c, float wide, float y, float dt) {
+        float high = ui.dp(OFFER), size = ui.dp(RING) + (high - ui.dp(RING)) * Math.min(1, offered), w = size + (wide - size) * offered;
+        float x = (getWidth() - w) / 2, up = y - size + (ui.dp(APART) + size) * offered, r = size / 2;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xFF000000);
+        c.drawRoundRect(x, up, x + w, up + size, r, r, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(ui.dp(1));
+        paint.setColor(EDGE);
+        c.drawRoundRect(x, up, x + w, up + size, r, r, paint);
+        paint.setStyle(Paint.Style.FILL);
+        float visible = Math.max(0, Math.min(1, (offered - 0.6f) / 0.35f));
+        if (visible == 0) return;
+        c.saveLayerAlpha(x, up, x + w, up + size, Math.round(255 * visible));
+        if (ValueAnimator.areAnimatorsEnabled()) beat += dt;
+        float mid = up + size / 2, left = (getWidth() - wide) / 2 + ui.dp(74);
+        c.save();
+        c.translate((getWidth() - wide) / 2 + ui.dp(39), mid);
+        c.scale(ui.dp(1), ui.dp(1));
+        Ring.demo(c, paint, wave, beat, content.color());
+        c.restore();
+        text.clearShadowLayer();
+        for (int i = 0; i < 2; i++) {
+            text.setTypeface(i == 0 ? strong : plain);
+            text.setTextSize(sp(i == 0 ? 16 : 14));
+            text.setColor(i == 0 ? TITLE : DETAIL);
+            CharSequence s = TextUtils.ellipsize(offer[i], text, (getWidth() + wide) / 2 - ui.dp(62) - left, TextUtils.TruncateAt.END);
+            c.drawText(s, 0, s.length(), left, mid + ui.dp(i == 0 ? -3 : 16), text);
+        }
+        c.restore();
     }
 
     private float sliderWide(float wide) {

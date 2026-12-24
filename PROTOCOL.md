@@ -7,7 +7,8 @@ phone makes for them, or Bluetooth.
 A Windows PC takes the Mac's part and does everything as described for it, except the last section: Windows has no public way to
 open an L2CAP channel.
 
-- Service `7B1E0001-5C0A-4B7E-9D43-C11BB21D6E01`, RX `...0002-...`, TX `...0003-...`
+- Service `7B1E0001-5C0A-4B7E-9D43-C11BB21D6E01`, RX `...0002-...`, TX `...0003-...`. An empty service `...0008-...` follows it, so that it is
+  never the last one: macOS takes the last one for changed when another is added.
 - Packet: 1 flags byte (1 = first, 2 = last) + data. Packets join into one message of at most 1 MiB.
 
 ## Pairing (once)

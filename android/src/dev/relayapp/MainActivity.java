@@ -555,9 +555,9 @@ public class MainActivity extends Activity {
         tick(v, !s.ring);
         if (ClipService.instance == null) return;
         ClipService.instance.ring.setOn(!s.ring);
-        // The first time, everything it needs is asked for together, with the reasons. After that, its switches ask.
+        // The first time, it says what notification access is for. After that, its switches ask.
         android.content.SharedPreferences prefs = ClipService.instance.prefs();
-        if (!s.ring && !(s.sound && s.whatsAppLinked) && !prefs.getBoolean("voidAsked", false)) {
+        if (!s.ring && !s.whatsAppLinked && !prefs.getBoolean("voidAsked", false)) {
             prefs.edit().putBoolean("voidAsked", true).apply();
             path.clear();
             path.add("camera");
@@ -568,18 +568,16 @@ public class MainActivity extends Activity {
 
     private void showNeeds(State s) {
         header("Hungry Void is on", true);
-        intro("Android asks for " + (s.sound || s.whatsAppLinked ? "one more thing" : "two more things") + " so it can show everything.");
+        intro("Android asks for one more thing so it can show everything.");
         List<Ui.Row> rows = new ArrayList<>();
-        if (!s.sound) rows.add(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Microphone", "To move with the music. Relay never listens or records."));
-        if (!s.whatsAppLinked) rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Notifications", "To show Spotify, timers, directions, deliveries and rides. Relay reads only those apps and WhatsApp."));
+        rows.add(row(R.drawable.ic_notice, Ui.Hue.ORANGE, "Notifications", "To show Spotify, timers, directions, deliveries and rides. Relay reads only those apps and WhatsApp."));
         add(ui.group(rows, new ArrayList<>()), 24);
         LinearLayout row = new LinearLayout(this);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.setMarginEnd(ui.dp(8));
         row.addView(ui.button("Continue", true, v -> {
             path.remove("needs");
-            if (!s.sound) requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 8);
-            else allowNotifications(s);
+            allowNotifications(s);
             show();
         }), p);
         row.addView(ui.button("Not now", false, v -> goBack()));
@@ -865,11 +863,6 @@ public class MainActivity extends Activity {
             smsRefused = checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED;
         } else if (request == 7) {
             noticesRefused = !Notices.allowed(this);
-        } else if (request == 8) {
-            // Allowed or not, the rest of what Hungry Void needs comes next.
-            soundRefused = !Sound.permitted(this);
-            State s = State.read(this);
-            if (!s.whatsAppLinked) allowNotifications(s);
         } else if (request == 6) {
             soundRefused = !Sound.permitted(this);
             if (!soundRefused && ClipService.instance != null) ClipService.instance.ring.setShows(Ring.MOVES, true);
