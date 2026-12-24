@@ -361,6 +361,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         receive.state = nearby.isOn ? .on : .off
         receive.toolTip = "Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open this menu."
         if nearby.remembersPhones { add(menu, "Forget always accepted phones", #selector(forgetNearby)) }
+        if pairingKey != nil {
+            let pictures = add(menu, "Copy pictures to your phone", #selector(togglePictures))
+            pictures.state = clipboard.pictures ? .on : .off
+            pictures.toolTip = "Screenshots and pictures you copy here can then be pasted on your phone. Text always can."
+        }
         let login = add(menu, "Open at login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(.separator())
@@ -380,6 +385,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     @objc private func cancelSending() { sender.cancelAll() }
     @objc private func cancelReceiving() { files.cancelReceiving(); nearby.cancelAll() }
     @objc private func toggleNearby() { nearby.isOn.toggle() }
+    @objc private func togglePictures() { clipboard.pictures.toggle() }
     @objc private func forgetNearby() { nearby.forgetPhones() }
 
     @objc private func chooseFiles() {

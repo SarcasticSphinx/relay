@@ -3,7 +3,8 @@
 Copy on your Mac and paste on your Android phone, or the other way around. Relay runs quietly on both and connects them directly, without
 an account or a server.
 
-- **Clipboard:** text and screenshots, over Bluetooth. In both directions, or only the one you choose in the Android app.
+- **Clipboard:** text, over Bluetooth. In both directions, or only the one you choose in the Android app. Screenshots too, if
+  you turn that on: in the Android app for the phone’s, in Relay’s menu for the Mac’s.
 - **Files:** choose Share > Relay on either device, or drop a file on Relay’s menu bar icon, and pick where it goes. Your own devices
   have nothing to accept. Relay takes the fastest way there is: your Wi-Fi, a direct connection between the two when they share none, or
   Bluetooth. Files arrive in Downloads, and carry on by themselves if the connection drops.

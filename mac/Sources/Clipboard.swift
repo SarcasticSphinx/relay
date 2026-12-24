@@ -7,6 +7,12 @@ final class Clipboard {
     var onPicture: (Data) -> Void = { _ in }
     var enabled = false { didSet { if enabled != oldValue { seen = board.changeCount } } }
 
+    /// Whether copied pictures go to the phone as well. Off until the user turns it on: most are only for this Mac.
+    var pictures: Bool {
+        get { UserDefaults.standard.bool(forKey: "copiedPictures") }
+        set { UserDefaults.standard.set(newValue, forKey: "copiedPictures") }
+    }
+
     private let board = NSPasteboard.general
     private var seen = NSPasteboard.general.changeCount
     private var timer: Timer?
@@ -29,7 +35,7 @@ final class Clipboard {
         guard !types.contains(where: Clipboard.hidden.contains) else { return }
         if types.contains(.string) {
             if let text = board.string(forType: .string) { onCopy(text) }
-        } else if !types.contains(.fileURL), let type = types.first(where: { $0 == .png || $0 == .tiff }),
+        } else if pictures, !types.contains(.fileURL), let type = types.first(where: { $0 == .png || $0 == .tiff }),
                   let picture = board.data(forType: type) {
             let count = seen
             DispatchQueue.global(qos: .userInitiated).async {
