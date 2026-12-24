@@ -16,11 +16,13 @@ type fakeRadio struct {
 	r       *rig
 	ready   bool
 	problem string
+	other   bool
 }
 
 func (f *fakeRadio) send(m []byte)   { f.r.send(m) }
 func (f *fakeRadio) isReady() bool   { return f.ready }
 func (f *fakeRadio) trouble() string { return f.problem }
+func (f *fakeRadio) taken() bool     { return f.other }
 
 type fakeClips struct {
 	text    string
@@ -152,7 +154,11 @@ func TestApp(t *testing.T) {
 		s.radio.problem = "Bluetooth is off"
 		check(t, "or that Bluetooth is off", a.status() == "Bluetooth is off")
 		s.radio.problem = ""
+		s.radio.other = true
+		check(t, "or that another computer has it", a.homeView().Taken && a.pairView().Taken)
 		s.connect()
+		check(t, "but not once it is connected", !a.homeView().Taken)
+		s.radio.other = false
 		check(t, "they connect again by themselves", a.link.secure)
 
 		// The phone has forgotten this PC.

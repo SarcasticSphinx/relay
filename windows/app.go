@@ -16,6 +16,8 @@ type radio interface {
 	isReady() bool
 	// trouble is why there can't be a connection, for example “Bluetooth is off”.
 	trouble() string
+	// taken: another computer has just connected to the phone, which listens only to the last one.
+	taken() bool
 }
 
 // clips is this PC's clipboard.
@@ -520,6 +522,7 @@ type homeView struct {
 	Paired    bool     `json:"paired"`
 	Connected bool     `json:"connected"`
 	Trouble   bool     `json:"trouble"`
+	Taken     bool     `json:"taken"`
 	Again     bool     `json:"again"`
 	Battery   int      `json:"battery"` // -1 if it isn't known
 	Charging  bool     `json:"charging"`
@@ -538,7 +541,7 @@ type homeView struct {
 func (a *app) homeView() homeView {
 	k := a.settings.get()
 	v := homeView{Status: a.status(), Phone: capitalized(a.phoneLabel()), Paired: a.settings.pairingKey() != nil, Connected: a.link.secure, Trouble: a.radio.trouble() != "",
-		Again: a.needsPairing, Battery: -1, Sending: a.sender.activity(), Receiving: a.receivingLines(), Nearby: !k.NotReceiving, Remembers: len(k.Senders) > 0, Pictures: k.Pictures, Name: a.deviceName()}
+		Taken: a.radio.taken() && !a.link.secure, Again: a.needsPairing, Battery: -1, Sending: a.sender.activity(), Receiving: a.receivingLines(), Nearby: !k.NotReceiving, Remembers: len(k.Senders) > 0, Pictures: k.Pictures, Name: a.deviceName()}
 	if a.link.secure && a.phone != nil {
 		v.Battery, v.Charging, v.Ringing = a.phone.battery, a.phone.charging, a.phone.ringing
 	}
@@ -549,10 +552,11 @@ type pairView struct {
 	Phase   string `json:"phase"`
 	Code    string `json:"code"`
 	Trouble string `json:"trouble"`
+	Taken   bool   `json:"taken"`
 }
 
 func (a *app) pairView() pairView {
-	v := pairView{Phase: [...]string{"waiting", "waiting", "compare", "confirming", "done"}[a.pairing], Trouble: a.radio.trouble()}
+	v := pairView{Phase: [...]string{"waiting", "waiting", "compare", "confirming", "done"}[a.pairing], Trouble: a.radio.trouble(), Taken: a.radio.taken()}
 	if a.pairing == comparingCodes {
 		v.Code = a.code
 	}

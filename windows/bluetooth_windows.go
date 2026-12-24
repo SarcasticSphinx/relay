@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"unsafe"
@@ -32,7 +33,9 @@ type bluetooth struct {
 
 	ready   bool
 	problem string
-	talk    *talk
+	// lost is when another computer last took the phone.
+	lost time.Time
+	talk *talk
 	// again ends a wait or a search that is under way.
 	again chan struct{}
 }
@@ -43,6 +46,10 @@ func newBluetooth() *bluetooth {
 
 func (b *bluetooth) isReady() bool   { return b.ready }
 func (b *bluetooth) trouble() string { return b.problem }
+func (b *bluetooth) taken() bool     { return time.Since(b.lost) < shownTaken }
+
+// shownTaken is longer than it takes to connect again and be refused again.
+const shownTaken = 40 * time.Second
 
 func (b *bluetooth) start() {
 	started := make(chan error)
@@ -234,7 +241,16 @@ func (b *bluetooth) connect(address ble.Address) error {
 			b.onDisconnected()
 		}
 	})
-	return t.write(rx, func() { onMain(func() { b.onRoom() }) })
+	err = t.write(rx, func() { onMain(func() { b.onRoom() }) })
+	// The phone refuses everything from a computer once another one has connected.
+	if err != nil && strings.Contains(err.Error(), "ATT error (code 0x0001)") {
+		onMain(func() {
+			b.lost = time.Now()
+			b.onProblem()
+		})
+		time.AfterFunc(shownTaken+time.Second, func() { onMain(func() { b.onProblem() }) })
+	}
+	return err
 }
 
 // write sends messages until the connection ends.

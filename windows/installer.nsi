@@ -96,10 +96,11 @@ Section
   WriteRegStr HKLM "${VERB}" "MultiSelectModel" "Player"
   WriteRegStr HKLM "${VERB}\command" "" '"$INSTDIR\Relay.exe" --send "%1"'
 
+  ; Security software may hold this back. Relay itself then says that the firewall is in the way, and offers to change it.
   ; An earlier "no" to Windows's question about Relay is a rule, too, and would win.
-  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\Relay.exe"'
+  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\Relay.exe"'
   Pop $0
-  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall add rule name=Relay dir=in action=allow program="$INSTDIR\Relay.exe" protocol=TCP profile=any enable=yes'
+  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall add rule name=Relay dir=in action=allow program="$INSTDIR\Relay.exe" protocol=TCP profile=any enable=yes'
   Pop $0
 
   WriteRegStr HKLM "${KEY}" "DisplayName" "Relay"
@@ -118,7 +119,7 @@ SectionEnd
 Section Uninstall
   SetShellVarContext all
   Call un.CloseRelay
-  nsExec::Exec '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\Relay.exe"'
+  nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name=all dir=in program="$INSTDIR\Relay.exe"'
   Pop $0
   DeleteRegKey HKLM "${VERB}"
   DeleteRegKey HKLM "${KEY}"

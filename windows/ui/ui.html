@@ -245,7 +245,7 @@ views.home = {
     p.who.classList.toggle("on", s.connected);
     set(p.name, s.paired ? s.phone : "No phone yet");
     p.name.title = p.name.textContent;
-    set(p.status, s.connected && s.battery >= 0 ? `Connected, battery ${s.battery}%${s.charging ? ", charging" : ""}` : s.connected ? "Connected" : s.trouble ? s.status : s.again ? "Needs pairing again" : s.paired ? "Not nearby" : "Not paired");
+    set(p.status, s.connected && s.battery >= 0 ? `Connected, battery ${s.battery}%${s.charging ? ", charging" : ""}` : s.connected ? "Connected" : s.trouble ? s.status : s.taken ? "Connected to another computer" : s.again ? "Needs pairing again" : s.paired ? "Not nearby" : "Not paired");
     p.ring.hidden = !(s.connected && s.battery >= 0);
     set(p.ring, s.ringing ? "Stop ringing" : "Ring");
     p.bluetooth.hidden = !s.trouble;
@@ -276,7 +276,7 @@ views.pair = {
     if (now === root.dataset.now) return;
     root.dataset.now = now;
     const parts = {
-      waiting: () => [el("div.spin"), el("h1", null, "Looking for your phone"), el("p.soft", null, s.trouble ? s.trouble + ". Turn it on to connect." : "Open Relay on your phone, follow its steps, and keep it open nearby."),
+      waiting: () => [el("div.spin"), el("h1", null, "Looking for your phone"), el("p.soft", null, s.trouble ? s.trouble + ". Turn it on to connect." : s.taken ? "It keeps connecting to another computer, for example your Mac. Quit Relay there, then wait a moment." : "Open Relay on your phone, follow its steps, and keep it open nearby."),
         el("div.buttons", null, s.trouble && el("button.pill.main", { onclick: act("bluetooth") }, "Open settings"), el("button.pill", { onclick: act("guide") }, "How to connect"))],
       compare: () => [el("h1", null, "Does your phone show this code?"), codeBox(s.code), el("p.soft", null, "If it matches, confirm here and on your phone."),
         el("div.buttons", null, el("button.pill", { onclick: act("different") }, "It’s different"), el("button.pill.main", { onclick: act("matches"), "data-first": true }, "It matches"))],
