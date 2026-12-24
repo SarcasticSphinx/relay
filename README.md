@@ -8,7 +8,7 @@ an account or a server. It works with Macs and Windows PCs.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/mac-dark.png">
-  <img src="docs/images/mac-light.png" width="400" alt="Relay’s window on the Mac: the connected phone with its battery level, buttons for ringing it and Downloads, a place to drop files, and switches for screenshots, receiving and opening at login">
+  <img src="docs/images/mac-light.png" width="320" alt="Relay’s panel on the Mac: the connected phone with its battery level, buttons for ringing it and Downloads, a button for sending files, and switches for screenshots, receiving and opening at login">
 </picture>
 
 **[Download the latest version](https://github.com/SarcasticSphinx/relay/releases/latest)** ·
@@ -19,7 +19,7 @@ an account or a server. It works with Macs and Windows PCs.
 
 - **Clipboard:** text, over Bluetooth. In both directions, or only the one you choose in the Android app. Screenshots too, if
   you turn that on: in the Android app for the phone’s, in Relay’s window for the computer’s.
-- **Files:** choose Share > Relay on either device, or drop a file on Relay’s window or menu bar icon, and pick where it goes. Your own devices
+- **Files:** choose Share > Relay on either device, or drop a file on Relay’s icon in the menu bar (Mac) or its window (Windows), and pick where it goes. Your own devices
   have nothing to accept. Relay takes the fastest way there is: your Wi-Fi, a direct connection between the two when they share none, or
   Bluetooth. Files arrive in Downloads, and carry on by themselves if the connection drops.
 - **Other phones and Macs:** both lists also show other people’s devices with Relay nearby. Both compare a code, and the receiver

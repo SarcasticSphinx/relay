@@ -7,8 +7,8 @@ for everything new.
 
 ### New
 - **Relay for Windows.** Clipboard, files, login codes and ringing the phone, on Windows 10 and 11.
-- **A window on the Mac.** Click Relay’s icon in the menu bar to open it. The long menu is gone; with two
-  fingers you still get Quit.
+- **A panel on the Mac.** Click Relay’s icon in the menu bar, and it drops down as Wi-Fi’s does. It replaces the long menu; with
+  two fingers you still get Quit.
 - **Hungry Void**, a ring around the phone’s camera that shows login codes, timers, Spotify, files, directions, deliveries, the
   flashlight, charging, earbuds, and links, numbers and addresses you copied. It finds the camera by itself on phones from 2020 on.
 - The Android app is laid out as tiles, and Relay has a new logo.
@@ -18,7 +18,7 @@ for everything new.
 - Screenshots on the computer go to the phone by themselves once you turn on Screenshots there, as on the phone. Copied pictures go
   along; while it is off, both stay on the computer.
 - Relay looks like a part of each system: like macOS on the Mac, like Windows 11 on a PC, and like the Pixel’s settings on the phone.
-- Relay’s windows open at the bottom right of the screen, on the Mac and on Windows.
+- Relay’s windows open at the bottom right of the screen.
 
 ### Fixed
 - The phone sometimes said that a tiny file had failed although it had arrived.

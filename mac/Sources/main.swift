@@ -196,7 +196,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func applicationWillTerminate(_ notification: Notification) { files.quit() }
 
-    /// Opening the app again from Applications or Spotlight: carry on pairing if that is under way, otherwise show the window.
+    /// Opening the app again from Applications or Spotlight: carry on pairing if that is under way, otherwise show the panel.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if pairing { showPairing() } else { showHome() }
         return false
@@ -380,11 +380,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         return needsPairingAgain ? "\(savedPhoneName.capitalizedFirst) needs pairing again" : "\(savedPhoneName.capitalizedFirst) isn’t nearby"
     }
 
-    // MARK: The window and the icon
+    // MARK: The panel and the icon
 
-    private lazy var home: HomeWindow = {
-        let home = HomeWindow { [weak self] in self?.state ?? .init() }
-        home.model.drop = { [weak self] in self?.sender.send($0) }
+    private lazy var home: HomePanel = {
+        let home = HomePanel(under: statusItem.button) { [weak self] in self?.state ?? .init() }
         home.model.act = { [weak self] in self?.act($0) }
         return home
     }()
@@ -404,6 +403,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     }
 
     private func act(_ action: HomeModel.Action) {
+        // What opens something else is done with the panel.
+        switch action {
+        case .pair, .bluetooth, .downloads, .choose, .clipboard, .guide: home.close()
+        default: break
+        }
         switch action {
         case .pair: showPairing()
         case .bluetooth: NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.BluetoothSettings")!)
@@ -426,10 +430,11 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         home.refresh()
     }
 
-    /// A click opens Relay. With two fingers, or Control, there is only what every app in the menu bar has.
+    /// A click opens Relay, and another one closes it. With two fingers, or Control, there is only what every app in the menu bar has.
     @objc private func iconClicked() {
         let event = NSApp.currentEvent
-        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else { return showHome() }
+        guard event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true else { return home.isOpen ? home.close() : showHome() }
+        home.close()
         let menu = NSMenu()
         menu.delegate = self
         menu.addItem(withTitle: "Open Relay", action: #selector(showHome), keyEquivalent: "").target = self
