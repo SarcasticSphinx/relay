@@ -3,6 +3,9 @@ package dev.clipbridge;
 import android.Manifest;
 import android.content.Context;
 import android.content.pm.PackageManager;
+import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
+import android.media.AudioManager;
 import android.media.audiofx.Visualizer;
 import android.util.Log;
 
@@ -17,7 +20,7 @@ final class Sound {
     /** The last of Android's 512 steps in each group; one step is about 47 Hz. */
     private static final int[] UP_TO = {3, 7, 16, 40, 110};
     /** In dB: below this it is silence, and this far below the loudest it no longer counts. */
-    private static final float SILENCE = -84, QUIET = -66, RANGE = 26;
+    private static final float SILENCE = -62, QUIET = -38, RANGE = 26;
     static final int GROUPS = UP_TO.length;
 
     private final Context context;
@@ -28,9 +31,14 @@ final class Sound {
     private float top = QUIET, still;
     private Visualizer reader;
     private boolean failed;
+    private final AudioManager volume;
+    /** The phone's volume is at nothing; what it takes away in dB; and for how long that has not been looked at. */
+    private boolean mute;
+    private float taken, unlooked = 9;
 
     Sound(Context context) {
         this.context = context;
+        volume = context.getSystemService(AudioManager.class);
     }
 
     static boolean permitted(Context c) {
@@ -62,6 +70,24 @@ final class Sound {
         reader = null;
     }
 
+    private void lookAtVolume() {
+        int at = volume.getStreamVolume(AudioManager.STREAM_MUSIC);
+        mute = at == 0 || volume.isStreamMute(AudioManager.STREAM_MUSIC);
+        taken = 0;
+        for (AudioDeviceInfo d : volume.getAudioDevicesForAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())) {
+            int type = d.getType();
+            // Bluetooth devices mostly turn it down themselves, after this.
+            if (mute || type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || type == AudioDeviceInfo.TYPE_BLE_HEADSET || type == AudioDeviceInfo.TYPE_BLE_SPEAKER) return;
+            try {
+                float db = volume.getStreamVolumeDb(AudioManager.STREAM_MUSIC, at, type);
+                if (db > -90 && db < 0) taken = db;
+            } catch (IllegalArgumentException e) {
+                // Then it is taken as it is.
+            }
+            return;
+        }
+    }
+
     /**
      * How loud it is now, from 0 to 1, against the loudest of the last while. The notes alone don't tell: Android makes
      * them equally strong at any volume, and so also turns up what is next to silence.
@@ -70,8 +96,12 @@ final class Sound {
         // Android repeats the last sound for a while after it has stopped.
         still = heard && !Arrays.equals(notes, before) ? 0 : still + dt;
         if (heard) System.arraycopy(notes, 0, before, 0, notes.length);
-        if (!heard || still > 0.12f || reader.getMeasurementPeakRms(measured) != Visualizer.SUCCESS) return 0;
-        float now = measured.mRms / 100f;
+        if ((unlooked += dt) > 0.2f) {
+            unlooked = 0;
+            lookAtVolume();
+        }
+        if (mute || !heard || still > 0.12f || reader.getMeasurementPeakRms(measured) != Visualizer.SUCCESS || measured.mRms == -9600) return 0; // which is nothing at all
+        float now = measured.mRms / 100f - taken; // the same song looks the same at any volume
         top = Math.max(Math.max(now, QUIET), top - dt);
         return now < SILENCE ? 0 : Math.max(0, Math.min(1, 1 - (top - now) / RANGE));
     }
