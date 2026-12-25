@@ -15,7 +15,6 @@ for everything new.
 - The switch for timers in Hungry Void only shows up on Android 17, because older versions don’t say when a timer ends.
 
 ### Fixed
-- On some phones, such as the Redmi Note 10 Pro, the ring was too wide for the camera.
 - With buttons at the bottom of the screen, they covered the end of longer pages.
 
 ## 2.8.2 (2026-12-25)
