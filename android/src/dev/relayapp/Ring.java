@@ -174,6 +174,16 @@ final class Ring {
 
     /** As Hole finds it, and then as the user moved it. */
     Hole camera() {
+        return moved(found());
+    }
+
+    private Hole moved(Hole h) {
+        SharedPreferences p = service.prefs();
+        String on = here();
+        return h.by(p.getFloat("cameraRight" + on, 0), p.getFloat("cameraDown" + on, 0), p.getFloat("cameraLarger" + on, 0), dp);
+    }
+
+    private Hole found() {
         Display d = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
         float width = service.getResources().getDisplayMetrics().widthPixels, real = width;
         for (Display.Mode m : d.getSupportedModes()) real = Math.max(real, Math.min(m.getPhysicalWidth(), m.getPhysicalHeight()));
@@ -199,10 +209,7 @@ final class Ring {
                 missing.add(new float[] {r.left, r.top, r.right, r.top, r.right, r.bottom, r.left, r.bottom});
             }
         }
-        Hole h = Hole.find(missing, width, real, dp, guarded(), Build.DEVICE, Build.MODEL);
-        SharedPreferences p = service.prefs();
-        String on = here();
-        return h.by(p.getFloat("cameraRight" + on, 0), p.getFloat("cameraDown" + on, 0), p.getFloat("cameraLarger" + on, 0), dp);
+        return Hole.find(missing, width, real, dp, guarded(), Build.DEVICE, Build.MODEL);
     }
 
     /** What the phone's own bar keeps free for the camera, which on many phones is more exact than what apps are told. */
@@ -259,9 +266,14 @@ final class Ring {
 
     private Still still;
 
+    /** On a white disc, so that the camera can be seen in it: the ring sits right when the white between the two is as wide everywhere. */
     private final class Still extends View {
+        private static final float DISC = 12;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private Hole hole = camera();
+        /** Finding it takes too long to do it again for every move of a finger. */
+        private final Hole found = found();
+        private Hole hole = moved(found);
+        private int high = high();
 
         Still() {
             super(service);
@@ -272,9 +284,11 @@ final class Ring {
         }
 
         void look() {
-            hole = camera();
-            windows.updateViewLayout(this, layer(high()));
+            hole = moved(found);
             invalidate();
+            if (high() == high) return;
+            high = high();
+            windows.updateViewLayout(this, layer(high));
         }
 
         @Override protected void onAttachedToWindow() {
@@ -285,10 +299,14 @@ final class Ring {
         @Override protected void onDraw(Canvas c) {
             c.translate(hole.x(), hole.y());
             c.scale(dp, dp);
+            float ring = hole.r() / dp + 3.5f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xFFFFFFFF);
+            c.drawCircle(0, 0, ring + DISC, paint);
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(2.7f);
-            paint.setColor(LILAC);
-            c.drawCircle(0, 0, hole.r() / dp + 3.5f, paint);
+            paint.setColor(0xFF000000);
+            c.drawCircle(0, 0, ring, paint);
         }
     }
 

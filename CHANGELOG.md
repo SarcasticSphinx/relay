@@ -7,9 +7,16 @@ for everything new.
 
 ### New
 - Relay runs on Android 12 and 13, too.
+- Hungry Void works without a computer. It comes first when you open Relay on the phone, and connecting a computer is up to you.
+- “Fit the ring to your camera” takes one slide of a finger. The ring stays on a white disc meanwhile, so you can see when it sits right.
+- If the phone stops Relay in the background, Relay says so, and how to start it again and keep it running.
 
 ### Changed
 - The switch for timers in Hungry Void only shows up on Android 17, because older versions don’t say when a timer ends.
+
+### Fixed
+- On some phones, such as the Redmi Note 10 Pro, the ring was too wide for the camera.
+- With buttons at the bottom of the screen, they covered the end of longer pages.
 
 ## 2.8.2 (2026-12-25)
 

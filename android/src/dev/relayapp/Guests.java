@@ -43,7 +43,8 @@ final class Guests {
     }
 
     boolean isOn() {
-        return service.prefs().getBoolean("guests", true);
+        // Nobody who only uses Hungry Void has to be seen by computers.
+        return service.prefs().getBoolean("guests", ClipService.paired(service) || PhoneLink.permitted(service));
     }
 
     void setOn(boolean on) {

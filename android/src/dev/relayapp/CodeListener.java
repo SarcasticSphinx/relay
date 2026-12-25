@@ -33,6 +33,13 @@ public class CodeListener extends NotificationListenerService {
         if (ClipService.instance != null) ClipService.instance.ring.linked();
     }
 
+    /** Android only looks at the link with the computer, without which it hides login codes, when this starts. */
+    static void again(android.content.Context c) {
+        if (instance == null) return;
+        instance.requestUnbind();
+        requestRebind(new android.content.ComponentName(c, CodeListener.class));
+    }
+
     @Override public void onListenerDisconnected() {
         instance = null;
     }
@@ -116,7 +123,7 @@ public class CodeListener extends NotificationListenerService {
         String code = LoginCode.find(text.toString());
         Log.i(PhoneLink.TAG, "WhatsApp message: " + (code != null ? "login code found" : hiddenByAndroid(text) ? "hidden by Android" : "no login code"));
         if (code == null) return;
-        service.link.sendCode(code);
+        if (ClipService.paired(service)) service.link.sendCode(code);
         service.ring.code(code, n.extras.getCharSequence(Notification.EXTRA_TITLE));
     }
 

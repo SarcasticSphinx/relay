@@ -121,6 +121,8 @@ public class CodeTest {
             {"1264", "M 592,0 L 592,115 L 672,115 L 672,0 Z", null, "nobody knows", "632 75 40"},
             {"1264", "M 592,0 L 592,115 L 672,115 L 672,0 Z", null, "astonc", "632 79 35"},
             {"1080", "M 507,0 L 507,93 L 573,93 L 573,0 Z", "M 499,52 a 41,41 0 1 0 82,0 41,41 0 1 0 -82,0 Z", "", "540 52 33"},
+            // Redmi Note 10 Pro: the other place says how high the camera is, but only the list how small.
+            {"1080", "M 507,0 L 507,93 L 573,93 L 573,0 Z", "M 499,52 a 41,41 0 1 0 82,0 41,41 0 1 0 -82,0 Z", "sweet", "540 52 25"},
             // Another phone's camera in the other place, which would not fit into the box.
             {"1080", "M 505,0 L 505,90 L 575,90 L 575,0 Z", "M 483,72 a 57,57 0 1 0 114,0 57,57 0 1 0 -114,0 Z", "", "540 55 35"},
             // A box in a corner, on either side.

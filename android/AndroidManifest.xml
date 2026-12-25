@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.relayapp"
-    android:versionCode="17" android:versionName="2.9">
+    android:versionCode="18" android:versionName="2.9">
     <uses-sdk android:minSdkVersion="31" android:targetSdkVersion="30" />
     <!-- On Android 12, only this keeps other apps from stopping a transfer. -->
     <permission android:name="dev.relayapp.OWN" android:protectionLevel="signature" />
@@ -74,7 +74,7 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/service" />
         </service>
-        <service android:name=".CodeListener" android:exported="false" android:label="Relay: WhatsApp login codes"
+        <service android:name=".CodeListener" android:exported="false" android:label="Relay: Hungry Void and login codes"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>

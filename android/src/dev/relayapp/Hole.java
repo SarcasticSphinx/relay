@@ -11,9 +11,9 @@ import java.util.regex.Pattern;
  * around, but a wide notch, and the ring has to go under it.
  *
  * Android says which part of the screen is missing. On many phones that is the camera itself. On about as many it is a box
- * from the top edge down to somewhere below the camera, whose middle is too high. Then the phone often knows the camera
- * better in another place; if not, there is a list of phones, and if that does not help either, the camera is where it
- * would touch the end of the box. Neither the place nor the list is believed if the camera would not fit into the box.
+ * from the top edge down to somewhere below the camera, whose middle is too high. Then there is a list of phones; many others
+ * know the camera better in another place, though with room around it; and if neither helps, the camera is where it would
+ * touch the end of the box. Neither the list nor the place is believed if the camera would not fit into the box.
  */
 record Hole(float x, float y, float r, boolean below) {
     /** Where the ring goes without a camera to go around, how large the camera of most phones is, and the smallest and largest that can be. */
@@ -41,7 +41,7 @@ record Hole(float x, float y, float r, boolean below) {
         if (corner && (w > 1.75f * h || h > 72 * dp)) return alone(width, dp); // also two of them
         if (!corner && w > Math.max(1.15f * h, 88 * dp)) return new Hole(width / 2, box[3] + (USUAL + 3) * dp, USUAL * dp, true);
 
-        for (float[] c : new float[][] {circle(guarded), Cameras.of(names)}) {
+        for (float[] c : new float[][] {Cameras.of(names), circle(guarded)}) {
             if (c == null) continue;
             // The list has thousandths of the width.
             float s = c.length == 4 ? width / 1000 : width / real, x = c[0] * s, y = c[1] * s, r = Math.min(c[2] * s, Math.min(w, h) / 2);

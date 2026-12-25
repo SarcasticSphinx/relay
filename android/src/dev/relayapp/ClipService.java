@@ -358,13 +358,26 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         stateChanged();
     }
 
+    /** Hungry Void works without one. */
+    static boolean paired(Context c) {
+        return c.getSharedPreferences("relay", MODE_PRIVATE).getString("key", null) != null;
+    }
+
+    /** Whether it is switched on in Android's settings. It may still not run, if the phone ended it. */
+    static boolean switchedOn(Context c) {
+        String all = android.provider.Settings.Secure.getString(c.getContentResolver(), android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        ComponentName own = new ComponentName(c, ClipService.class);
+        if (all != null) for (String s : all.split(":")) if (own.equals(ComponentName.unflattenFromString(s))) return true;
+        return false;
+    }
+
     /** The paired Mac's name; kept so it also shows while the Mac is away. */
     String macName() {
         return prefs.getString("macName", "Your computer");
     }
 
     boolean sendsWhatsAppCodes() {
-        return prefs.getBoolean("whatsapp", false) && prefs.getString("key", null) != null;
+        return prefs.getBoolean("whatsapp", false);
     }
 
     void setSendsWhatsAppCodes(boolean on) {
