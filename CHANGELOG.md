@@ -3,6 +3,14 @@
 What changed for the people who use Relay. All apps share one version number. Older versions work with newer ones, but update both sides
 for everything new.
 
+## 2.8.3 (2026-12-25)
+
+**Update Relay on your Mac.** The apps for Android and Windows are the same as in 2.8.2, except for the version number.
+
+### Fixed
+- Mac: after your Mac had slept many times, Relay could stop connecting to the phone and only say “Not nearby”, even with the phone next
+  to it, until you opened Relay again.
+
 ## 2.8.2 (2026-12-25)
 
 ### Changed
