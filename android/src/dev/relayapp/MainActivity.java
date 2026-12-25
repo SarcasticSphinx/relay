@@ -49,7 +49,7 @@ public class MainActivity extends Activity {
 
     /** Everything the screen depends on. */
     static final class State {
-        boolean permitted, running, stopped, bluetoothOn, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound,
+        boolean permitted, running, stopped, bluetoothOn, looking, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound,
                 copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves, ringRoutes, ringTorch, ringRides, ringPower, ringBuds, ringCopied, ringMoved;
         String code;
         final List<Device> devices = new ArrayList<>();
@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
             if (!s.running) return s;
             s.bluetoothOn = service.bluetooth.bluetoothOn();
             s.connected = service.link.isSecure();
+            s.looking = service.bluetooth.looking();
             s.code = service.code;
             if (s.paired) s.devices.add(new Device(service.macName(), s.connected));
             s.smsCodes = service.sendsCodes();
@@ -96,7 +97,7 @@ public class MainActivity extends Activity {
         }
 
         @Override public String toString() {
-            return permitted + " " + running + stopped + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
+            return permitted + " " + running + stopped + looking + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
                     + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + copiesOut + copiesIn + mayRing
                     + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + ringRoutes + ringTorch + ringRides + ringPower + ringBuds + ringCopied + ringMoved + " " + code + devices;
         }
@@ -157,6 +158,7 @@ public class MainActivity extends Activity {
         if (ClipService.instance != null) {
             ClipService.instance.watchScreenshots();
             ClipService.instance.guests.opened();
+            ClipService.instance.bluetooth.look();
         }
         // For those who allowed Bluetooth before the direct connection was part of it. Android gives the rest without a question.
         if (!Edition.wantsPlace(this) && PhoneLink.permitted(this) && !Direct.permitted(this) && !directRefused && !directAsked) {
@@ -394,7 +396,7 @@ public class MainActivity extends Activity {
     }
 
     private static String macSays(State s, Device d) {
-        return d.connected() ? "Connected" : s.bluetoothOn ? "Not nearby or asleep" : "Turn on Bluetooth to connect";
+        return d.connected() ? "Connected" : s.looking ? "Looking for it…" : s.bluetoothOn ? "Not nearby or asleep" : "Turn on Bluetooth to connect";
     }
 
     private void showHome(State s) {
@@ -802,13 +804,19 @@ public class MainActivity extends Activity {
     private void showStopped() {
         header("Your phone stopped Relay", false);
         intro("Hungry Void and the connection to a computer are paused. Android may say that Relay is malfunctioning.");
-        label("Start it again", 24);
+        if (XIAOMI) {
+            label("First, let it start by itself", 24);
+            add(ui.group(aliveRows(), new ArrayList<>()), 12);
+        }
+        label(XIAOMI ? "Then start it again" : "Start it again", 24);
         // Android can also wait for Relay forever, if it was closed while it was starting. Then only a restart helps.
         add(ui.group(List.of(row(R.drawable.ic_accessibility, Ui.Hue.BLUE, "Turn it off and on", "In Accessibility, choose Relay, turn it off, and then on again.")
                 .onClick(v -> openAccessibility()),
                 row(R.drawable.ic_reset, Ui.Hue.VIOLET, "Still stopped?", "Restart your phone")), new ArrayList<>()), 12);
-        label("So that it doesn’t happen again", 24);
-        add(ui.group(aliveRows(), new ArrayList<>()), 12);
+        if (!XIAOMI) {
+            label("So that it doesn’t happen again", 24);
+            add(ui.group(aliveRows(), new ArrayList<>()), 12);
+        }
         String why = whyStopped();
         if (why != null) footer(why);
     }

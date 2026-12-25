@@ -32,6 +32,9 @@ final class PhoneLink {
     interface Listener {
         void onMessage(byte[] message);
         void onDisconnected();
+
+        /** It no longer looks for the Mac as often. */
+        void onCalm();
         /** Everything handed over so far is nearly sent. */
         void onRoom();
     }
@@ -86,6 +89,8 @@ final class PhoneLink {
     }
 
     void stop() {
+        main.removeCallbacks(calmDown);
+        looking = false;
         dropMac();
         if (server != null) {
             try {
@@ -100,13 +105,42 @@ final class PhoneLink {
         mtus.clear();
     }
 
+    /**
+     * For this long, in ms, the phone calls often. A computer that saves power listens only a tenth of the time, and with the usual pace
+     * the two missed each other for up to ten seconds.
+     */
+    private static final long LOOKING = 30_000;
+    private boolean looking;
+    private final Runnable calmDown = this::calmDown;
+
+    private void calmDown() {
+        looking = false;
+        advertise();
+        listener.onCalm();
+    }
+
+    /** Whether it is worth waiting a moment for the Mac. */
+    boolean looking() {
+        return looking && mac == null;
+    }
+
+    /** Calls often again. For when the Mac should be there soon, or the user is waiting for it. */
+    void look() {
+        if (server == null || mac != null || !bluetoothOn()) return;
+        boolean already = looking;
+        looking = true;
+        main.removeCallbacks(calmDown);
+        main.postDelayed(calmDown, LOOKING);
+        if (!already) advertise(); // starting anew would give the phone another address on the way
+    }
+
     private void advertise() {
         if (server == null || !bluetoothOn()) return;
         BluetoothLeAdvertiser a = manager.getAdapter().getBluetoothLeAdvertiser();
         if (a == null) return;
         a.stopAdvertising(advertising);
         a.startAdvertising(new AdvertiseSettings.Builder()
-                        .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
+                        .setAdvertiseMode(looking ? AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY : AdvertiseSettings.ADVERTISE_MODE_BALANCED)
                         .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM)
                         .setConnectable(true).setTimeout(0).build(),
                 new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(SERVICE)).build(), advertising);
@@ -114,7 +148,7 @@ final class PhoneLink {
 
     private final AdvertiseCallback advertising = new AdvertiseCallback() {
         @Override public void onStartSuccess(AdvertiseSettings s) {
-            Log.i(TAG, "advertising");
+            Log.i(TAG, "advertising" + (looking ? " often" : ""));
         }
 
         @Override public void onStartFailure(int error) {
@@ -197,7 +231,7 @@ final class PhoneLink {
             main.post(() -> {
                 boolean first = SERVICE.equals(s.getUuid());
                 if (first && server != null && server.addService(new BluetoothGattService(LAST, BluetoothGattService.SERVICE_TYPE_PRIMARY))) return;
-                advertise();
+                look();
             });
         }
 
@@ -208,7 +242,8 @@ final class PhoneLink {
                 mtus.remove(d.getAddress());
                 if (d.equals(mac)) {
                     dropMac();
-                    advertise();
+                    looking = false; // the phone has to call anew in any case
+                    look();
                 }
             });
         }

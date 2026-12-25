@@ -15,6 +15,7 @@ for everything new.
 - The switch for timers in Hungry Void only shows up on Android 17, because older versions don’t say when a timer ends.
 
 ### Fixed
+- After the phone had closed Relay, or lost the computer, it could take ten seconds to connect again. It is much faster now.
 - With buttons at the bottom of the screen, they covered the end of longer pages.
 
 ## 2.8.2 (2026-12-25)

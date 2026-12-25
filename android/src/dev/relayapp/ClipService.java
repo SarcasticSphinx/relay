@@ -757,6 +757,10 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         link.onMessage(message);
     }
 
+    @Override public void onCalm() {
+        stateChanged();
+    }
+
     @Override public void onDisconnected() {
         link.disconnected();
         files.disconnected();
