@@ -6,8 +6,6 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothGatt;
 import android.bluetooth.BluetoothGattCallback;
 import android.bluetooth.BluetoothGattCharacteristic;
-import android.bluetooth.BluetoothGattServer;
-import android.bluetooth.BluetoothGattServerCallback;
 import android.bluetooth.BluetoothGattService;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
@@ -29,7 +27,6 @@ import android.os.ParcelUuid;
 import android.util.Log;
 import java.io.IOException;
 import java.util.ArrayDeque;
-import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -46,7 +43,8 @@ import java.util.function.BiConsumer;
 final class Air {
     private static final String TAG = PhoneLink.TAG;
     private static final UUID PHONES = UUID.fromString("7B1E0005-5C0A-4B7E-9D43-C11BB21D6E01"),
-            MACS = UUID.fromString("7B1E0006-5C0A-4B7E-9D43-C11BB21D6E01"), ABOUT = UUID.fromString("7B1E0007-5C0A-4B7E-9D43-C11BB21D6E01");
+            MACS = UUID.fromString("7B1E0006-5C0A-4B7E-9D43-C11BB21D6E01");
+    static final UUID ABOUT = UUID.fromString("7B1E0007-5C0A-4B7E-9D43-C11BB21D6E01");
 
     /** The number for companies that have none. What follows is Relay's own. */
     private static final int NOBODY = 0xffff;
@@ -99,40 +97,45 @@ final class Air {
         return open(context, s);
     }
 
+    /** Where Macs nearby read about this phone. PhoneLink always offers it, and answers only while there is a Host. */
+    static BluetoothGattService forMacsNearby() {
+        BluetoothGattService s = new BluetoothGattService(PHONES, BluetoothGattService.SERVICE_TYPE_PRIMARY);
+        s.addCharacteristic(new BluetoothGattCharacteristic(ABOUT, BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ));
+        return s;
+    }
+
     /** Lets Macs nearby find this phone and call it. Used on the main thread; visitors come on their own. */
     static final class Host {
         private final Context context;
         private final BiConsumer<Mux, String> visitor;
-        private final byte[] about, partner;
+        private final PhoneLink link;
         private final BluetoothServerSocket door;
-        private final BluetoothGattServer server;
 
         /** `visitor` gets the connection and what tells the Mac apart from others. */
-        static Host start(Context context, String id, String paired, String name, BiConsumer<Mux, String> visitor) {
+        static Host start(Context context, PhoneLink link, String id, String paired, String name, BiConsumer<Mux, String> visitor) {
             if (!ready(context)) return null;
             try {
-                return new Host(context, id, paired, name, visitor);
+                return new Host(context, link, id, paired, name, visitor);
             } catch (IOException | RuntimeException e) {
+                link.setAbout(null);
                 Log.w(TAG, "can't be found over Bluetooth: " + e);
                 return null;
             }
         }
 
-        private Host(Context context, String id, String paired, String name, BiConsumer<Mux, String> visitor) throws IOException {
+        private Host(Context context, PhoneLink link, String id, String paired, String name, BiConsumer<Mux, String> visitor) throws IOException {
             this.context = context;
             this.visitor = visitor;
+            this.link = link;
+            BluetoothLeAdvertiser advertiser = manager(context).getAdapter().getBluetoothLeAdvertiser();
+            if (advertiser == null) throw new IOException("no advertiser");
             door = manager(context).getAdapter().listenUsingInsecureL2capChannel();
             About a = new About(door.getPsm(), id, paired, name);
-            about = a.bytes();
-            partner = a.partner();
-            server = manager(context).openGattServer(context, new Answers());
-            if (server == null) {
-                door.close();
-                throw new IOException("no server");
-            }
-            BluetoothGattService s = new BluetoothGattService(PHONES, BluetoothGattService.SERVICE_TYPE_PRIMARY);
-            s.addCharacteristic(new BluetoothGattCharacteristic(ABOUT, BluetoothGattCharacteristic.PROPERTY_READ, BluetoothGattCharacteristic.PERMISSION_READ));
-            server.addService(s);
+            link.setAbout(a.bytes());
+            advertiser.startAdvertising(new AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
+                    .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).setConnectable(true).setTimeout(0).build(),
+                    // Its own Mac leaves it alone: a second connection between the same two only disturbs the first.
+                    new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(PHONES)).addManufacturerData(NOBODY, a.partner()).build(), shown);
             new Thread(this::welcome).start();
         }
 
@@ -153,22 +156,6 @@ final class Air {
             }
         }
 
-        private final class Answers extends BluetoothGattServerCallback {
-            @Override public void onServiceAdded(int status, BluetoothGattService s) {
-                BluetoothLeAdvertiser a = manager(context).getAdapter().getBluetoothLeAdvertiser();
-                if (a != null) a.startAdvertising(new AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
-                        .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).setConnectable(true).setTimeout(0).build(),
-                        // Its own Mac leaves it alone: a second connection between the same two only disturbs the first.
-                        new AdvertiseData.Builder().addServiceUuid(new ParcelUuid(PHONES)).addManufacturerData(NOBODY, partner).build(), shown);
-            }
-
-            @Override public void onCharacteristicReadRequest(BluetoothDevice d, int id, int offset, BluetoothGattCharacteristic c) {
-                boolean ok = ABOUT.equals(c.getUuid()) && offset <= about.length;
-                server.sendResponse(d, id, ok ? BluetoothGatt.GATT_SUCCESS : BluetoothGatt.GATT_FAILURE, offset,
-                        ok ? Arrays.copyOfRange(about, offset, about.length) : null);
-            }
-        }
-
         private final AdvertiseCallback shown = new AdvertiseCallback() {
             @Override public void onStartSuccess(AdvertiseSettings s) {
                 Log.i(TAG, "can be found over Bluetooth");
@@ -181,11 +168,11 @@ final class Air {
 
         /** Those already here stay. */
         void stop() {
+            link.setAbout(null);
             try {
                 door.close();
                 BluetoothLeAdvertiser a = manager(context).getAdapter().getBluetoothLeAdvertiser();
                 if (a != null) a.stopAdvertising(shown);
-                server.close();
             } catch (IOException | RuntimeException e) {
                 Log.w(TAG, "stop being found: " + e);
             }

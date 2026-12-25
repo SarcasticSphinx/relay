@@ -11,6 +11,7 @@ import android.os.Looper;
 import android.os.ParcelUuid;
 import android.util.Log;
 import java.util.ArrayDeque;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -47,6 +48,8 @@ final class PhoneLink {
     private final ArrayDeque<byte[]> outgoing = new ArrayDeque<>();
     private final Map<String, Integer> mtus = new HashMap<>();
     private BluetoothGattServer server;
+    /** What Macs nearby may read about this phone, or null while it does not want to be found. */
+    private volatile byte[] about;
     private BluetoothGattCharacteristic tx;
     private BluetoothDevice mac;
     private boolean sending;
@@ -103,6 +106,10 @@ final class PhoneLink {
         }
         server = null;
         mtus.clear();
+    }
+
+    void setAbout(byte[] about) {
+        this.about = about;
     }
 
     /**
@@ -229,8 +236,11 @@ final class PhoneLink {
     private final BluetoothGattServerCallback callback = new BluetoothGattServerCallback() {
         @Override public void onServiceAdded(int status, BluetoothGattService s) {
             main.post(() -> {
-                boolean first = SERVICE.equals(s.getUuid());
-                if (first && server != null && server.addService(new BluetoothGattService(LAST, BluetoothGattService.SERVICE_TYPE_PRIMARY))) return;
+                // All of them are there before the Mac comes, and stay. Until Android 13, the Mac hears of any change as if everything had
+                // changed, and hangs up. That happened whenever the phone was locked or Relay was opened.
+                if (server != null && SERVICE.equals(s.getUuid()) && server.addService(Air.forMacsNearby())) return;
+                if (server != null && !LAST.equals(s.getUuid())
+                        && server.addService(new BluetoothGattService(LAST, BluetoothGattService.SERVICE_TYPE_PRIMARY))) return;
                 look();
             });
         }
@@ -250,6 +260,15 @@ final class PhoneLink {
 
         @Override public void onMtuChanged(BluetoothDevice d, int mtu) {
             main.post(() -> mtus.put(d.getAddress(), mtu));
+        }
+
+        @Override public void onCharacteristicReadRequest(BluetoothDevice d, int id, int offset, BluetoothGattCharacteristic c) {
+            byte[] a = Air.ABOUT.equals(c.getUuid()) ? about : null;
+            boolean ok = a != null && offset <= a.length;
+            main.post(() -> {
+                if (server != null) server.sendResponse(d, id, ok ? BluetoothGatt.GATT_SUCCESS : BluetoothGatt.GATT_FAILURE, offset,
+                        ok ? Arrays.copyOfRange(a, offset, a.length) : null);
+            });
         }
 
         @Override public void onDescriptorReadRequest(BluetoothDevice d, int id, int offset, BluetoothGattDescriptor x) {

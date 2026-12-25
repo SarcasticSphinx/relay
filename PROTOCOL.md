@@ -145,7 +145,8 @@ The phone's limits are the same as the Mac's. A file from the paired Mac comes b
 Not on Windows.
 
 For 10 minutes after its user has opened Relay, a device can also be found over Bluetooth: a Mac advertises `7B1E0006-...`, a phone
-`7B1E0005-...`, only while it is unlocked. Both follow the same setting as above. The service has one value to read, `7B1E0007-...`:
+`7B1E0005-...`, only while it is unlocked. Both follow the same setting as above. A phone always has its service
+and refuses to be read the rest of the time, because adding or removing it makes its own Mac hang up. The service has one value to read, `7B1E0007-...`:
 `version 1 | channel (2) | id (8) | paired (8) | name`. The channel is an L2CAP one without Bluetooth's own encryption, because everything that
 matters on it is encrypted already. `id` and `paired` are those announced on a network, and `paired` is zero for a device that has no partner.
 A phone also advertises the first 4 bytes of `paired` as manufacturer data with the number 0xFFFF, so that its own Mac does not connect a

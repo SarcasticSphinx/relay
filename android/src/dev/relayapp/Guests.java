@@ -83,7 +83,7 @@ final class Guests {
         if (SystemClock.elapsedRealtime() > findableUntil) now = null;
         if (now == null ? airShown == null : now.equals(airShown)) return;
         if (air != null) air.stop();
-        air = now == null ? null : Air.Host.start(service, ownId(), tag, name, this::called);
+        air = now == null ? null : Air.Host.start(service, service.bluetooth, ownId(), tag, name, this::called);
         airShown = air == null ? null : now;
     }
 

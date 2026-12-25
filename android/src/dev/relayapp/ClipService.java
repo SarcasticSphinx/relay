@@ -101,9 +101,9 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
                 Manifest.permission.BROADCAST_SMS, null);
         instance = this;
         guests = new Guests(this);
+        bluetooth.start();
         guests.update();
         watchTaps();
-        bluetooth.start();
         watchScreenshots();
         stateChanged();
         worker.execute(() -> Targets.update(this));
