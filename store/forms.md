@@ -6,7 +6,7 @@ Read each one before sending it: the account’s owner is responsible for them. 
 Some of it is restricted: all features need the computer app and a second device.
 > Relay needs a free companion app on a Mac (macOS 14+) or a PC (Windows 10/11): https://github.com/SarcasticSphinx/relay/releases/latest. There is no account or password.
 > 1. Install and open Relay on the computer, with Bluetooth on. Its pairing window opens.
-> 2. On the phone, open Relay and tap Allow, then Open Accessibility. Read "What Relay can see", tap "I agree" and turn Relay on.
+> 2. On the phone, open Relay and tap Allow, then Open Accessibility. Read "How Relay uses Accessibility", tap "I agree" and turn Relay on.
 > 3. Go back to Relay. The same six digits appear on both devices. Confirm on both.
 > 4. Copy text on one device and paste it on the other.
 > 5. For Hungry Void without a computer action: turn it on in Relay, then turn on the flashlight. A ring appears around the camera.
@@ -28,12 +28,13 @@ Utility. No to violence, sexuality, language, drugs and gambling. Users can send
 ## Accessibility service
 - Is it an accessibility tool? **No.**
 - Purpose: app functionality.
-- Does it collect or share personal or sensitive data through it? Answer **yes** and choose what fits copied text, because it goes to the user’s own computer. The screen in the app says so as well.
-> Relay connects a phone and the user’s own computer. The AccessibilityService API is used to (1) notice when the user copies text, so that it can be pasted on the paired computer; (2) show Relay’s own controls over other apps: a ring around the front camera, cards for files, and a screen to stop the phone ringing; (3) see where the status bar icons are and which app is in front, so that the ring covers nothing; and (4) type a login code into an empty field after the user taps a button. Copied text goes only to the computer the user paired, end-to-end encrypted. Nothing else that is seen on the screen is stored or sent. The service never acts by itself beyond these fixed rules.
+- Does it collect or share personal or sensitive data through it? Answer **yes** and choose **Other user-generated content** (under App activity), because copied text goes to the user’s own computer.
+  The screen in the app has to name the same type and say “collects”: Google rejected 2.8.2 on 31 December 2026 because it did not.
+> Relay connects a phone and the user’s own computer. The AccessibilityService API is used to (1) collect the text the user copies in any app (other user-generated content) and send it to the paired computer, so that it can be pasted there, even when Relay is closed; (2) show Relay’s own controls over other apps: a ring around the front camera, cards for files, and a screen to stop the phone ringing; (3) see where the status bar icons are and which app is in front, so that the ring covers nothing; and (4) type a login code into an empty field after the user taps a button. Copied text goes only to the computer the user paired, end-to-end encrypted. Nothing else that is seen on the screen is stored or sent. The service never acts by itself beyond these fixed rules.
 
 **The video** (`videos/accessibility.mp4`; both videos go to Google Drive, “Anyone with the link”, Viewer) shows, in one go:
 1. Open Relay for the first time and allow nearby devices.
-2. Tap Open Accessibility. Show all of "What Relay can see".
+2. Tap Open Accessibility. Show all of "How Relay uses Accessibility".
 3. Tap Not now, to show that nothing is turned on.
 4. Tap Open Accessibility again, tap I agree, and turn Relay on in Android’s settings.
 5. Pair, copy text on the phone and paste it on the computer.

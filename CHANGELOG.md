@@ -3,6 +3,12 @@
 What changed for the people who use Relay. All apps share one version number. Older versions work with newer ones, but update both sides
 for everything new.
 
+## 2.8.4 (2026-12-31)
+
+### Changed
+- Before you turn Relay on under Accessibility, it says more clearly that it collects the text you copy and sends it to your computer, even
+  when Relay is closed. What Relay does has not changed.
+
 ## 2.8.3 (2026-12-25)
 
 **Update Relay on your Mac.** The apps for Android and Windows are the same as in 2.8.2, except for the version number.

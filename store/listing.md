@@ -42,7 +42,7 @@ GET BOTH HALVES
 Relay needs its other half on your Mac or Windows PC: github.com/SarcasticSphinx/relay
 
 ACCESSIBILITY SERVICE
-Relay uses Android’s AccessibilityService API to show Hungry Void and other cards over your apps, to notice when you copy text, and to fill in a login code when you tap the button for it. What you copy goes only to the computer you paired. Relay doesn’t keep or send anything else it sees on the screen. It asks for your agreement first.
+Relay uses Android’s AccessibilityService API to collect the text you copy in any app and send it to the computer you paired, so that you can paste it there, even when Relay is closed or not in use. This is user-generated content, such as messages, notes, links and numbers. It goes only to your paired computer, encrypted. Relay also uses the API to show Hungry Void and other cards over your apps, and to fill in a login code when you tap the button for it. It doesn’t keep or send anything else it sees on the screen. It asks for your agreement first.
 
 GOOD TO KNOW
 • Needs Android 14 or later and Bluetooth, and a Mac with macOS 14 or later or a PC with Windows 10 or 11.

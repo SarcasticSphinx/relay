@@ -617,7 +617,7 @@ public class MainActivity extends Activity {
         return List.of(
                 step(step, 1, R.drawable.ic_bluetooth, "Allow Bluetooth", "Android calls this “Nearby devices”", v -> allowBluetooth()),
                 step(step, 2, R.drawable.ic_accessibility, "Turn on Relay",
-                        "In Accessibility, choose Relay. This lets it run in the background and notice when you copy text.", v -> turnOn()),
+                        "In Accessibility, choose Relay. This lets it collect the text you copy and send it to your computer, even when Relay is closed.", v -> turnOn()),
                 step(step, 3, R.drawable.ic_mac, "Connect to your computer", s.running && !s.bluetoothOn ? "Turn on Bluetooth first"
                         : "Open Relay on your computer and keep this screen open. A code will appear on both.", s.bluetoothOn ? null : v -> openBluetooth()));
     }
@@ -654,13 +654,15 @@ public class MainActivity extends Activity {
 
     /** What Google Play wants people to read, and agree to, before they turn on an accessibility service. Nothing else belongs here. */
     private void showAccess() {
-        header("What Relay can see", true);
-        intro("Relay uses Android’s Accessibility service (AccessibilityService API) to work while you use other apps.");
+        header("How Relay uses Accessibility", true);
+        // Google wants it said in this way: the app collects this, for that, and when. It has to name what the form in Play Console names.
+        intro("Relay collects the text you copy in any app and sends it to the computer you paired, so that you can paste it there. "
+                + "It does this even when Relay is closed or not in use. For this, it uses Android’s AccessibilityService API.");
         add(ui.group(List.of(
-                row(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "What you copy", "Relay notices when you copy text and sends it to the computer you paired. It leaves out what apps mark as private, such as passwords."),
-                row(R.drawable.ic_accessibility, Ui.Hue.CYAN, "Parts of the screen", "Which app is open, where the icons at the top are, and whether a text field is empty, to place Hungry Void and to fill in a login code when you ask for it. Relay doesn’t keep or send any of this."),
-                row(R.drawable.ic_ring, Ui.Hue.ORANGE, "What it shows over other apps", "Hungry Void around the camera, cards for files, and a screen to stop the ringing when you look for your phone."),
-                row(R.drawable.ic_shield, Ui.Hue.GREEN, "Who gets it", "Only the computer you paired, encrypted. Relay has no server, and its makers get nothing.")), new ArrayList<>()), 24);
+                row(R.drawable.ic_clipboard, Ui.Hue.VIOLET, "What Relay collects: text you copy", "This is user-generated content: messages, notes, links, addresses, numbers and anything else you copy. If it is a link, number or address, Relay also offers to open it. Relay leaves out what apps mark as private, but not every app marks passwords."),
+                row(R.drawable.ic_shield, Ui.Hue.GREEN, "Who gets it", "Only the computer you paired, encrypted. Relay has no server, and its makers get nothing. You can stop the sending under Clipboard."),
+                row(R.drawable.ic_accessibility, Ui.Hue.CYAN, "What Relay only looks at", "Which app is open, where the icons at the top are, and whether a text field is empty, to place Hungry Void and to fill in a login code when you ask for it. Relay doesn’t keep or send any of this."),
+                row(R.drawable.ic_ring, Ui.Hue.ORANGE, "What it shows over other apps", "Hungry Void around the camera, cards for files, and a screen to stop the ringing when you look for your phone.")), new ArrayList<>()), 24);
         LinearLayout row = new LinearLayout(this);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
         p.setMarginEnd(ui.dp(8));
