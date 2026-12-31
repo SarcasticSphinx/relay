@@ -1,6 +1,6 @@
 # Relay’s privacy policy
 
-*24 December 2026. This is about Relay for Android, Mac and Windows.*
+*31 December 2026. This is about Relay for Android, Mac and Windows.*
 
 **Relay has no server, no accounts, no ads and no analytics. What you copy and send goes straight from one of your devices to the other.
 The people who make Relay never receive any of it.**
@@ -22,9 +22,15 @@ direction under Clipboard.
 
 ## Accessibility service on Android
 
-Relay uses Android’s AccessibilityService API to notice when you copy text, to show things over other apps, and to fill in a login code when you
-tap the button for it. For that, it sees which app is open, where the icons at the top of the screen are, and whether a text field is
-empty. It doesn’t keep or send any of this. Relay asks for your agreement in the app before you turn the service on.
+Relay uses Android’s AccessibilityService API to collect the text you copy in any app and send it to the computer you paired, so that you can
+paste it there. It does this even when Relay is closed or not in use. This text is user-generated content: messages, notes, links, addresses,
+numbers and anything else you copy. It goes only to your paired computer, encrypted. If it is a link, number or address, Relay also offers to
+open it on the phone.
+
+Relay uses the same API to show things over other apps, and to fill in a login code when you tap the button for it. For that, it looks at which
+app is open, where the icons at the top of the screen are, and whether a text field is empty. It doesn’t keep or send any of this.
+
+Relay explains this in the app and asks for your agreement before you turn the service on.
 
 ## On Android 12
 

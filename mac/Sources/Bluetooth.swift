@@ -25,6 +25,8 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     /// When something last came from the phone.
     private var heard = Date.distantPast
     private var rescan: Timer?
+    /// macOS may still hold a request to connect that was never withdrawn.
+    private var stale = false
 
     func start() {
         central = CBCentralManager(delegate: self, queue: .main)
@@ -43,8 +45,17 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     func scan() {
         guard central.state == .poweredOn, phone == nil else { return }
+        if stale { return renew() }
         central.stopScan()
         central.scanForPeripherals(withServices: [Bluetooth.service])
+    }
+
+    /// Whenever the Mac sleeps, Bluetooth is off for apps. macOS then takes no cancellation but keeps the request to connect, and
+    /// the phone has a new address by the next time. After about 25 of them macOS refuses every new one. Only a new manager clears them.
+    private func renew() {
+        stale = false
+        central.delegate = nil
+        central = CBCentralManager(delegate: self, queue: .main) // scans as soon as it is ready
     }
 
     func send(_ message: Data) {
@@ -101,7 +112,10 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if central.state == .poweredOn { scan() } else if phone != nil { lost() }
+        if central.state == .poweredOn { scan() } else if phone != nil {
+            stale = true
+            lost()
+        }
         onPowerChanged()
     }
 
@@ -120,7 +134,10 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        if peripheral == phone { lost() }
+        guard peripheral == phone else { return }
+        log.error("can't connect over Bluetooth: \(error?.localizedDescription ?? "", privacy: .public)")
+        stale = true
+        lost()
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {

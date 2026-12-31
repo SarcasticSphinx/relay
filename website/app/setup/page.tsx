@@ -18,7 +18,7 @@ const phone: Step[] = [
       </ul>
     </>
   ) },
-  { title: "Give Relay access", drawing: <Drawing name="access" />, text: <p>Open Relay on the phone. Tap <strong>Allow</strong>, then <strong>Open Accessibility</strong>. Read what Relay can see, tap <strong>I agree</strong>, and turn Relay on.</p> },
+  { title: "Give Relay access", drawing: <Drawing name="access" />, text: <p>Open Relay on the phone. Tap <strong>Allow</strong>, then <strong>Open Accessibility</strong>. Read how Relay uses Accessibility, tap <strong>I agree</strong>, and turn Relay on.</p> },
   { title: "If the setting is restricted", drawing: <Drawing name="restricted" />, text: <p>Some phones block it at first. Go to Settings &gt; Apps &gt; Relay, tap <strong>⋮</strong> and choose <strong>Allow restricted settings</strong>. Then turn Relay on again.</p> },
   { title: "Keep both close", drawing: <Drawing name="near" />, text: <p>Turn on Bluetooth on both. Leave Relay open on the phone, and the pairing window open on the computer.</p> },
   { title: "Compare the codes", drawing: <Drawing name="code" />, text: <p>The same six digits appear on both. Confirm on each one, and you’re done. From now on they find each other by themselves.</p> },

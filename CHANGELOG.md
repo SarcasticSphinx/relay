@@ -19,6 +19,20 @@ for everything new.
 - After the phone had closed Relay, or lost the computer, it could take ten seconds to connect again. It is much faster now.
 - With buttons at the bottom of the screen, they covered the end of longer pages.
 
+## 2.8.4 (2026-12-31)
+
+### Changed
+- Before you turn Relay on under Accessibility, it says more clearly that it collects the text you copy and sends it to your computer, even
+  when Relay is closed. What Relay does has not changed.
+
+## 2.8.3 (2026-12-25)
+
+**Update Relay on your Mac.** The apps for Android and Windows are the same as in 2.8.2, except for the version number.
+
+### Fixed
+- Mac: after your Mac had slept many times, Relay could stop connecting to the phone and only say “Not nearby”, even with the phone next
+  to it, until you opened Relay again.
+
 ## 2.8.2 (2026-12-25)
 
 ### Changed

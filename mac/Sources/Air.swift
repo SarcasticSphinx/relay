@@ -208,6 +208,8 @@ final class AirFinder: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         for d in all { central?.cancelPeripheralConnection(d) }
         tries = [:]
         phones = [:]
+        // Requests from before the Mac slept end only with their manager.
+        if calls.isEmpty { central = nil }
     }
 
     private func scan() {
