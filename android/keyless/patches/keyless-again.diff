@@ -1,0 +1,218 @@
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -146,6 +146,7 @@
+ const char *tinyasr_session_finish(tinyasr_session *s);
+ void tinyasr_session_louder(tinyasr_session *s, float times); /* Keyless: the model hears what follows so many times louder, the voice detector doesn't */
+ float tinyasr_session_quiet(const tinyasr_session *s); /* Keyless: how long nobody has spoken (s) */
++void tinyasr_session_resume(tinyasr_session *s); /* Keyless: more follows after finish, or after words that somebody else has heard: as if the speaker had only paused */
+ const char *tinyasr_session_lang(const tinyasr_session *s); /* the model's code for the session's language (valid while the models are loaded) */
+ /* Context biasing from raw text (any may be NULL/empty): chat/contact title (highest priority), chat description/bio,
+  * media caption. Common 1-piece words are filtered out automatically using the model's BPE vocabulary.
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -488,6 +488,15 @@
+     put(&mut s.out, &e)
+ }
+ 
++/// Keyless: more follows after all, as if the speaker had only paused; also without `tinyasr_session_finish`, when somebody else has heard the last words.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_resume(s: *mut CSession) {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    if let Some(s) = unsafe { s.as_mut() } {
++        s.s.resume();
++    }
++}
++
+ /// The session's language code (valid while the models are loaded).
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_session_lang(s: *const CSession) -> *const c_char {
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -2554,6 +2554,30 @@
+             self.greedy(enc, te, lang, &mut dec, 0)
+         };
+         if serial_dec { crate::par::serial(search) } else { search() }
++    }
++
++    /// Keyless: how near the search was to ending the sentence behind the first `n` of these tokens, where it went on without a mark.
++    pub fn nearly_ended(&self, enc: &[f32], te: usize, lang: usize, toks: &[Token], n: usize) -> f32 {
++        if n == 0 || te == 0 {
++            return 0.0;
++        }
++        let mut dec = Decoding::new(self, lang);
++        self.ensure_lang(&mut dec, lang);
++        for k in &toks[..n] {
++            self.advance(&mut dec, k.id);
++        }
++        let (from, to) = (toks[n - 1].frame as usize, toks.get(n).map_or(te, |k| k.frame as usize + 1).min(te));
++        let (d, jd, (out, ids)) = (enc.len() / te, self.joiner.enc.n(), &self.joiner.out[lang]);
++        let ep = self.joiner.enc.apply(&enc[from * d..to * d], to - from);
++        let ends = |id: u32| self.pieces.get(id as usize).is_some_and(|p| ["।", ".", "?", "!"].contains(&p.trim_start_matches('▁')));
++        let mut none = 1.0;
++        for e in ep.chunks_exact(jd) {
++            let h: Vec<f32> = e.iter().zip(&dec.out).map(|(e, o)| tanh(e + o)).collect();
++            let logit = out.apply(&h, 1);
++            let lse = crate::kernels::log_sum_exp(&logit, logit.iter().cloned().fold(f32::MIN, f32::max));
++            none *= 1.0 - ids.iter().zip(&logit).filter(|(id, _)| ends(**id)).map(|(_, v)| exp(v - lse)).sum::<f32>();
++        }
++        1.0 - none
+     }
+ 
+     /// Second pass + P(the speaker has finished) from the end-of-turn head (None if the file has no head): the last
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -101,6 +101,8 @@
+     ev: Vec<Event>,
+     silence: bool,           // Keyless: a silence ended the last sentence
+     behind: Option<String>,  // and the mark it has when it is heard together with what follows
++    stopped: bool,  // the speaker had stopped there, and not only paused
++    base: u32,               // the frame the stream began at
+     unfinished: bool, // in a pause the end-of-turn head says the speaker goes on after
+     skip_stream: bool, // second-pass only (enabled dynamically when falling behind)
+     stream_secs: f64,  // cumulative wall time spent in stream.accept()
+@@ -158,6 +160,8 @@
+             ev: Vec::new(),
+             silence: false,
+             behind: None,
++            stopped: false,
++            base: 0,
+             unfinished: false,
+             skip_stream: false,
+             stream_secs: 0.0,
+@@ -240,7 +244,8 @@
+         }
+         self.finished = true;
+         if !self.skip_stream {
+-            self.stoks.extend(self.stream.finish());
++            let new = self.stream.finish();
++            self.heard_live(new);
+         }
+         // Keyless: what a pause already heard in full, with the wide beam, is not heard again
+         if !(self.opt.low_cpu && self.full_best && !self.full_dirty) {
+@@ -259,8 +264,42 @@
+             }
+         }
+         core::mem::take(&mut self.ev)
++    }
++
++    /// Keyless: after `finish` the speaker goes on all the same, as if they had only paused: what follows is heard together with the end of what they said
++    /// before. Without a `finish` somebody else has heard the last words, and they are done with.
++    pub fn resume(&mut self) {
++        if !self.finished {
++            let after = self.open.last().map_or(self.open0 as f64 / SR as f64, |w| w.te + 0.04);
++            let rest: Vec<W> = self.stream_words().into_iter().filter(|w| w.t >= after).collect();
++            self.open.extend(rest);
++            self.commit(true);
++        }
++        self.finished = false;
++        self.stream = self.m.asr.stream(self.lang);
++        self.base = (self.pos / FR) as u32;
++        for words in [&mut self.open, &mut self.sure] {
++            words.clear();
++        }
++        for ends in [&mut self.open_ends, &mut self.prev_ends] {
++            ends.clear();
++        }
++        self.stoks.clear();
++        self.ev.clear();
++        self.last_shown.clear();
++        (self.ntok, self.heard, self.dec_len) = (0, 0, 0);
++        (self.full_at, self.turn0) = (self.pos, self.pos);
++        (self.full_dirty, self.full_best, self.spoke, self.eou, self.unfinished, self.skip_stream) = (false, false, false, false, false, false);
++        (self.gap, self.stream_secs, self.stream_aud) = (0.0, 0.0, 0);
++        self.stopped = true;
+     }
+ 
++    /// Keyless: the stream's own time begins where it does.
++    fn heard_live(&mut self, new: Vec<Token>) {
++        let base = self.base;
++        self.stoks.extend(new.into_iter().map(|t| Token { frame: t.frame + base, ..t }));
++    }
++
+     fn now(&self) -> Option<f64> {
+         if let Some(c) = &self.opt.clock {
+             return Some(c());
+@@ -419,7 +458,8 @@
+         // the search on this thread: other threads sleep through its small steps (fewer cycles, a few ms later);
+         // in low_cpu mode, mid-sentence live refreshes use greedy (beam 1), while sentence-end / finish use opt.beam
+         let beam = if self.opt.low_cpu && !final_pass { 1 } else { self.opt.beam };
+-        let tk = self.m.asr.full(&x, self.lang, beam, true, self.ctx_graph.as_ref());
++        let (enc, te) = self.m.asr.encode_audio(&x, self.lang).unwrap_or_default();
++        let tk = if te == 0 { Vec::new() } else { self.m.asr.search(&enc, te, self.lang, beam, true, self.ctx_graph.as_ref()) };
+         let secs = match (t0, self.now()) {
+             (Some(a), Some(b)) => b - a,
+             _ => x.len() as f64 / SR as f64 * self.opt.decode_rtf as f64,
+@@ -434,7 +474,8 @@
+         let mult = if self.skip_stream { 1.5 } else if self.opt.low_cpu { 3.0 } else { 2.0 };
+         self.gap = mult * secs * SR as f64;
+         // output frames are 40 ms = one input frame: back to the original timeline
+-        let tk: Vec<Token> = tk.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
++        let heard = tk;
++        let tk: Vec<Token> = heard.iter().map(|t| Token { frame: map[(t.frame as usize).min(map.len() - 1)] as u32, ..*t }).collect();
+         let all = words(&self.m.asr.pieces, &tk, 0.0);
+         let prev = core::mem::take(&mut self.open);
+         // the left context's own words are dropped
+@@ -445,6 +486,13 @@
+         const KEEP_BEFORE_CUT: f64 = 0.25;
+         if self.silence && self.ctx_len > 0 {
+             self.behind = all.iter().take_while(|w| w.t < o0).last().map(|w| mark(&w.w));
++            // who stopped there on purpose was rather at the end of a sentence than in the middle of one
++            if self.stopped && self.behind.as_deref() == Some("") {
++                let n = tk.iter().position(|k| k.frame as f64 * 0.04 >= o0 && self.m.asr.pieces[k.id as usize].starts_with('▁')).unwrap_or(tk.len());
++                if self.m.asr.nearly_ended(&enc, te, self.lang, &heard, n) > 0.4 {
++                    self.behind = Some(end_mark(&self.m.asr.langs[self.lang]).into());
++                }
++            }
+         }
+         let mut open: Vec<W> = all
+             .into_iter()
+@@ -507,6 +555,7 @@
+         if let Some(mark) = self.behind.take() {
+             self.ev.push(Event::Mark(mark));
+         }
++        self.stopped = false;
+         self.silence = false;
+         self.ev.push(Event::Commit(words));
+         self.ended = is_end(&self.open[n - 1].w, &self.m.asr.langs[self.lang]);
+@@ -546,7 +595,10 @@
+     fn commit(&mut self, all: bool) {
+         let ws = &self.open;
+         if all {
+-            self.freeze(ws.len(), self.pos, 0);
++            // Keyless: what comes next may go on with it, see `resume`
++            let n = ws.len();
++            self.freeze(n, self.pos, self.before(self.pos));
++            self.silence = self.ctx_len > 0 && (n > 0 || self.silence);
+             return;
+         }
+         let at = |j: usize| ((ws[j].te + ws[j + 1].t) / 2.0 * SR as f64).round() as i64;
+@@ -595,11 +647,16 @@
+         if !is_end(&last.w, &self.m.asr.langs[self.lang]) {
+             last.w = crate::compat::cat_char(trim_trail(&last.w, &self.m.asr.langs[self.lang]), end_mark(&self.m.asr.langs[self.lang]));
+         }
+-        // from the start of a word
+-        let (cut, te) = (self.pos - FR, last.te);
+-        let from = self.open.iter().map(|w| w.t).find(|t| te - t <= BEFORE).unwrap_or(te);
+-        self.freeze(self.open.len(), cut, cut - ((from - 0.1).max(0.0) * SR as f64) as i64);
++        let cut = self.pos - FR;
++        self.freeze(self.open.len(), cut, self.before(cut));
+         self.silence = self.ctx_len > 0;
++    }
++
++    /// Keyless: how much ahead of sample `cut` is heard together with what follows, from the start of a word.
++    fn before(&self, cut: i64) -> i64 {
++        let te = self.open.last().map_or(0.0, |w| w.te);
++        let from = self.open.iter().map(|w| w.t).find(|t| te - t <= BEFORE).unwrap_or(te);
++        cut - ((from - 0.1).max(0.0) * SR as f64) as i64
+     }
+ 
+     /// End of audio with the last sentence open: if it ends with no mark or a plain full stop, the end-of-turn head
+@@ -646,7 +703,7 @@
+         if !self.skip_stream {
+             let t0 = self.now();
+             let new = self.stream.accept(&f[..fr.len()]);
+-            self.stoks.extend(new);
++            self.heard_live(new);
+             if let (Some(a), Some(b)) = (t0, self.now()) {
+                 self.stream_secs += b - a;
+                 self.stream_aud += FR;

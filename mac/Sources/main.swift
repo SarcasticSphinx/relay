@@ -109,6 +109,10 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     private lazy var cardPanel = CardPanel(cards)
     private let bluetooth = Bluetooth()
     private let clipboard = Clipboard()
+    private let keyless = Keyless(KeylessPacks(KeyFile.url.deletingLastPathComponent().appendingPathComponent("keyless")), lists: Bundle.main.resourceURL!.appendingPathComponent("keyless"))
+    private let note = KeylessNote()
+    private var typing = (at: Date.distantPast, may: false)
+    private lazy var keylessLook = KeylessLook(statusItem.button)
     private let screenshots = Screenshots()
     private var screenshotsRefused = false
     private let beacon = Beacon()
@@ -137,6 +141,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         NSApp.mainMenu = shortcuts
 
+        startKeyless()
         bluetooth.onReady = { [weak self] in self?.connected() }
         bluetooth.onMessage = { [weak self] in self?.link.onMessage($0) }
         bluetooth.onDisconnected = { [weak self] in self?.link.disconnected(); self?.files.disconnected() }
@@ -259,6 +264,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
             self?.model.phase = matches ? .confirming : .waiting
             self?.link.confirmPairing(matches: matches)
         }
+        bluetooth.welcomeAll()
         pairingTimer?.invalidate()
         pairingTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in self?.tryPairing() }
         tryPairing()
@@ -357,12 +363,20 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
     func phoneNotReady() {
         if pairing, case .waiting = model.phase { return }
         needsPairingAgain = !pairing
-        retrySession(after: pairing ? 2 : 30)
+        if pairing || link.awaitingPhone { retrySession(after: pairing ? 2 : 30) } else { leave() }
     }
 
     func authenticationFailed() {
         needsPairingAgain = true
-        retrySession(after: 30)
+        leave()
+    }
+
+    /// Someone else's phone nearby may have answered, and must not keep the Mac from its own one.
+    private func leave() {
+        DispatchQueue.main.async { [weak self] in // the message is still being read
+            guard let self, !self.link.secure, !self.pairing else { return }
+            self.bluetooth.leave()
+        }
     }
 
     private func retrySession(after seconds: Double) {
@@ -375,7 +389,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
 
     func stateChanged() {
         if link.secure { needsPairingAgain = false; log.notice("secure connection ready") } else { phone = nil }
-        statusItem.button?.image = Logo.menuBar
+        if !keylessLook.isIcon { statusItem.button?.image = Logo.menuBar }
         statusItem.button?.setAccessibilityLabel("Relay: \(status)")
         statusItem.button?.appearsDisabled = !link.secure
         statusItem.button?.toolTip = status
@@ -403,7 +417,7 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
               name: savedPhoneName.capitalizedFirst, battery: link.secure ? phone?.battery : nil, trouble: bluetooth.problem, again: needsPairingAgain,
               sending: sender.activity, receiving: files.activity + nearby.activity,
               pictures: clipboard.pictures, picturesRefused: screenshotsRefused && !clipboard.pictures, nearby: nearby.isOn, login: SMAppService.mainApp.status == .enabled, remembers: nearby.remembersPhones,
-              clipboardAllowed: clipboard.alwaysAllowed, inShareMenu: ShareMenu.isOn)
+              clipboardAllowed: clipboard.alwaysAllowed, inShareMenu: ShareMenu.isOn, keyless: keylessNow)
     }
 
     @objc private func showHome() {
@@ -435,9 +449,76 @@ final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate, NS
         case .login: toggleLogin()
         case .forget: nearby.forgetPhones()
         case .guide: showGuide()
+        case .keyless(let what): act(what)
         case .quit: NSApp.terminate(nil)
         }
         home.refresh()
+    }
+
+    // MARK: Keyless
+
+    private func startKeyless() {
+        keyless.changed = { [weak self] in self?.keylessLook.listen($0 == .listening) }
+        keyless.voice = { [weak self] in self?.keylessLook.hear($0) }
+        keyless.says = { [note] in note.show($0, $1) }
+        keyless.copy = { [clipboard] in clipboard.write($0) } // not to the phone
+        keyless.packs.changed = { [weak self] in
+            guard let self else { return }
+            if !keyless.packs.fetching { keyless.refresh() }
+            home.refresh()
+        }
+        keyless.refresh()
+        let open = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }
+        log.notice("Keyless may type in \(open.filter(Typist.allowed).count) of \(open.count) open apps, in any: \(Typist.anywhere)")
+        if UserDefaults.standard.bool(forKey: Keyless.Wish.on) { keyless.packs.fetch() } // it may have been interrupted
+    }
+
+    private var keylessNow: KeylessHome.Now {
+        let d = UserDefaults.standard, p = keyless.packs
+        var n = KeylessHome.Now(on: d.bool(forKey: Keyless.Wish.on), ready: p.ready, failed: p.failed, percent: p.percent)
+        n.needsMicrophone = KeylessMic.refused
+        n.needsTyping = home.isOpen && n.on && !mayTypeSomewhere
+        n.key = d.string(forKey: Keyless.Wish.key).flatMap(HoldKeyWatch.Key.init) ?? .rightOption
+        n.speak = d.string(forKey: Keyless.Wish.speak) ?? "auto"
+        n.roman = d.bool(forKey: Keyless.Wish.roman)
+        n.sign = d.string(forKey: Keyless.Wish.sign) ?? "ch"
+        n.spoken = d.object(forKey: Keyless.Wish.spoken) as? Bool ?? true
+        n.brief = d.bool(forKey: Keyless.Wish.brief)
+        n.near = d.object(forKey: Keyless.Wish.near) as? Bool ?? true
+        n.learned = home.isOpen && n.ready ? keyless.words : []
+        return n
+    }
+
+    /// Asked at most every few seconds, as the panel looks twice a second.
+    private var mayTypeSomewhere: Bool {
+        if -typing.at.timeIntervalSinceNow > 3 { typing = (Date(), Typist.allowedSomewhere) }
+        return typing.may
+    }
+
+    private func act(_ action: KeylessHome.Action) {
+        let d = UserDefaults.standard
+        switch action {
+        case .toggle:
+            let on = !d.bool(forKey: Keyless.Wish.on)
+            d.set(on, forKey: Keyless.Wish.on)
+            keyless.refresh()
+            guard on else { break }
+            keyless.packs.fetch()
+            KeylessMic.ask { [weak self] _ in self?.home.refresh() }
+        case .again: keyless.packs.fetch()
+        case .microphone:
+            home.close()
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+        case .typing:
+            home.close()
+            Typist.ask() // so that Relay is in the list
+            NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        case .remove: keyless.packs.remove()
+        case .forget(let heard): keyless.forget(heard)
+        case .wish(let name, let value):
+            d.set(value, forKey: name)
+            keyless.refresh()
+        }
     }
 
     /// A click opens Relay, and another one closes it. With two fingers, or Control, there is only what every app in the menu bar has.

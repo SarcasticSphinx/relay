@@ -28,8 +28,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Asked for only when “New screenshots” is turned on. -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <!-- Only so that the ring around the camera can follow what Spotify plays. Android has no other permission for that. The
-         microphone itself is never used. -->
+    <!-- For Keyless, which listens only between two taps of the user, and so that the ring around the camera can follow what Spotify
+         plays, for which Android has no other permission. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -43,7 +43,7 @@
         <package android:name="com.spotify.music" />
     </queries>
 
-    <application android:label="Relay" android:icon="@mipmap/icon" android:allowBackup="false"
+    <application android:label="Relay" android:icon="@mipmap/icon" android:allowBackup="false" android:extractNativeLibs="false"
         android:theme="@style/App">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask">
             <intent-filter>

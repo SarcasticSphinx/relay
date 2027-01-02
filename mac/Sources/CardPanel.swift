@@ -1,16 +1,18 @@
 import AppKit
 import SwiftUI
 
-/// Shows the card for files on their way at the top of the screen. Its shape and movements are those of
-/// android/src/dev/relayapp/Popup.java and of the card in windows/ui/ui.html.
+/// Shows the card for files on their way, in a drop out of the camera's edge. What is on it is the same as on the cards of
+/// android/src/dev/relayapp/Popup.java and windows/ui/ui.html.
 final class CardPanel: NSObject {
     private let cards: Cards, face = CardFace()
-    private var panel: NSPanel?, link: CADisplayLink?, timer: Timer?
+    /// The black drop, and what is on it once it is open.
+    private var panel: DropPanel?, front: NSPanel?, timer: Timer?
     private var moves: [WritableKeyPath<CardFace.Shape, Double>: Move] = [:]
-    private var last = 0.0, closing = false, pointed = false, stays: TimeInterval?
-    private var still: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// On its way back, and whether there is another card to show after that.
+    private var closing = false, again = false
+    private var pointed = false, stays: TimeInterval?
 
-    private struct Move { let from: Double, to: Double, length: Double, ease: (Double) -> Double, at: Double, then: () -> Void }
+    private struct Move { let from: Double, to: Double, length: Double, ease: (Double) -> Double, at: Double }
 
     init(_ cards: Cards) {
         self.cards = cards
@@ -33,23 +35,23 @@ final class CardPanel: NSObject {
 
     private func update() {
         guard let card = cards.card, card.phase != .gone else { return leave() }
+        if closing { again = card.id != face.card?.id; return }
         if panel == nil {
             if card.aside { return }
             show()
         }
+        guard panel != nil else { return }
         if card.id != face.card?.id {
             face.shape.shown = card.phase == .arrived ? 1 : 0 // one that is there already has nothing left to tell with its bar
-            face.shape.grown = 0
             face.done = false
-            moves[\.grown] = nil
+            if face.shape.grown > 0 { move(\.grown, to: 0, 0.3, { $0 * $0 * (3 - 2 * $0) }) } else { moves[\.grown] = nil }
             stay(nil)
-            if closing || face.shape.open == 0 { closing = false; move(\.open, to: 1, 0.7, opening) }
             if card.phase == .moving { announce("\(card.to == nil ? "Receiving" : "Sending") \(card.name)") }
         }
         let was = face.card
         face.card = card
         if card.phase == .problem, was?.id != card.id { stay(6); announce(card.name) }
-        run()
+        panel?.run()
     }
 
     /// The files are there: the check mark appears, and the card opens further to show what to do with those that arrived.
@@ -90,49 +92,52 @@ final class CardPanel: NSObject {
         closing = true
         cards.putAway()
         stay(nil)
-        move(\.open, to: 0, 0.46, { 1 - pow(1 - $0, 2) * (1 + 0.6 * $0) }) { [weak self] in if self?.closing == true { self?.hide() } }
+        moves = [:]
+        panel?.leave()
     }
 
     // MARK: The window
 
     private func show() {
-        let p = NSPanel(contentRect: NSRect(origin: .zero, size: CardFace.area), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        p.level = .floating
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        p.setAccessibilityTitle("Relay")
-        let ground = Ground(rootView: CardView(face: face))
+        guard let screen = NSScreen.main ?? NSScreen.screens.first else { return }
+        face.shape = .init()
+        face.card = nil
+        let p = CardPanel.drop()
+        p.moves = { [weak self] in self?.step($0) ?? false }
+        p.gone = { [weak self] in self?.hide() }
+        panel = p
+        p.come(on: screen)
+
+        let ground = Ground(rootView: CardView(face: face)), f = ClearPanel()
         ground.sizingOptions = []
         ground.safeAreaRegions = []
         ground.point = { [weak self] place in
             guard let self else { return }
-            self.point(place.map { self.face.shape.frame.contains($0) } ?? false)
+            self.point(place.map { self.face.shape.seen > 0 && self.face.shape.frame.contains($0) } ?? false)
         }
-        p.contentView = ground
-        if let area = NSScreen.main?.visibleFrame {
-            p.setFrame(NSRect(x: (area.midX - CardFace.area.width / 2).rounded(), y: area.maxY - CardFace.area.height, width: CardFace.area.width, height: CardFace.area.height), display: false)
-        }
-        face.shape = .init()
-        face.card = nil
-        closing = false
-        panel = p
-        p.orderFrontRegardless()
+        f.contentView = ground
+        f.setAccessibilityTitle("Relay")
+        f.setFrame(NSRect(x: p.frame.midX - CardFace.area.width / 2, y: p.frame.maxY - p.home - CardFace.area.height, width: CardFace.area.width, height: CardFace.area.height), display: false)
+        f.orderFrontRegardless()
+        front = f
+    }
+    static func drop() -> DropPanel {
+        var d = Drop()
+        (d.high, d.corner, d.least, d.small, d.hold) = (CardFace.low / 2, CardFace.low / 2, 6, 16, 30)
+        d.goes(to: CardFace.wide / 2)
+        return DropPanel(d, first: true)
     }
 
     private func hide() {
-        link?.invalidate()
-        link = nil
         moves = [:]
-        panel?.close()
-        panel = nil
-        pointed = false
+        front?.close()
+        (front, panel) = (nil, nil)
+        (pointed, closing) = (false, false)
         face.pointed = false
         face.card = nil
-        cards.left()
+        let more = again && cards.card?.phase != .gone
+        again = false
+        if more { update() } else { cards.left() }
     }
 
     /// Hears about the pointer although the card is never in front, and lets the first click count.
@@ -161,35 +166,27 @@ final class CardPanel: NSObject {
     /// A soft spring that goes about 2% too far.
     private let opening: (Double) -> Double = { t in t >= 1 ? 1 : 1 - exp(-7.2 * t) * (cos(5.8 * t) + 7.2 / 5.8 * sin(5.8 * t)) }
 
-    private func move(_ what: WritableKeyPath<CardFace.Shape, Double>, to: Double, _ length: Double, _ ease: @escaping (Double) -> Double,
-                      after wait: Double = 0, then: @escaping () -> Void = {}) {
-        moves[what] = Move(from: face.shape[keyPath: what], to: to, length: still ? 0.001 : length, ease: ease, at: CACurrentMediaTime() + wait, then: then)
-        run()
+    private func move(_ what: WritableKeyPath<CardFace.Shape, Double>, to: Double, _ length: Double, _ ease: @escaping (Double) -> Double, after wait: Double = 0) {
+        moves[what] = Move(from: face.shape[keyPath: what], to: to, length: DropPanel.still ? 0.001 : length, ease: ease, at: CACurrentMediaTime() + wait)
+        panel?.run()
     }
 
-    private func run() {
-        guard link == nil, let view = panel?.contentView else { return }
-        last = CACurrentMediaTime()
-        let l = view.displayLink(target: self, selector: #selector(step))
-        l.add(to: .main, forMode: .common)
-        link = l
-    }
-
-    @objc private func step() {
-        let now = CACurrentMediaTime(), passed = min(0.064, max(0, now - last))
-        last = now
-        var over: [() -> Void] = [], shape = face.shape
+    /// With every new picture. Returns whether more is to come.
+    private func step(_ passed: Double) -> Bool {
+        guard let panel else { return false }
+        let now = CACurrentMediaTime()
+        var shape = face.shape
         for (what, m) in moves {
             let t = min(1, max(0, (now - m.at) / m.length))
             shape[keyPath: what] = m.from + (m.to - m.from) * m.ease(t)
-            if t >= 1 { moves[what] = nil; over.append(m.then) }
+            if t >= 1 { moves[what] = nil }
         }
-        shape.closing = closing
+        shape.lie(on: &panel.drop)
         var full = false, waits = false
         if let card = face.card, card.phase != .problem, !face.done {
             let target = card.phase == .arrived ? 1 : card.size == 0 ? 0 : min(1, Double(card.moved) / Double(card.size))
-            if shape.open > 0.6 {
-                shape.shown += (target - shape.shown) * (still ? 1 : 1 - exp(-passed / 0.09))
+            if shape.seen > 0.3 {
+                shape.shown += (target - shape.shown) * (DropPanel.still ? 1 : 1 - exp(-passed / 0.09))
                 if abs(target - shape.shown) < 0.0005 { shape.shown = target }
                 if card.phase == .arrived, shape.shown > 0.995 { shape.shown = 1; full = true }
             }
@@ -197,45 +194,46 @@ final class CardPanel: NSObject {
         }
         if shape != face.shape { face.shape = shape }
         if full, !closing { celebrate() }
-        over.forEach { $0() }
-        if moves.isEmpty, !waits { link?.invalidate(); link = nil }
+        return !moves.isEmpty || waits
     }
 
     // MARK: Pulling it up puts it away, as on the phone
 
     private func pull(_ y: Double) {
         guard !closing else { return }
-        moves[\.drag] = nil
-        face.shape.drag = y < 0 ? y : 14 * tanh(y / 90)
+        moves[\.pulled] = nil
+        face.shape.pulled = y < 0 ? y : 14 * tanh(y / 90)
+        panel?.step(0)
     }
 
     /// The speed is in points per second, upwards.
     private func release(_ speed: Double) {
         guard !closing else { return }
-        let drag = face.shape.drag
-        if drag < 0, speed > 300 || drag < -32 && speed > -150 { leave() } else { move(\.drag, to: 0, 0.4, opening) }
+        let pulled = face.shape.pulled
+        if pulled < 0, speed > 300 || pulled < -32 && speed > -150 { leave() } else { move(\.pulled, to: 0, 0.4, opening) }
     }
 }
 
 final class CardFace: ObservableObject {
-    static let wide = 400.0, low = 100.0, more = 34.0, area = CGSize(width: 416, height: 150)
+    static let wide = 400.0, low = 100.0, more = 34.0, area = CGSize(width: 400, height: 210)
 
     /// The numbers that everything is drawn with.
     struct Shape: Equatable {
-        var open = 0.0, grown = 0.0, shown = 0.0, drag = 0.0, closing = false
+        /// How much of the file is there, how far it has opened to show what to do with it, and how far it is pulled.
+        var shown = 0.0, grown = 0.0, pulled = 0.0
+        /// How well everything on it can be seen, and where its top is.
+        private(set) var seen = 0.0, top = 0.0
 
-        var frame: CGRect {
-            let w = 96 + (CardFace.wide - 96) * open, h = 34 + (CardFace.low + CardFace.more * grown - 34) * open
-            let y = -38 + 46 * min(1, open * 1.6) + (closing ? drag * open : drag)
-            return CGRect(x: (CardFace.area.width - w) / 2, y: y, width: w, height: h)
+        /// Gives the drop its size, and goes where it is.
+        mutating func lie(on d: inout Drop) {
+            (d.high, d.corner, d.pulled) = (high / 2, corner, pulled)
+            (seen, top) = (d.words, d.deep - high / 2)
         }
-        var corner: Double {
-            let round = CardFace.low / 2 + (28 - CardFace.low / 2) * Shape.part(grown)
-            return max(0, min(frame.height / 2, 17 + (round - 17) * min(1, open)))
-        }
-        var seen: Double { Shape.part(open, 0.55, 0.35) }
+        private var high: Double { CardFace.low + CardFace.more * grown }
+        var frame: CGRect { CGRect(x: 0, y: top, width: CardFace.wide, height: high) }
+        var corner: Double { CardFace.low / 2 + (28 - CardFace.low / 2) * Shape.part(grown) }
         var bar: Double { 1 - Shape.part(grown * 2.5) }
-        var buttons: Double { Shape.part(open, 0.9, 0.1) * Shape.part(grown, 0.35, 0.5) }
+        var buttons: Double { Shape.part(grown, 0.35, 0.5) }
         static func part(_ x: Double, _ from: Double = 0, _ all: Double = 1) -> Double { max(0, min(1, (x - from) / all)) }
     }
 
@@ -252,25 +250,23 @@ struct CardView: View {
     @ObservedObject var face: CardFace
     private var shape: CardFace.Shape { face.shape }
     private var bad: Bool { face.card?.phase == .problem }
-    private let ground = Color(red: 0.122, green: 0.122, blue: 0.129), raised = Color(red: 0.231, green: 0.231, blue: 0.243)
+    private let raised = Color(red: 0.2, green: 0.2, blue: 0.21)
 
     var body: some View {
-        let frame = shape.frame, outline = RoundedRectangle(cornerRadius: shape.corner, style: .circular)
+        let outline = RoundedRectangle(cornerRadius: shape.corner, style: .circular).inset(by: 1)
         ZStack(alignment: .topLeading) {
-            outline.fill(ground)
-            inside.frame(width: CardFace.wide, height: CardFace.low + CardFace.more, alignment: .topLeading)
-                .opacity(shape.seen)
-                .offset(x: (frame.width - CardFace.wide) / 2)
+            if shape.seen == 1 { Color.black } // as black as the drop under it; so the clicks are for the card
+            inside
         }
-        .frame(width: frame.width, height: max(0, frame.height), alignment: .topLeading)
+        .frame(width: CardFace.wide, height: shape.frame.height, alignment: .topLeading)
         .clipShape(outline)
-        .overlay(outline.strokeBorder(.white.opacity(0.14), lineWidth: 1))
         .contentShape(outline)
         .gesture(DragGesture(minimumDistance: 6, coordinateSpace: .global)
             .onChanged { face.pull($0.translation.height) }
             .onEnded { face.release(-$0.velocity.height) })
-        .offset(x: frame.minX, y: frame.minY)
-        .frame(width: CardFace.area.width, height: CardFace.area.height, alignment: .topLeading)
+        .opacity(shape.seen)
+        .offset(y: shape.top)
+        .frame(width: CardFace.area.width, height: CardFace.area.height, alignment: .top)
         .clipped()
         .environment(\.colorScheme, .dark)
         .environment(\.controlActiveState, .key) // it never takes the keyboard, but isn't to look asleep

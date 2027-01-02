@@ -1,0 +1,1199 @@
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -158,6 +158,16 @@
+ size_t tinyasr_fit(const tinyasr_models *m, const char *lang, const float *pcm, size_t n, float from, float until,
+                    const char *texts, float *out, size_t max);
+ 
++/* Keyless: a larger model for English alone. NULL if the file is none; threads as for tinyasr_set_threads. One call at a time. */
++typedef struct keyless_english keyless_english;
++keyless_english *keyless_english_load(const char *path, uint32_t threads);
++/* What is said in a whole piece of sound (16 kHz mono float), as from tinyasr_file_next, and for each word "sure", the mean log P of its pieces; valid
++ * until the next call. The model remembers this sound; n = 0 makes it forget. */
++const char *keyless_english_hear(keyless_english *m, const float *pcm, size_t n);
++/* As tinyasr_fit; takes next to no time for the sound that was heard last. */
++size_t keyless_english_fit(keyless_english *m, const float *pcm, size_t n, float from, float until, const char *texts, float *out, size_t max);
++void keyless_english_free(keyless_english *m);
++
+ /* A recorded file, fed in chunks (16 kHz mono float; lang (exactly one), beam and err as for sessions): only the full-context pass,
+  * piece by piece, with a bounded sliding window (~2-3 MiB RAM even for hour-long recordings).
+  * Call tinyasr_file_push with chunks of audio, drain ready pieces with tinyasr_file_next (returns a JSON array of
+--- a/src/fbank.rs
++++ b/src/fbank.rs
+@@ -97,13 +97,23 @@
+             w[j] -= 0.97 * w[j - 1];
+         }
+         w[0] -= 0.97 * w[0];
++        w.iter_mut().zip(&self.window).for_each(|(v, h)| *v *= h);
++        let pow = self.power(&w);
++        for (o, m) in out.iter_mut().zip(&self.mel) {
++            let e: f32 = m.w.iter().zip(&pow[m.first..]).map(|(a, b)| a * b).sum();
++            *o = e.max(f32::EPSILON).ln();
++        }
++    }
++
++    /// The power at the frequencies 0..FFT / 2 of a frame that went through its window.
++    pub(crate) fn power(&self, w: &[f32; LEN]) -> [f32; FFT / 2] {
+         // Real 512-point FFT via 256-point complex FFT: pack even samples in re, odd samples in im.
+         const H: usize = FFT / 2;
+         let mut re = [0f32; H];
+         let mut im = [0f32; H];
+         for k in 0..LEN / 2 {
+-            re[k] = w[2 * k] * self.window[2 * k];
+-            im[k] = w[2 * k + 1] * self.window[2 * k + 1];
++            re[k] = w[2 * k];
++            im[k] = w[2 * k + 1];
+         }
+         self.fft_half(&mut re, &mut im);
+         let mut pow = [0f32; H];
+@@ -124,10 +134,7 @@
+         }
+         let q = H / 2;
+         pow[q] = re[q] * re[q] + im[q] * im[q];
+-        for (o, m) in out.iter_mut().zip(&self.mel) {
+-            let e: f32 = m.w.iter().zip(&pow[m.first..]).map(|(a, b)| a * b).sum();
+-            *o = e.max(f32::EPSILON).ln();
+-        }
++        pow
+     }
+ 
+     /// Frames lo..hi of `x` (BINS each).
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -132,8 +132,13 @@
+ }
+ 
+ fn words(ws: &[Word], o: &mut String) {
++    list(ws.iter().map(|w| (w, None)), o);
++}
++
++/// `sure` is how sure the model is of each word, if it says so.
++fn list<'a>(ws: impl Iterator<Item = (&'a Word, Option<f32>)>, o: &mut String) {
+     o.push('[');
+-    for (i, w) in ws.iter().enumerate() {
++    for (i, (w, sure)) in ws.enumerate() {
+         if i > 0 {
+             o.push(',');
+         }
+@@ -143,6 +148,10 @@
+         push_fixed(o, w.start, 2);
+         o.push_str(",\"end\":");
+         push_fixed(o, w.end, 2);
++        if let Some(s) = sure {
++            o.push_str(",\"sure\":");
++            push_fixed(o, s, 3);
++        }
+         o.push_str(if w.join { ",\"join\":true}" } else { "}" });
+     }
+     o.push(']');
+@@ -521,8 +530,66 @@
+     }
+     unsafe { core::ptr::copy_nonoverlapping(fits.as_ptr(), out, k) };
+     k
++}
++
++/// Keyless: the larger model for English and its last answer.
++#[cfg(feature = "std")]
++pub struct CEnglish {
++    m: crate::English,
++    out: Vec<u8>,
+ }
+ 
++/// Opens the larger English model; null if the file is none. `threads`: see `tinyasr_set_threads`.
++#[cfg(feature = "std")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn keyless_english_load(path: *const c_char, threads: u32) -> *mut CEnglish {
++    // SAFETY: path is null or NUL-terminated.
++    let Ok(mut m) = crate::English::load_file(unsafe { text(path) }) else { return core::ptr::null_mut() };
++    m.set_threads(threads as usize);
++    Box::into_raw(Box::new(CEnglish { m, out: Vec::new() }))
++}
++
++/// What is said in a whole piece of sound (16 kHz): a JSON array as from `tinyasr_file_next`, where each word also has "sure", the mean log P of its
++/// pieces. Valid until the next call. The model remembers it; n = 0 makes it forget.
++#[cfg(feature = "std")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn keyless_english_hear(m: *mut CEnglish, pcm: *const f32, n: usize) -> *const c_char {
++    // SAFETY: m is null or came from keyless_english_load; pcm is null or points to n floats.
++    let Some(m) = (unsafe { m.as_mut() }) else { return core::ptr::null() };
++    let mut o = String::new();
++    if n == 0 {
++        m.m.forget();
++        m.out = Vec::new();
++    }
++    list(m.m.hear(unsafe { samples(pcm, n) }).iter().map(|h| (&h.word, Some(h.sure))), &mut o);
++    put(&mut m.out, &o)
++}
++
++/// As `tinyasr_fit`. Takes next to no time for the sound that was heard last.
++#[cfg(feature = "std")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn keyless_english_fit(m: *mut CEnglish, pcm: *const f32, n: usize, from: f32, until: f32, texts: *const c_char, out: *mut f32, max: usize) -> usize {
++    // SAFETY: m is null or came from keyless_english_load; texts is null or NUL-terminated; pcm is null or points to n floats, out to max.
++    let Some(m) = (unsafe { m.as_mut() }) else { return 0 };
++    let (texts, pcm) = unsafe { (text(texts), samples(pcm, n)) };
++    let fits = m.m.fit(pcm, from, until, &texts.split('\n').collect::<Vec<_>>()).unwrap_or_default();
++    let k = fits.len().min(max);
++    if out.is_null() {
++        return 0;
++    }
++    unsafe { core::ptr::copy_nonoverlapping(fits.as_ptr(), out, k) };
++    k
++}
++
++#[cfg(feature = "std")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn keyless_english_free(m: *mut CEnglish) {
++    if !m.is_null() {
++        // SAFETY: m came from keyless_english_load.
++        drop(unsafe { Box::from_raw(m) });
++    }
++}
++
+ /// A recorded file, fed in chunks (16 kHz mono float) via `tinyasr_file_push` and ended with `tinyasr_file_finish`.
+ /// `lang` (exactly one), `beam` and `err` as for sessions.
+ #[unsafe(no_mangle)]
+--- a/src/fit.rs
++++ b/src/fit.rs
+@@ -107,7 +107,7 @@
+                 for (k, h) in best.iter().enumerate() {
+                     let v = &lg[k * ids.len()..(k + 1) * ids.len()];
+                     let all = sum(v);
+-                    let mut go = |to: &mut Vec<Hyp>, k: usize, letter: usize, p: f32| {
++                    let go = |to: &mut Vec<Hyp>, k: usize, letter: usize, p: f32| {
+                         let logp = h.logp + v[k] - all + p;
+                         if logp < least {
+                             return;
+--- a/src/kernels.rs
++++ b/src/kernels.rs
+@@ -1542,10 +1542,40 @@
+     group: usize,
+     int4: bool,
+     lay: Lay,
+-    w: Vec<u8>,   // ceil(n / 8) panels of k * 8 (int8) or k * 4 (int4) bytes
+-    s: Vec<f32>, // ceil(n / 8) panels x k / group groups x 8 scales
++    w: Store<u8>,   // ceil(n / 8) panels of k * 8 (int8) or k * 4 (int4) bytes
++    s: Store<f32>, // ceil(n / 8) panels x k / group groups x 8 scales
++}
++
++/// Keyless: weights in memory of their own, or as they are in a file (`model::Map`).
++pub(crate) enum Store<T: 'static> {
++    Own(Vec<T>),
++    #[cfg(all(feature = "std", unix))]
++    File(&'static [T], #[allow(dead_code)] std::sync::Arc<crate::model::Map>),
+ }
+ 
++impl<T> Store<T> {
++    /// To use it again; nothing if it is a file's.
++    fn own(self) -> Vec<T> {
++        match self {
++            Store::Own(v) => v,
++            #[cfg(all(feature = "std", unix))]
++            Store::File(..) => Vec::new(),
++        }
++    }
++}
++
++impl<T> core::ops::Deref for Store<T> {
++    type Target = [T];
++    #[inline(always)]
++    fn deref(&self) -> &[T] {
++        match self {
++            Store::Own(v) => v,
++            #[cfg(all(feature = "std", unix))]
++            Store::File(v, _) => v,
++        }
++    }
++}
++
+ /// The weight layout, chosen at load for the path that multiplies it.
+ #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+ enum Lay {
+@@ -1587,6 +1617,19 @@
+         Quant::with_layout(n, k, group, int4, lay, code, scale)
+     }
+ 
++    /// Keyless: from int4 weights that are laid out already (`dot`: in `Dot4`). Where this CPU's kernels want them the other way, they are laid out anew.
++    pub(crate) fn laid(n: usize, k: usize, group: usize, dot: bool, w: Store<u8>, s: Store<f32>) -> Option<Quant> {
++        let np = n.div_ceil(8);
++        if group == 0 || group % 16 != 0 || k % group != 0 || w.len() != np * k * 4 || s.len() != np * (k / group) * 8 {
++            return None;
++        }
++        let q = Quant { n, k, group, int4: true, lay: if dot { Lay::Dot4 } else { Lay::Pair }, w, s };
++        if dot == (path() == Path::Dot) {
++            return Some(q);
++        }
++        Some(Quant::new(n, k, group, true, |j, kk| q.at(j, kk).0 >> 4, |j, c| q.at(j, c * group).1 * 16.0))
++    }
++
+     /// `lay`: the layout of the path that will multiply it.
+     fn with_layout(n: usize, k: usize, group: usize, int4: bool, lay: Lay, code: impl Fn(usize, usize) -> i8, scale: impl Fn(usize, usize) -> f32) -> Quant {
+         assert!(n > 0 && group > 0 && group % 16 == 0 && k % group == 0);
+@@ -1613,7 +1656,7 @@
+                 s[(jp * ng + c) * wd + o] = scale(j, c) / if int4 { 16.0 } else { 1.0 };
+             }
+         }
+-        Quant { n, k, group, int4, lay, w, s }
++        Quant { n, k, group, int4, lay, w: Store::Own(w), s: Store::Own(s) }
+     }
+ 
+     fn panel_bytes(&self) -> usize {
+@@ -4253,9 +4296,9 @@
+                 }
+             }
+         }
+-        let qk = Quant { n: tk, k: dh, group, int4: false, lay, w, s };
++        let qk = Quant { n: tk, k: dh, group, int4: false, lay, w: Store::Own(w), s: Store::Own(s) };
+         let out = qk.gemm(q, rows, None);
+-        crate::pool::give(qk.s);
++        crate::pool::give(qk.s.own());
+         return out;
+     }
+     let kp = Packed::from_strided_rows(k, tk, dh, k_stride, col0);
+@@ -4327,7 +4370,7 @@
+                 }
+             }
+         }
+-        let vm = Quant { n: dh, k: k_pad, group: G, int4: false, lay, w, s };
++        let vm = Quant { n: dh, k: k_pad, group: G, int4: false, lay, w: Store::Own(w), s: Store::Own(s) };
+         let out = if k_pad == tk {
+             vm.gemm(att, rows, None)
+         } else {
+@@ -4339,7 +4382,7 @@
+             crate::pool::give(att_pad);
+             o
+         };
+-        crate::pool::give(vm.s);
++        crate::pool::give(vm.s.own());
+         return out;
+     }
+     let vp = Packed::from_strided_cols(v, tk, dh, v_stride, col0);
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -56,6 +56,7 @@
+ mod no_std_runtime;
+ mod onnx;
+ mod par;
++pub mod parakeet;
+ mod pool;
+ mod session;
+ mod text;
+@@ -259,7 +260,52 @@
+     /// without the head or for a turn too short to decode.
+     fn eou(&self, turn: &[f32], lang: usize) -> Option<f32> {
+         self.asr.full_head(turn, lang).1
++    }
++}
++
++/// Keyless: a larger model that knows only English (parakeet.rs). One thread at a time hears with it. What it heard last stays until `forget`.
++#[cfg(feature = "std")]
++pub struct English {
++    net: parakeet::Net,
++    exec: Option<alloc::sync::Arc<par::Exec>>,
++    last: Option<parakeet::Sentence>,
++}
++
++#[cfg(feature = "std")]
++impl English {
++    pub fn load_file(path: impl AsRef<std::path::Path>) -> Result<English, &'static str> {
++        let f = std::fs::File::open(path).map_err(|_| "model file: cannot open")?;
++        Ok(English { net: parakeet::Net::load(&mut model::Tensors::parse_file(f)?)?, exec: None, last: None })
++    }
++
++    /// See [`Models::set_threads`].
++    pub fn set_threads(&mut self, threads: usize) {
++        self.exec = (threads > 1).then(|| alloc::sync::Arc::new(par::Exec::Pool(par::Pool::new(threads))));
++    }
++
++    /// The words in `sound` (16 kHz), all at once.
++    pub fn hear(&mut self, sound: &[f32]) -> Vec<parakeet::Heard> {
++        self.listen(sound);
++        self.last.as_ref().map_or_else(Vec::new, |s| self.net.text(s))
+     }
++
++    /// See [`Models::fit`]. Takes next to no time for what was just heard.
++    pub fn fit(&mut self, sound: &[f32], from: f32, until: f32, texts: &[&str]) -> Option<Vec<f32>> {
++        self.listen(sound);
++        let last = self.last.as_ref()?;
++        par::enter(self.exec.as_ref(), || self.net.fit(last, from, until, texts))
++    }
++
++    pub fn forget(&mut self) {
++        self.last = None;
++    }
++
++    fn listen(&mut self, sound: &[f32]) {
++        if !self.last.as_ref().is_some_and(|s| s.is(sound)) {
++            self.last = Some(par::enter(self.exec.as_ref(), || self.net.hear(sound)));
++            pool::clear();
++        }
++    }
+ }
+ 
+ /// Session settings.
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -62,6 +62,8 @@
+         scale_len: usize,
+         st: u8,
+     },
++    /// Keyless: see `Data::Laid`; (where in the file, how many values).
++    Laid { group: usize, dot: bool, w: (u64, usize), s: (u64, usize) },
+ }
+ 
+ pub struct Tensors<'a> {
+@@ -69,6 +71,8 @@
+     pub(crate) text: BTreeMap<String, String>, // TZF3: text settings (language codes and rules)
+     t: BTreeMap<String, (Vec<usize>, TensorMeta)>,
+     src: Source<'a>,
++    #[cfg(all(feature = "std", unix))]
++    map: Option<std::sync::Arc<Map>>,
+     pub pieces: Vec<String>,
+ }
+ 
+@@ -76,8 +80,62 @@
+ pub(crate) enum Data<'a> {
+     F32(Vec<f32>),
+     Int(Ints<'a>),
++    /// Keyless: int4 weights as the kernels want them (`Quant::laid`): group, whether in `Dot4`, weights, scales.
++    Laid(usize, bool, crate::kernels::Store<u8>, crate::kernels::Store<f32>),
+ }
+ 
++/// Keyless: a model file as it is, in memory only as far as it is used. The system can let go of it at any time and read it again.
++#[cfg(all(feature = "std", unix))]
++pub(crate) struct Map {
++    at: *mut core::ffi::c_void,
++    len: usize,
++}
++
++#[cfg(all(feature = "std", unix))]
++#[allow(unsafe_code)]
++mod map {
++    use super::Map;
++    use core::ffi::{c_int, c_void};
++    unsafe extern "C" {
++        fn mmap(at: *mut c_void, len: usize, prot: c_int, flags: c_int, fd: c_int, off: i64) -> *mut c_void;
++        fn munmap(at: *mut c_void, len: usize) -> c_int;
++        fn madvise(at: *mut c_void, len: usize, advice: c_int) -> c_int;
++    }
++    // SAFETY: the pages are only ever read.
++    unsafe impl Send for Map {}
++    unsafe impl Sync for Map {}
++    impl Map {
++        pub(crate) fn of(file: &std::fs::File) -> Option<Map> {
++            use std::os::fd::AsRawFd;
++            let len = usize::try_from(file.metadata().ok()?.len()).ok().filter(|n| *n > 0)?;
++            // SAFETY: a new read-only, private mapping of an open file; PROT_READ 1, MAP_PRIVATE 2, MADV_WILLNEED 3 everywhere.
++            unsafe {
++                let at = mmap(core::ptr::null_mut(), len, 1, 2, file.as_raw_fd(), 0);
++                if at as isize == -1 {
++                    return None;
++                }
++                madvise(at, len, 3);
++                Some(Map { at, len })
++            }
++        }
++        /// `n` values from byte `off` on. They live as long as the map, which `Store` holds on to. None where the file ends before, or at an odd place.
++        pub(crate) fn part<T: Copy>(&self, off: usize, n: usize) -> Option<&'static [T]> {
++            let end = off.checked_add(n.checked_mul(size_of::<T>())?)?;
++            if end > self.len || off % align_of::<T>() != 0 {
++                return None;
++            }
++            // SAFETY: within the mapping and aligned (it begins at a page); u8 and f32 may have any bits.
++            Some(unsafe { core::slice::from_raw_parts((self.at as *const u8).add(off) as *const T, n) })
++        }
++    }
++    impl Drop for Map {
++        fn drop(&mut self) {
++            // SAFETY: what `of` mapped.
++            unsafe { munmap(self.at, self.len) };
++        }
++    }
++}
++
+ /// Integer codes, still as in the file (read where needed, never unpacked whole).
+ pub(crate) struct Ints<'a> {
+     pub(crate) bits: u8,
+@@ -123,6 +181,7 @@
+     pub(crate) fn f32(self, dims: &[usize]) -> Vec<f32> {
+         match self {
+             Data::F32(v) => v,
++            Data::Laid(..) => Vec::new(),
+             Data::Int(q) => {
+                 let n = dims[0];
+                 let k: usize = dims[1..].iter().product();
+@@ -290,7 +349,7 @@
+         r.read_exact(&mut magic)?;
+         let (v2, v3) = match &magic {
+             b"TZF1" => (false, false),
+-            b"TZF2" => (true, false),
++            b"TZF2" | b"KEN1" => (true, false),
+             // TZF4 (tinyasr 4): TZF3 + lang_dec (a version 3 library refuses it); TZF5 (tinyasr 5): may set
+             // "first_block_all" = 0, which a version 4 library would ignore and decode wrongly, so it refuses TZF5;
+             // TZF6 (tinyasr 6): the writing rules "lang.K.units" / "lang.K.ends" / "lang.K.trim" (Chinese: one unit per
+@@ -316,10 +375,25 @@
+         let mut t = BTreeMap::new();
+         for _ in 0..r.u32()? {
+             let k = r.str()?;
+-            let integer = v2 && r.u8()? == 1;
++            let kind = if v2 { r.u8()? } else { 0 };
++            let integer = kind == 1;
+             let nd = r.u8()? as usize;
+             let dims = (0..nd).map(|_| r.u32()).collect::<R<Vec<_>>>()?;
+             let n = dims.iter().try_fold(1usize, |a, &d| a.checked_mul(d)).ok_or(BAD)?;
++            if kind == 2 {
++                let (group, dot) = (r.u32()?, r.u8()? == 1);
++                if dims.len() != 2 || n == 0 || group == 0 {
++                    return Err(BAD);
++                }
++                let (w, s) = (dims[0].div_ceil(8).checked_mul(dims[1]).ok_or(BAD)?.checked_mul(4).ok_or(BAD)?, dims[0].div_ceil(8) * 8 * (dims[1] / group));
++                let pad = |r: &mut Cursor| r.skip((64 - (r.pos() % 64) as usize) % 64);
++                pad(&mut r)?;
++                let at = r.skip(w)?;
++                pad(&mut r)?;
++                let scales = r.skip(s.checked_mul(4).ok_or(BAD)?)?;
++                t.insert(k, (dims, TensorMeta::Laid { group, dot, w: (at, w), s: (scales, s) }));
++                continue;
++            }
+             if !integer {
+                 r.align4()?;
+                 let len = n.checked_mul(4).ok_or(BAD)?;
+@@ -348,7 +422,15 @@
+             t.insert(k, (dims, TensorMeta::Int { bits, group, row, raw_off, raw_len, scale_off, scale_len, st }));
+         }
+         let pieces = (0..r.u32()?).map(|_| r.str()).collect::<R<Vec<_>>>()?;
+-        Ok(Tensors { cfg, text, t, src: r.into_source(), pieces })
++        Ok(Tensors {
++            cfg,
++            text,
++            t,
++            src: r.into_source(),
++            #[cfg(all(feature = "std", unix))]
++            map: None,
++            pieces,
++        })
+     }
+ 
+     /// A setting, which must lie in lo..=hi.
+@@ -398,6 +480,20 @@
+                 };
+                 Data::Int(Ints { bits, group, row, scale, raw })
+             }
++            TensorMeta::Laid { group, dot, w, s } => {
++                #[cfg(all(feature = "std", unix))]
++                if let Source::File(f) = &self.src {
++                    use crate::kernels::Store;
++                    if self.map.is_none() {
++                        self.map = Some(std::sync::Arc::new(Map::of(f).ok_or("model file: cannot be mapped")?));
++                    }
++                    let m = self.map.as_ref().ok_or(TRUNCATED)?;
++                    let (a, b) = (m.part(w.0 as usize, w.1).ok_or(TRUNCATED)?, m.part(s.0 as usize, s.1).ok_or(TRUNCATED)?);
++                    return Ok((dims, Data::Laid(group, dot, Store::File(a, m.clone()), Store::File(b, m.clone()))));
++                }
++                let _ = (group, dot, w, s);
++                return Err("model file: has to be opened as a file");
++            }
+         };
+         Ok((dims, data))
+     }
+@@ -1214,7 +1310,7 @@
+ 
+ /// v5.9t hybrid decoder: an LSTM over the whole token history, added to the stateless output through a scalar gate
+ /// (decoder.py: embedding_out + gate * lstm_proj(lstm(embedding(y)))). One step per emitted token.
+-struct Lstm {
++pub(crate) struct Lstm {
+     ih: Linear, // 4H x D, bias = b_ih + b_hh
+     hh: Linear, // 4H x H
+     proj: Linear, // D x H
+@@ -1223,8 +1319,13 @@
+ }
+ 
+ impl Lstm {
++    /// One that stands by itself.
++    pub(crate) fn plain(ih: Linear, hh: Linear, hidden: usize) -> Lstm {
++        Lstm { ih, hh, proj: Linear { w: Weight::F32(Packed::from_rows(&[0.0], 1, 1)), b: None }, gate: 0.0, hidden }
++    }
++
+     /// One step of torch.nn.LSTM (gate order i, f, g, o) on input x; updates h, c.
+-    fn step(&self, x: &[f32], h: &mut [f32], c: &mut [f32]) {
++    pub(crate) fn step(&self, x: &[f32], h: &mut [f32], c: &mut [f32]) {
+         let n = self.hidden;
+         let mut g = self.ih.apply(x, 1);
+         let r = self.hh.apply(h, 1);
+--- /dev/null
++++ b/src/parakeet.rs
+@@ -0,0 +1,655 @@
++//! Keyless: English from Parakeet TDT (NVIDIA, CC-BY-4.0), which is larger than the packs of TinyASR and gets more right. A FastConformer encoder hears
++//! a whole sentence at once. An LSTM over what was written so far and a joint network then say piece by piece what was said, and for how many frames.
++
++use alloc::collections::BTreeMap;
++use alloc::string::String;
++use alloc::vec;
++use alloc::vec::Vec;
++
++use crate::Word;
++#[cfg(not(feature = "std"))]
++use crate::compat::{F32Ext, F64Ext};
++use crate::fbank::Fbank;
++use crate::kernels::{Linear, Packed, Quant, QuantF, Weight, gemm_attn_qk, gemm_attn_wv, gemm_into, layer_norm_inplace, sigmoid_inplace, softmax_inplace};
++use crate::model::{Data, Lstm, R, SHAPE, Tensors};
++use crate::pool::{any, copy, give, zeros};
++use crate::zapformer::{silu, taps};
++
++/// One step of the sound analysis, and its window (samples).
++const HOP: usize = 160;
++const WIN: usize = 400;
++/// A frame of the encoder (s): eight steps.
++const FRAME: f32 = 0.08;
++/// Channels of the front end.
++const CH: usize = 256;
++/// Taps of the convolutions in the layers.
++const TAPS: usize = 9;
++/// Pieces in one frame at most.
++const MOST: usize = 10;
++/// Pieces behind a word that are looked at as well, to tell how well another one fits.
++const AFTER: usize = 4;
++
++// ---------------------------------------------------------------------------------------------- what the encoder is given
++
++/// Log-mel energies the way NeMo computes them: every band has mean 0 and deviation 1 over the whole sound.
++struct Mel {
++    bins: usize,
++    window: Vec<f32>,
++    bands: Vec<(usize, Vec<f32>)>,
++    fft: Fbank,
++}
++
++impl Mel {
++    fn load(w: &mut Tensors) -> R<Mel> {
++        let bins = w.c("bins", 8, 256)?;
++        let all = w.vec("mel", bins * 257)?;
++        let bands = all.chunks_exact(257).map(|b| {
++            let (lo, hi) = (b.iter().position(|v| *v > 0.0).unwrap_or(0), b.iter().rposition(|v| *v > 0.0).map_or(0, |i| i + 1).min(256));
++            (lo, b[lo.min(hi)..hi].to_vec())
++        }).collect();
++        Ok(Mel { bins, window: w.vec("window", WIN)?, bands, fft: Fbank::new() })
++    }
++
++    /// t rows of `bins`. Frame i is centred on sample 160 i, with silence around the sound.
++    fn of(&self, x: &[f32]) -> (Vec<f32>, usize) {
++        let (t, n) = (x.len() / HOP, self.bins);
++        let mut out = zeros(t * n);
++        crate::par::chunks_mut(&mut out, 32 * n, t * 10_000, |b, rows| {
++            for (j, row) in rows.chunks_exact_mut(n).enumerate() {
++                let start = ((b * 32 + j) * HOP) as isize - (WIN / 2) as isize;
++                let at = |i: isize| if i < 0 { 0.0 } else { x.get(i as usize).copied().unwrap_or(0.0) };
++                let mut w = [0f32; WIN];
++                for (k, (v, h)) in w.iter_mut().zip(&self.window).enumerate() {
++                    let i = start + k as isize;
++                    *v = if i < 0 || i as usize >= x.len() { 0.0 } else { (at(i) - 0.97 * at(i - 1)) * h };
++                }
++                let pow = self.fft.power(&w);
++                for (o, (lo, band)) in row.iter_mut().zip(&self.bands) {
++                    let e: f32 = band.iter().zip(&pow[*lo..]).map(|(a, b)| a * b).sum();
++                    *o = (e + 5.960_464_5e-8).ln();
++                }
++            }
++        });
++        // silence that was put around the sound doesn't count
++        let own: Vec<&[f32]> = out.chunks_exact(n).filter(|r| r.iter().any(|v| *v > -16.6)).collect();
++        let (mut mean, mut dev) = (vec![0f64; n], vec![0f64; n]);
++        own.iter().for_each(|r| mean.iter_mut().zip(*r).for_each(|(m, v)| *m += *v as f64));
++        mean.iter_mut().for_each(|m| *m /= own.len().max(1) as f64);
++        own.iter().for_each(|r| dev.iter_mut().zip(*r).zip(&mean).for_each(|((d, v), m)| *d += (*v as f64 - m).powi(2)));
++        let scale: Vec<f32> = dev.iter().map(|d| 1.0 / ((d / (own.len().max(2) - 1) as f64).sqrt() as f32 + 1e-5)).collect();
++        drop(own);
++        out.chunks_exact_mut(n).for_each(|r| r.iter_mut().zip(&mean).zip(&scale).for_each(|((v, m), s)| *v = (*v - *m as f32) * s));
++        (out, t)
++    }
++}
++
++fn relu(x: &mut [f32]) {
++    x.iter_mut().for_each(|v| *v = v.max(0.0));
++}
++
++/// A convolution of 3 x 3 for each channel, every second row and column, and then a mix of the channels.
++struct Half {
++    w: Vec<f32>, // 9 x CH
++    b: Vec<f32>,
++    mix: Linear,
++}
++
++impl Half {
++    fn load(w: &mut Tensors, k: &str) -> R<Half> {
++        let at = |s: &str| crate::compat::cat2(k, s);
++        Ok(Half { w: w.vec(&at(".dw.weight"), 9 * CH)?, b: w.vec(&at(".dw.bias"), CH)?, mix: linear(w, &at(".pw"), true, CH, CH, false)? })
++    }
++
++    /// x: t x f x CH.
++    fn of(&self, x: Vec<f32>, t: usize, f: usize) -> (Vec<f32>, usize, usize) {
++        let (t2, f2) = (t.div_ceil(2), f.div_ceil(2));
++        let mut y = any(t2 * f2 * CH);
++        crate::par::chunks_mut(&mut y, f2 * CH, t2 * f2 * CH * 9, |i, row| {
++            for (j, out) in row.chunks_exact_mut(CH).enumerate() {
++                let near = (0..9).filter_map(|k| {
++                    let (a, b) = ((2 * i + k / 3).checked_sub(1)?, (2 * j + k % 3).checked_sub(1)?);
++                    (a < t && b < f).then(|| (&self.w[k * CH..(k + 1) * CH], &x[(a * f + b) * CH..(a * f + b + 1) * CH]))
++                });
++                taps(out, Some(&self.b), near);
++            }
++        });
++        give(x);
++        let mut z = self.mix.apply(&y, t2 * f2);
++        give(y);
++        relu(&mut z);
++        (z, t2, f2)
++    }
++}
++
++/// Eight steps of the sound become one frame.
++struct Front {
++    first: Packed, // CH x 9
++    bias: Vec<f32>,
++    halves: [Half; 2],
++    out: Linear,
++}
++
++impl Front {
++    fn load(w: &mut Tensors, bins: usize, d: usize) -> R<Front> {
++        Ok(Front {
++            first: Packed::from_rows(&w.vec("front.0.weight", CH * 9)?, CH, 9),
++            bias: w.vec("front.0.bias", CH)?,
++            halves: [Half::load(w, "front.1")?, Half::load(w, "front.2")?],
++            out: linear(w, "front.out", true, d, CH * bins.div_ceil(8), true)?,
++        })
++    }
++
++    fn of(&self, x: &[f32], t: usize, f: usize) -> (Vec<f32>, usize) {
++        let (t2, f2) = (t.div_ceil(2), f.div_ceil(2));
++        let mut y = any(t2 * f2 * CH);
++        crate::par::chunks_mut(&mut y, f2 * CH, t2 * f2 * CH * 9, |i, out| {
++            let mut near = vec![0f32; f2 * 9];
++            for (j, n) in near.chunks_exact_mut(9).enumerate() {
++                for (k, v) in n.iter_mut().enumerate() {
++                    if let (Some(a), Some(b)) = ((2 * i + k / 3).checked_sub(1), (2 * j + k % 3).checked_sub(1)) {
++                        if a < t && b < f {
++                            *v = x[a * f + b];
++                        }
++                    }
++                }
++            }
++            gemm_into(&near, f2, &self.first, Some(&self.bias), out);
++            relu(out);
++        });
++        let (y, t2, f2) = self.halves[0].of(y, t2, f2);
++        let (y, t2, _) = self.halves[1].of(y, t2, f2);
++        let z = self.out.apply(&y, t2);
++        give(y);
++        (z, t2)
++    }
++}
++
++// ---------------------------------------------------------------------------------------------- the encoder
++
++/// `k`.weight (n x m) and with `bias` `k`.bias. `fine`: where sound in 8 bits would cost accuracy.
++fn linear(w: &mut Tensors, k: &str, bias: bool, n: usize, m: usize, fine: bool) -> R<Linear> {
++    let (d, data) = w.take(&crate::compat::cat2(k, ".weight"))?;
++    if d.first() != Some(&n) || d[1..].iter().product::<usize>() != m {
++        return Err(SHAPE);
++    }
++    let b = if bias { Some(w.vec(&crate::compat::cat2(k, ".bias"), n)?) } else { None };
++    let w = match data {
++        Data::Int(q) if fine && q.per_row(m) => Weight::I8(QuantF::new(n, m, |j, p| q.code(j, p), |j| q.scale(j, 0))),
++        Data::Laid(group, dot, a, s) => Weight::Int(Quant::laid(n, m, group, dot, a, s).ok_or(SHAPE)?),
++        Data::Int(q) if q.row == m && q.group % 16 == 0 => Weight::Int(Quant::new(n, m, q.group, q.bits == 4, |j, p| q.code(j, p), |j, c| q.scale(j, c * q.group))),
++        data => Weight::F32(Packed::from_rows(&data.f32(&d), n, m)),
++    };
++    Ok(Linear { w, b })
++}
++
++struct Norm {
++    w: Vec<f32>,
++    b: Vec<f32>,
++}
++
++impl Norm {
++    fn load(w: &mut Tensors, k: &str, d: usize) -> R<Norm> {
++        Ok(Norm { w: w.vec(&crate::compat::cat2(k, ".weight"), d)?, b: w.vec(&crate::compat::cat2(k, ".bias"), d)? })
++    }
++
++    fn of(&self, x: &[f32]) -> Vec<f32> {
++        let mut y = copy(x);
++        self.on(&mut y);
++        y
++    }
++
++    fn on(&self, x: &mut [f32]) {
++        let d = self.w.len();
++        let work = 4 * x.len();
++        crate::par::chunks_mut(x, 32 * d, work, |_, r| layer_norm_inplace(r, d, &self.w, &self.b));
++    }
++}
++
++fn add(x: &mut [f32], y: Vec<f32>, by: f32) {
++    x.iter_mut().zip(&y).for_each(|(a, b)| *a += by * b);
++    give(y);
++}
++
++struct Feed {
++    norm: Norm,
++    up: Linear,
++    down: Linear,
++}
++
++impl Feed {
++    fn load(w: &mut Tensors, k: &str, bias: bool, d: usize) -> R<Feed> {
++        let at = |s: &str| crate::compat::cat2(k, s);
++        Ok(Feed { norm: Norm::load(w, &at(".norm"), d)?, up: linear(w, &at(".up"), bias, 4 * d, d, false)?, down: linear(w, &at(".down"), bias, d, 4 * d, false)? })
++    }
++
++    fn of(&self, x: &[f32], t: usize) -> Vec<f32> {
++        let y = self.norm.of(x);
++        let mut z = self.up.apply(&y, t);
++        give(y);
++        let row = z.len() / t;
++        crate::par::chunks_mut(&mut z, 16 * row, 8 * t * row, |_, r| silu(r));
++        let y = self.down.apply(&z, t);
++        give(z);
++        y
++    }
++}
++
++/// Every frame looks at every other one, also by how far away it is.
++struct Look {
++    norm: Norm,
++    q: Linear,
++    k: Linear,
++    v: Linear,
++    far: Linear,
++    out: Linear,
++    u: Vec<f32>,
++    w: Vec<f32>,
++    heads: usize,
++}
++
++impl Look {
++    fn load(w: &mut Tensors, k: &str, bias: bool, d: usize, heads: usize) -> R<Look> {
++        let at = |s: &str| crate::compat::cat2(k, s);
++        let mut one = |s: &str, b: bool| linear(w, &at(s), b, d, d, false);
++        let (q, kk, v, out, far) = (one(".q", bias)?, one(".k", bias)?, one(".v", bias)?, one(".out", bias)?, one(".far", false)?);
++        Ok(Look { q, k: kk, v, far, out, norm: Norm::load(w, &at(".norm"), d)?, u: w.vec(&at(".u"), d)?, w: w.vec(&at(".w"), d)?, heads })
++    }
++
++    /// far: 2t - 1 rows, from t - 1 frames back to t - 1 frames ahead.
++    fn of(&self, x: &[f32], t: usize, far: &[f32]) -> Vec<f32> {
++        let d = self.u.len();
++        let (n, r) = (d / self.heads, 2 * t - 1);
++        let y = self.norm.of(x);
++        let (q, k, v, p) = (self.q.apply(&y, t), self.k.apply(&y, t), self.v.apply(&y, t), self.far.apply(far, r));
++        give(y);
++        let by = 1.0 / (n as f32).sqrt();
++        let all = crate::par::map(self.heads, 4 * t * r * d, |h| {
++            let c = h * n;
++            let with = |b: &[f32]| {
++                let mut o = any(t * n);
++                for (row, q) in o.chunks_exact_mut(n).zip(q.chunks_exact(d)) {
++                    row.iter_mut().zip(&q[c..c + n]).zip(&b[c..c + n]).for_each(|((o, q), b)| *o = q + b);
++                }
++                o
++            };
++            let (qu, qw) = (with(&self.u), with(&self.w));
++            let (mut a, b) = (gemm_attn_qk(&qu, t, &k, t, n, d, c), gemm_attn_qk(&qw, t, &p, r, n, d, c));
++            for (i, row) in a.chunks_exact_mut(t).enumerate() {
++                row.iter_mut().zip(&b[i * r + t - 1 - i..]).for_each(|(a, b)| *a = (*a + b) * by);
++                softmax_inplace(row);
++            }
++            let o = gemm_attn_wv(&a, t, t, &v, n, d, c);
++            [qu, qw, a, b].into_iter().for_each(give);
++            o
++        });
++        [q, k, v, p].into_iter().for_each(give);
++        let mut y = any(t * d);
++        for (h, o) in all.into_iter().enumerate() {
++            y.chunks_exact_mut(d).zip(o.chunks_exact(n)).for_each(|(y, o)| y[h * n..(h + 1) * n].copy_from_slice(o));
++            give(o);
++        }
++        let z = self.out.apply(&y, t);
++        give(y);
++        z
++    }
++}
++
++/// What is right around each frame.
++struct Near {
++    norm: Norm,
++    up: Linear,
++    w: Vec<f32>, // TAPS x d
++    b: Vec<f32>,
++    down: Linear,
++}
++
++impl Near {
++    fn load(w: &mut Tensors, k: &str, bias: bool, d: usize) -> R<Near> {
++        let at = |s: &str| crate::compat::cat2(k, s);
++        Ok(Near {
++            norm: Norm::load(w, &at(".norm"), d)?,
++            up: linear(w, &at(".up"), bias, 2 * d, d, false)?,
++            w: w.vec(&at(".dw.weight"), TAPS * d)?,
++            b: w.vec(&at(".dw.bias"), d)?,
++            down: linear(w, &at(".down"), bias, d, d, false)?,
++        })
++    }
++
++    fn of(&self, x: &[f32], t: usize) -> Vec<f32> {
++        let d = self.b.len();
++        let y = self.norm.of(x);
++        let z = self.up.apply(&y, t);
++        let mut g = y;
++        crate::par::chunks_mut(&mut g, 16 * d, 8 * t * d, |b, rows| {
++            for (row, z) in rows.chunks_exact_mut(d).zip(z[b * 32 * d..].chunks_exact(2 * d)) {
++                row.copy_from_slice(&z[d..]);
++                sigmoid_inplace(row);
++                row.iter_mut().zip(z).for_each(|(g, a)| *g *= a);
++            }
++        });
++        give(z);
++        let mut o = any(t * d);
++        crate::par::chunks_mut(&mut o, 16 * d, t * d * TAPS, |b, rows| {
++            for (j, row) in rows.chunks_exact_mut(d).enumerate() {
++                let i = b * 16 + j;
++                let near = (0..TAPS).filter_map(|k| {
++                    let at = (i + k).checked_sub(TAPS / 2)?;
++                    (at < t).then(|| (&self.w[k * d..(k + 1) * d], &g[at * d..(at + 1) * d]))
++                });
++                taps(row, Some(&self.b), near);
++            }
++            silu(rows);
++        });
++        give(g);
++        let z = self.down.apply(&o, t);
++        give(o);
++        z
++    }
++}
++
++struct Layer {
++    before: Feed,
++    look: Look,
++    near: Near,
++    after: Feed,
++    norm: Norm,
++}
++
++/// How far frames are apart, as sines and cosines: from t - 1 back to t - 1 ahead.
++fn distances(t: usize, d: usize) -> Vec<f32> {
++    let n = 2 * t - 1;
++    let mut out = any(n * d);
++    for j in 0..d / 2 {
++        let a = (-(10_000f64.ln()) * (2 * j) as f64 / d as f64).exp();
++        let (s1, c1) = (a.sin(), a.cos());
++        let (mut s, mut c) = (0f64, 1f64);
++        for r in 0..t {
++            for (i, sign) in [(t - 1 - r, 1.0), (t - 1 + r, -1.0)] {
++                out[i * d + 2 * j] = (sign * s) as f32;
++                out[i * d + 2 * j + 1] = c as f32;
++            }
++            (s, c) = (s * c1 + c * s1, c * c1 - s * s1);
++        }
++    }
++    out
++}
++
++// ---------------------------------------------------------------------------------------------- the whole
++
++/// A piece of a word that was heard at a frame, and how many frames it lasts.
++struct Piece {
++    id: usize,
++    at: usize,
++    long: usize,
++    /// log P of this piece, when it was chosen.
++    p: f32,
++}
++
++/// What was heard in a piece of sound. With it a word need not be heard again to tell how well another one fits there.
++pub struct Sentence {
++    of: u64,
++    x: Vec<f32>, // t x d, from the encoder
++    t: usize,
++    pieces: Vec<Piece>,
++}
++
++impl Sentence {
++    pub fn is(&self, sound: &[f32]) -> bool {
++        self.of == mark(sound)
++    }
++}
++
++/// A number that is different for every sound.
++fn mark(sound: &[f32]) -> u64 {
++    sound.iter().fold(sound.len() as u64, |m, v| (m ^ v.to_bits() as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23))
++}
++
++/// A word, and how sure the model is of it: the mean log P of its pieces, 0 for no doubt at all.
++pub struct Heard {
++    pub word: Word,
++    pub sure: f32,
++}
++
++#[derive(Clone)]
++struct State {
++    h: Vec<Vec<f32>>,
++    c: Vec<Vec<f32>>,
++}
++
++pub struct Net {
++    mel: Mel,
++    front: Front,
++    layers: Vec<Layer>,
++    d: usize,
++    emb: Vec<f32>, // pieces x H
++    lstm: Vec<Lstm>,
++    enc: Linear,
++    dec: Linear,
++    out: Linear,
++    pieces: Vec<String>,
++    ids: BTreeMap<String, usize>,
++}
++
++impl Net {
++    #[cold]
++    pub fn load(w: &mut Tensors) -> R<Net> {
++        let (d, n, heads, h, deep, bias) = (w.c("d", 64, 2048)?, w.c("layers", 1, 64)?, w.c("heads", 1, 32)?, w.c("hidden", 16, 2048)?, w.c("deep", 1, 4)?, w.c("bias", 0, 1)? == 1);
++        let pieces = core::mem::take(&mut w.pieces);
++        if d % heads != 0 || pieces.is_empty() {
++            return Err(SHAPE);
++        }
++        let mel = Mel::load(w)?;
++        let layer = |w: &mut Tensors, i: usize| -> R<Layer> {
++            let at = |s: &str| alloc::format!("layer.{i}.{s}");
++            Ok(Layer {
++                before: Feed::load(w, &at("before"), bias, d)?,
++                look: Look::load(w, &at("look"), bias, d, heads)?,
++                near: Near::load(w, &at("near"), bias, d)?,
++                after: Feed::load(w, &at("after"), bias, d)?,
++                norm: Norm::load(w, &at("norm"), d)?,
++            })
++        };
++        Ok(Net {
++            front: Front::load(w, mel.bins, d)?,
++            layers: (0..n).map(|i| layer(w, i)).collect::<R<_>>()?,
++            d,
++            emb: w.vec("emb", pieces.len() * h)?,
++            lstm: (0..deep).map(|i| Ok(Lstm::plain(linear(w, &alloc::format!("lstm.{i}.in"), true, 4 * h, h, true)?, linear(w, &alloc::format!("lstm.{i}.back"), false, 4 * h, h, true)?, h))).collect::<R<_>>()?,
++            enc: linear(w, "joint.enc", true, h, d, true)?,
++            dec: linear(w, "joint.dec", true, h, h, true)?,
++            out: linear(w, "joint.out", true, pieces.len() + 6, h, true)?,
++            mel,
++            ids: pieces.iter().enumerate().map(|(i, p)| (p.clone(), i)).collect(),
++            pieces,
++        })
++    }
++
++    /// t rows of d.
++    fn encode(&self, sound: &[f32]) -> (Vec<f32>, usize) {
++        let (m, t) = self.mel.of(sound);
++        let (mut x, t) = self.front.of(&m, t, self.mel.bins);
++        give(m);
++        let far = distances(t, self.d);
++        for l in &self.layers {
++            let y = l.before.of(&x, t);
++            add(&mut x, y, 0.5);
++            let y = l.look.of(&x, t, &far);
++            add(&mut x, y, 1.0);
++            let y = l.near.of(&x, t);
++            add(&mut x, y, 1.0);
++            let y = l.after.of(&x, t);
++            add(&mut x, y, 0.5);
++            l.norm.on(&mut x);
++        }
++        give(far);
++        (x, t)
++    }
++
++    /// The next piece goes into the state; what the joint network gets from it.
++    fn step(&self, id: Option<usize>, s: &mut State) -> Vec<f32> {
++        let h = s.h[0].len();
++        let mut x = id.map_or_else(|| vec![0.0; h], |i| self.emb[i * h..(i + 1) * h].to_vec());
++        for (i, l) in self.lstm.iter().enumerate() {
++            l.step(&x, &mut s.h[i], &mut s.c[i]);
++            x.copy_from_slice(&s.h[i]);
++        }
++        self.dec.apply(&x, 1)
++    }
++
++    fn start(&self) -> State {
++        let h = self.emb.len() / self.pieces.len();
++        State { h: vec![vec![0.0; h]; self.lstm.len()], c: vec![vec![0.0; h]; self.lstm.len()] }
++    }
++
++    fn search(&self, enc: &[f32], t: usize) -> Vec<Piece> {
++        let e = self.enc.apply(enc, t);
++        let (h, blank) = (e.len() / t, self.pieces.len());
++        let best = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).map_or(0, |x| x.0);
++        let (mut s, mut all, mut i, mut here) = (self.start(), Vec::new(), 0, 0);
++        let mut g = self.step(None, &mut s);
++        while i < t {
++            let x: Vec<f32> = e[i * h..(i + 1) * h].iter().zip(&g).map(|(a, b)| (a + b).max(0.0)).collect();
++            let y = self.out.apply(&x, 1);
++            let (id, long) = (best(&y[..=blank]), best(&y[blank + 1..]));
++            here += 1;
++            if id != blank {
++                let p = y[id] - crate::kernels::log_sum_exp(&y[..=blank], y[id]);
++                all.push(Piece { id, at: i, long, p });
++                g = self.step(Some(id), &mut s);
++            }
++            if long > 0 || id == blank || here == MOST {
++                i += long.max(1);
++                here = 0;
++            }
++        }
++        all
++    }
++
++    fn piece(&self, p: &Piece) -> &str {
++        &self.pieces[p.id]
++    }
++
++    /// Hears `sound` (16 kHz).
++    pub fn hear(&self, sound: &[f32]) -> Sentence {
++        let (x, t) = if sound.len() < 2 * HOP { (Vec::new(), 0) } else { self.encode(sound) };
++        Sentence { of: mark(sound), pieces: if t == 0 { Vec::new() } else { self.search(&x, t) }, x, t }
++    }
++
++    /// The words in it, with capitals and marks as the model sets them.
++    pub fn text(&self, heard: &Sentence) -> Vec<Heard> {
++        let all = &heard.pieces;
++        self.words(all).into_iter().map(|(a, b, start, end)| {
++            let text = all[a..b].iter().map(|p| self.piece(p)).collect::<String>().replace('▁', "");
++            Heard { word: Word { text, start, end, join: false }, sure: all[a..b].iter().map(|p| p.p).sum::<f32>() / (b - a) as f32 }
++        }).filter(|w| !w.word.text.is_empty()).collect()
++    }
++
++    /// Where each word begins and ends among the pieces, and when it was said (s). Marks take no time.
++    fn words(&self, all: &[Piece]) -> Vec<(usize, usize, f32, f32)> {
++        let mut words: Vec<(usize, usize, f32, f32)> = Vec::new();
++        for (i, p) in all.iter().enumerate() {
++            let (from, until) = (p.at as f32 * FRAME, (p.at + p.long.max(1)) as f32 * FRAME);
++            if words.is_empty() || self.piece(p).starts_with('▁') {
++                words.push((i, i, from, until));
++            }
++            if let Some(w) = words.last_mut() {
++                w.1 = i + 1;
++                if self.piece(p).contains(char::is_alphanumeric) {
++                    w.3 = until;
++                }
++            }
++        }
++        words
++    }
++
++    /// For each of `texts`, in place of the words heard from `from` to `until` (s): log P(text) - log P(what was heard), so 0 is just as likely and -10
++    /// hardly possible. Capital letters make no difference. None when nothing was heard there. See `Model::fit` (fit.rs), which does the same.
++    pub fn fit(&self, heard: &Sentence, from: f32, until: f32, texts: &[&str]) -> Option<Vec<f32>> {
++        let (x, t, all) = (&heard.x, heard.t, &heard.pieces);
++        let words = self.words(all);
++        let within: Vec<f32> = words.iter().map(|w| (w.3.min(until) - w.2.max(from)) / (w.3 - w.2).min(until - from).max(FRAME)).collect();
++        let (most, _) = within.iter().enumerate().filter(|x| *x.1 > 0.0).max_by(|x, y| x.1.total_cmp(y.1))?;
++        let a = words[within.iter().position(|w| *w > 0.5).unwrap_or(most)].0;
++        let b = words[within.iter().rposition(|w| *w > 0.5).unwrap_or(most)].1;
++        let end = (b + AFTER).min(all.len());
++        let heard: String = all[a..b].iter().map(|p| self.piece(p)).collect();
++        let first = heard.find(char::is_alphanumeric)?;
++        let last = heard.char_indices().rev().find(|x| x.1.is_alphanumeric()).map_or(heard.len(), |x| x.0 + x.1.len_utf8());
++        // only the sound from the piece before to the one behind those
++        let lo = if a == 0 { 0 } else { all[a - 1].at + all[a - 1].long };
++        let hi = all.get(end).map_or(t, |p| p.at).max(all[end - 1].at + 1).min(t);
++        let mut s = self.start();
++        let mut g = self.step(None, &mut s);
++        for p in &all[..a] {
++            g = self.step(Some(p.id), &mut s);
++        }
++        let e = self.enc.apply(&x[lo.min(hi - 1) * self.d..hi * self.d], hi - lo.min(hi - 1));
++        let rest = all[b..end].iter().map(|p| p.id);
++        let mut ways: Vec<(usize, Vec<usize>)> = vec![(0, all[a..end].iter().map(|p| p.id).collect())];
++        for (i, t) in texts.iter().enumerate() {
++            let t = t.trim().replace(' ', "▁").replace('’', "'");
++            let small = t.to_lowercase();
++            let large = small.chars().next().map_or(String::new(), |c| c.to_uppercase().chain(small.chars().skip(1)).collect());
++            for w in [t, small, large] {
++                let Some(mut ids) = self.split(&alloc::format!("{}{w}{}", &heard[..first], &heard[last..])) else { continue };
++                ids.extend(rest.clone());
++                if !ways.iter().any(|o| o.0 == i + 1 && o.1 == ids) {
++                    ways.push((i + 1, ids));
++                }
++            }
++        }
++        let found = crate::par::map(ways.len(), usize::MAX, |i| crate::par::serial(|| self.follow(&e, &ways[i].1, s.clone(), &g)));
++        let mut fits = vec![-99f32; texts.len()];
++        for (w, f) in ways.iter().zip(&found).skip(1) {
++            fits[w.0 - 1] = fits[w.0 - 1].max(f - found[0]);
++        }
++        Some(fits)
++    }
++
++    /// The pieces that make up a text, as the model knows it: of all neighbours, the two whose piece comes first in its list are put together, again and
++    /// again. None if it has a letter that the model doesn't know.
++    fn split(&self, text: &str) -> Option<Vec<usize>> {
++        let mut all: Vec<String> = text.chars().map(String::from).collect();
++        loop {
++            let next = |(i, w): (usize, &[String])| Some((*self.ids.get(&crate::compat::cat2(&w[0], &w[1]))?, i));
++            let Some((_, i)) = all.windows(2).enumerate().filter_map(next).min() else { break };
++            let b = all.remove(i + 1);
++            all[i].push_str(&b);
++        }
++        all.iter().map(|p| self.ids.get(p).copied()).collect()
++    }
++
++    /// log P of these pieces, whenever each of them comes. `e` is the sound as the joint network gets it, `s` and `g` are the state before them.
++    fn follow(&self, e: &[f32], ids: &[usize], mut s: State, g: &[f32]) -> f32 {
++        let (h, blank, n) = (g.len(), self.pieces.len(), ids.len() + 1);
++        let t = e.len() / h;
++        let mut g = g.to_vec();
++        for &k in ids {
++            g.extend(self.step(Some(k), &mut s));
++        }
++        let add = |a: &mut f32, b: f32| {
++            let most = a.max(b);
++            *a = if most == f32::NEG_INFINITY { most } else { most + (1.0 + (a.min(b) - most).exp()).ln() };
++        };
++        let sum = |v: &[f32]| crate::kernels::log_sum_exp(v, v.iter().copied().fold(f32::MIN, f32::max));
++        // how likely it is that so many of them were said up to each time
++        let mut at = vec![f32::NEG_INFINITY; (t + 1) * n];
++        at[0] = 0.0;
++        for i in 0..t {
++            let x: Vec<f32> = g.chunks_exact(h).flat_map(|g| e[i * h..(i + 1) * h].iter().zip(g).map(|(a, b)| (a + b).max(0.0))).collect();
++            let y = self.out.apply(&x, n);
++            for (u, y) in y.chunks_exact(y.len() / n).enumerate() {
++                let p = at[i * n + u];
++                let (v, l) = y.split_at(blank + 1);
++                let (pv, pl) = (sum(v), sum(l));
++                for (d, x) in l.iter().enumerate() {
++                    add(&mut at[(i + d.max(1)).min(t) * n + u], p + x - pl + v[blank] - pv);
++                    if u + 1 < n {
++                        add(&mut at[(i + d).min(t) * n + u + 1], p + x - pl + v[ids[u]] - pv);
++                    }
++                }
++            }
++        }
++        at[(t + 1) * n - 1]
++    }
++}
+--- a/src/zapformer.rs
++++ b/src/zapformer.rs
+@@ -33,7 +33,7 @@
+ }
+ 
+ /// SiLU(x) = x * sigmoid(x), in place.
+-fn silu(x: &mut [f32]) {
++pub(crate) fn silu(x: &mut [f32]) {
+     #[cfg(any(target_arch = "aarch64", all(target_arch = "wasm32", target_feature = "simd128")))]
+     let x = {
+         let n = x.len() / 4 * 4;
+@@ -62,7 +62,7 @@
+ 
+ /// Depthwise tap accumulation: `a[c] = bias[c] + sum_k w_k[c] * x_k[c]`, register-blocked in chunks of 64/16 channels.
+ #[inline(always)]
+-fn taps<'a>(a: &mut [f32], b: Option<&[f32]>, it: impl Iterator<Item = (&'a [f32], &'a [f32])> + Clone) {
++pub(crate) fn taps<'a>(a: &mut [f32], b: Option<&[f32]>, it: impl Iterator<Item = (&'a [f32], &'a [f32])> + Clone) {
+     #[inline(always)]
+     fn block<'a, const B: usize>(out: &mut [f32], init: Option<&[f32]>, c0: usize, it: impl Iterator<Item = (&'a [f32], &'a [f32])>) {
+         let mut acc: [f32; B] = match init {

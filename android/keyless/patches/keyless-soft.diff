@@ -1,0 +1,129 @@
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -144,6 +144,7 @@
+                                      int low_cpu, char *err, size_t err_len);
+ const char *tinyasr_session_push(tinyasr_session *s, const float *pcm, size_t n);
+ const char *tinyasr_session_finish(tinyasr_session *s);
++void tinyasr_session_louder(tinyasr_session *s, float times); /* Keyless: the model hears what follows so many times louder, the voice detector doesn't */
+ float tinyasr_session_quiet(const tinyasr_session *s); /* Keyless: how long nobody has spoken (s) */
+ const char *tinyasr_session_lang(const tinyasr_session *s); /* the model's code for the session's language (valid while the models are loaded) */
+ /* Context biasing from raw text (any may be NULL/empty): chat/contact title (highest priority), chat description/bio,
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -461,6 +461,15 @@
+     put(&mut s.out, &e)
+ }
+ 
++/// Keyless: the model hears what follows so many times louder, the voice detector doesn't.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_louder(s: *mut CSession, times: f32) {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    if let Some(s) = unsafe { s.as_mut() } {
++        s.s.louder(times);
++    }
++}
++
+ /// Keyless: how long nobody has spoken (s).
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_session_quiet(s: *const CSession) -> f32 {
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -8,6 +8,7 @@
+ //! started; `finish` freezes everything (the last sentence's end: see `close_last`). The language is fixed for the
+ //! session: to change it, start another one.
+ 
++use alloc::collections::BTreeSet;
+ use alloc::string::String;
+ use alloc::vec;
+ use alloc::vec::Vec;
+@@ -34,12 +35,11 @@
+ /// Keyless: how much of a sentence that a silence ended is heard together with what follows, as it may go on (s), and for how long (samples).
+ const BEFORE: f64 = 3.4;
+ const OVER: i64 = 20 * SR;
+-/// Keyless: on noise and music the model writes a word as well, but it isn't this sure of it (the mean log-probability), and the voice detector hears no
+-/// voice this clearly. When it only guesses, the voice has to be clearer.
++/// Keyless: on noise and music the model writes a word as well, but the voice detector hears no clear voice there. Where the model isn't this sure (the
++/// mean log-probability), the voice has to be this clear; else each other word makes up for some of it, as the model doesn't write many on a noise.
+ const SAID: f32 = -0.9;
+-const CLEAR: f32 = 0.5;
+-const GUESS: f32 = -2.0;
+-const CLEARER: f32 = 0.85;
++const CLEAR: f32 = 0.85;
++const EACH: f32 = 0.2;
+ /// Frames of quiet that count as a pause (0.32 s).
+ const PAUSE: i64 = 8;
+ /// Silence the end-of-turn head is asked after (0.24 s).
+@@ -84,6 +84,7 @@
+     full_dirty: bool,
+     full_best: bool, // the last re-decode had the full beam
+     quiet: i64,
++    louder: (f32, f32), // Keyless: how many times louder the model hears it, now and from the next frame on
+     vbuf: Vec<f32>,
+     vst: VadState,
+     v_on: bool,
+@@ -140,6 +141,7 @@
+             full_dirty: false,
+             full_best: false,
+             quiet: 0,
++            louder: (1.0, 1.0),
+             vbuf: Vec::new(),
+             vst: VadState::new(),
+             v_on: false,
+@@ -209,6 +211,11 @@
+             self.frame(f);
+         }
+         core::mem::take(&mut self.ev)
++    }
++
++    /// Keyless: the model hears what follows so many times louder. The voice detector doesn't, as it would take more noises for a voice.
++    pub fn louder(&mut self, times: f32) {
++        self.louder.1 = times;
+     }
+ 
+     /// Keyless: how long nobody has spoken (s), as the voice detector hears it.
+@@ -513,10 +520,14 @@
+ 
+     /// Keyless: whether somebody said that.
+     fn said(&self, ws: &[W], words: &[Word]) -> bool {
++        let (Some(first), Some(last)) = (words.first(), words.last()) else { return false };
+         let sure = ws.iter().map(|w| w.sum / w.n.max(1) as f32).sum::<f32>() / ws.len() as f32;
++        let other: BTreeSet<String> = ws.iter().map(|w| norm(&w.w)).collect();
+         let at = |s: f32| (((s as f64 * SR as f64) as i64 - self.aud0).max(0) / FR) as usize;
+-        let clear = if sure > GUESS { CLEAR } else { CLEARER };
+-        sure > SAID || words.iter().any(|w| (at(w.start)..=at(w.end)).any(|f| self.vp.get(f).is_some_and(|p| *p > clear)))
++        // the detector needs a moment to hear a voice, and a short word is over by then
++        let (from, to) = (at(first.start).saturating_sub(3), at(last.end) + 12);
++        let voice = self.vp.iter().take(to + 1).skip(from).fold(0f32, |a, p| a.max(*p));
++        voice >= if sure > SAID { 1.0 - EACH * other.len() as f32 } else { CLEAR }
+     }
+ 
+     /// Keyless: done with a noise, up to sample `to`. A sentence that was there before it can still go on.
+@@ -622,11 +633,19 @@
+     fn frame(&mut self, fr: &[f32]) {
+         let mut f = vec![0.0; FR as usize];
+         f[..fr.len()].copy_from_slice(fr);
++        self.vbuf.extend_from_slice(&f);
++        let (from, to) = self.louder;
++        self.louder.0 = to;
++        if from != 1.0 || to != 1.0 {
++            for (i, v) in f.iter_mut().enumerate() {
++                *v = (*v * (from + (to - from) * i as f32 / FR as f32)).clamp(-1.0, 1.0);
++            }
++        }
+         self.aud.extend_from_slice(&f);
+         self.pos += FR;
+         if !self.skip_stream {
+             let t0 = self.now();
+-            let new = self.stream.accept(fr);
++            let new = self.stream.accept(&f[..fr.len()]);
+             self.stoks.extend(new);
+             if let (Some(a), Some(b)) = (t0, self.now()) {
+                 self.stream_secs += b - a;
+@@ -641,7 +660,6 @@
+         }
+         // Silero, 32 ms chunks; speech from p > vad_on until p <= vad_off
+         let (vad_on, vad_off) = (self.m.asr.vad_on, self.m.asr.vad_off);
+-        self.vbuf.extend_from_slice(&f);
+         let mut clear = 0f32;
+         while self.vbuf.len() >= CHUNK {
+             let p = self.m.vad.chunk(&mut self.vst, &self.vbuf[..CHUNK]);

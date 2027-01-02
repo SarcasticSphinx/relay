@@ -1,0 +1,32 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1353,7 +1353,7 @@
+     /// The languages, in the model's order (its lang_embed rows and output blocks).
+     pub langs: Vec<LangInfo>,
+     /// VAD speech hysteresis thresholds: speech starts above `vad_on` and ends at or below `vad_off` (TZF7: "vad_on" /
+-    /// "vad_off" text settings; default 0.5 / 0.35).
++    /// "vad_off" text settings; default 0.15 / 0.105).
+     pub vad_on: f32,
+     pub vad_off: f32,
+ }
+@@ -2711,8 +2711,9 @@
+             None => Ok(None),
+         }
+     };
+-    let vad_on = parse_prob("vad_on")?.unwrap_or(0.5);
+-    let vad_off = parse_prob("vad_off")?.unwrap_or(if text.contains_key("vad_on") { vad_on * 0.7 } else { 0.35 });
++    // Lower than TinyASR's own 0.5: whispered Bangla, and what is said softly, was left out. Speech at a normal level comes out the same.
++    let vad_on = parse_prob("vad_on")?.unwrap_or(0.15);
++    let vad_off = parse_prob("vad_off")?.unwrap_or(vad_on * 0.7);
+     if vad_off > vad_on {
+         return Err(SETTING);
+     }
+@@ -2729,7 +2730,7 @@
+ 
+     #[test]
+     fn vad_thresholds_parse() {
+-        assert_eq!(vad_thresholds(&map(&[])), Ok((0.5, 0.35)));
++        assert_eq!(vad_thresholds(&map(&[])), Ok((0.15, 0.15 * 0.7)));
+         assert_eq!(vad_thresholds(&map(&[("vad_on", "0.10"), ("vad_off", "0.06")])), Ok((0.10, 0.06)));
+         assert_eq!(vad_thresholds(&map(&[("vad_on", "0.20")])), Ok((0.20, 0.14)));
+         assert_eq!(vad_thresholds(&map(&[("vad_on", "0.0"), ("vad_off", "0.0")])), Ok((0.0, 0.0)));

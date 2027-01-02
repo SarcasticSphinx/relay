@@ -1,0 +1,101 @@
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -66,6 +66,7 @@
+     heard: usize, // frames of speech the last re-decode that wrote words had
+     full_at: i64,
+     full_dirty: bool,
++    full_best: bool, // the last re-decode had the full beam
+     quiet: i64,
+     vbuf: Vec<f32>,
+     vst: VadState,
+@@ -118,6 +119,7 @@
+             heard: 0,
+             full_at: 0,
+             full_dirty: false,
++            full_best: false,
+             quiet: 0,
+             vbuf: Vec::new(),
+             vst: VadState::new(),
+@@ -188,6 +190,11 @@
+         core::mem::take(&mut self.ev)
+     }
+ 
++    /// Keyless: how long nobody has spoken (s), as the voice detector hears it.
++    pub fn quiet(&self) -> f32 {
++        (self.quiet * FR) as f32 / SR as f32
++    }
++
+     /// End of audio: everything is frozen (the last `Commit`), then nothing more happens.
+     #[cold]
+     pub fn finish(&mut self) -> Vec<Event> {
+@@ -207,7 +214,10 @@
+         if !self.skip_stream {
+             self.stoks.extend(self.stream.finish());
+         }
+-        self.redecode(true);
++        // Keyless: what a pause already heard in full, with the wide beam, is not heard again
++        if !(self.opt.low_cpu && self.full_best && !self.full_dirty) {
++            self.redecode(true);
++        }
+         self.close_last();
+         self.commit(true);
+         self.stoks.clear();
+@@ -428,6 +438,7 @@
+         self.prev_ends = core::mem::replace(&mut self.open_ends, ends);
+         self.open = open;
+         self.full_at = b * FR;
++        self.full_best = beam == self.opt.beam;
+         self.full_dirty = false;
+         self.ntok = self.stoks.len();
+         self.commit(false);
+@@ -527,7 +538,14 @@
+         if self.open.last().is_none_or(|w| !open_end(&w.w, lang)) {
+             return;
+         }
+-        let eou_win = if self.opt.low_cpu { 10 * SR } else { 30 * SR };
++        if self.opt.low_cpu {
++            // Keyless: the user said that they are done, so no second pass to ask the head
++            if let Some(last) = self.open.last_mut() {
++                last.w = close(&last.w, true, &self.m.asr.langs[self.lang]);
++            }
++            return;
++        }
++        let eou_win = 30 * SR;
+         let from = self.aud0.max(self.turn0).max(self.pos - eou_win);
+         let mut turn = self.audio(from, self.pos).to_vec();
+         turn.resize(turn.len() + (PAD - self.quiet.min(PAD)) as usize * FR as usize, 0.0);
+@@ -638,7 +656,7 @@
+             && (self.pos - self.full_at) as f64 >= self.gap
+             && (self.quiet >= PAUSE || self.pos - self.full_at >= refresh)
+         {
+-            self.redecode(false);
++            self.redecode(self.opt.low_cpu && self.quiet >= PAUSE);
+         }
+         self.display();
+     }
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -447,6 +447,13 @@
+     put(&mut s.out, &e)
+ }
+ 
++/// Keyless: how long nobody has spoken (s).
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_session_quiet(s: *const CSession) -> f32 {
++    // SAFETY: s is null or came from tinyasr_session_new.
++    unsafe { s.as_ref() }.map_or(0.0, |s| s.s.quiet())
++}
++
+ /// End of audio: the last events (everything final).
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn tinyasr_session_finish(s: *mut CSession) -> *const c_char {
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -144,6 +144,7 @@
+                                      int low_cpu, char *err, size_t err_len);
+ const char *tinyasr_session_push(tinyasr_session *s, const float *pcm, size_t n);
+ const char *tinyasr_session_finish(tinyasr_session *s);
++float tinyasr_session_quiet(const tinyasr_session *s); /* Keyless: how long nobody has spoken (s) */
+ const char *tinyasr_session_lang(const tinyasr_session *s); /* the model's code for the session's language (valid while the models are loaded) */
+ /* Context biasing from raw text (any may be NULL/empty): chat/contact title (highest priority), chat description/bio,
+  * media caption. Common 1-piece words are filtered out automatically using the model's BPE vocabulary.

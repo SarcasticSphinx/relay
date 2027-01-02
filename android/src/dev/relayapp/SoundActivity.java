@@ -25,7 +25,7 @@ public class SoundActivity extends SheetActivity {
         build();
         start("Move with the music");
         page.addView(ui.text("To follow the sound of your song, Android wants Relay to have the permission to record audio. Relay only looks at what the phone"
-                + " is playing. It never listens to the microphone, and nothing is recorded or sent.", 16, "variable-body-large", R.color.summary));
+                + " is playing. It doesn’t use the microphone for this, and nothing is recorded or sent.", 16, "variable-body-large", R.color.summary));
         buttons("Not now", v -> {
             answered();
             leave();

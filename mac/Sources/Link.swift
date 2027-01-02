@@ -51,7 +51,7 @@ final class Link {
     private var pairNonce = Data()
     private var candidateKey: Data?
     /// This Mac's user confirmed, the phone's user has not yet.
-    private var awaitingPhone = false
+    private(set) var awaitingPhone = false
 
     // Current encrypted session
     private var helloNonce: Data?

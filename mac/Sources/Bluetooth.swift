@@ -27,6 +27,8 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private var rescan: Timer?
     /// macOS may still hold a request to connect that was never withdrawn.
     private var stale = false
+    /// Phones nearby that also have Relay but belong to another computer, and since when that is known.
+    private var strangers: [UUID: Date] = [:]
 
     func start() {
         central = CBCentralManager(delegate: self, queue: .main)
@@ -92,6 +94,22 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         }
     }
 
+    /// Hangs up, and looks for another phone than this one for a while.
+    func leave() {
+        guard let phone else { return }
+        log.notice("this phone isn't paired with this Mac; looking for another one")
+        strangers = strangers.filter { Date().timeIntervalSince($0.value) < 300 }
+        strangers[phone.identifier] = Date()
+        drop()
+    }
+
+    /// Any phone will do again, because one is about to be paired.
+    func welcomeAll() {
+        guard !strangers.isEmpty else { return }
+        strangers = [:]
+        scan()
+    }
+
     func drop() {
         guard let phone else { return }
         central.cancelPeripheralConnection(phone)
@@ -122,6 +140,7 @@ final class Bluetooth: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi: NSNumber) {
         guard phone == nil else { return }
+        if let since = strangers[peripheral.identifier], Date().timeIntervalSince(since) < 300 { return }
         phone = peripheral
         peripheral.delegate = self
         central.stopScan()

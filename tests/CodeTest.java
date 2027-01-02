@@ -257,6 +257,57 @@ public class CodeTest {
         return failed;
     }
 
+    /** The phone's card on its way out of the camera and back: in one piece or two, never as far as the edges of the screen, and without a jump. */
+    private static int drops() {
+        int failed = 0, pictures = 0;
+        for (float dp : new float[] {2, 2.625f, 3.5f}) for (int high : new int[] {94, 133, 320}) for (int pulled : new int[] {0, -40, -400, 14}) for (boolean leaves : new boolean[] {false, true}) {
+            Drop d = new Drop(dp);
+            d.cameraY = 26 * dp;
+            d.cameraR = 13 * dp;
+            d.top = 50 * dp;
+            d.high = high * dp / 2;
+            d.half = 197.5f * dp;
+            d.corner = Math.min(d.high, 47 * dp);
+            d.pulled = pulled * dp;
+            d.leaves = leaves;
+            float last = Float.NaN;
+            for (d.time = 0; d.time <= (leaves ? Drop.GOES : Drop.COMES); d.time += 1 / 120f) {
+                float[] b = {0, 0, Float.MAX_VALUE, -Float.MAX_VALUE, 0}; // widest, how many pieces, from, until, what is no number
+                d.outline(new Drop.Line() {
+                    @Override public void from(float x, float y) {
+                        b[1]++;
+                        to(x, y);
+                    }
+
+                    @Override public void to(float x, float y) {
+                        if (Float.isNaN(x + y)) b[4]++;
+                        b[0] = Math.max(b[0], Math.abs(x));
+                        b[2] = Math.min(b[2], y);
+                        b[3] = Math.max(b[3], y);
+                    }
+
+                    @Override public void close() {}
+                });
+                pictures++;
+                String bad = b[1] < 1 || b[1] > 2 ? b[1] + " pieces" : b[4] > 0 ? "no numbers" : b[0] > 205 * dp ? "too wide: " + b[0] / dp
+                        : leaves && d.middle() > last + 0.01f ? "goes down again" : !Float.isNaN(last) && Math.abs(d.middle() - last) > (pulled == 0 && high < 320 ? 9 : 40) * dp ? "jumps" : null;
+                last = d.middle();
+                if (bad == null) continue;
+                failed++;
+                System.out.println("FAIL drop, " + (leaves ? "going" : "coming") + " at " + d.time + " s, " + high + " high, pulled " + pulled + ": " + bad);
+                break;
+            }
+            // Where it ends: open and at its place, or as small as it began and in the camera.
+            d.time = leaves ? Drop.GOES : Drop.COMES;
+            if (leaves ? Math.abs(d.middle() - d.cameraY) > 0.1f || d.tall() > d.cameraR || d.side() > 0 : Math.abs(d.tall() - d.high) > 0.1f || Math.abs(d.side() + d.corner - d.half) > 0.5f * dp) {
+                failed++;
+                System.out.println("FAIL drop ends at " + d.middle() + ", " + d.tall() + " high, " + d.side() + " wide");
+            }
+        }
+        System.out.println((failed == 0 ? "ok" : failed + " FAILED") + "  the drop out of the phone’s camera, in " + pictures + " pictures");
+        return failed;
+    }
+
     public static void main(String[] a) {
         int failed = 0;
         for (String[] c : CASES) {
@@ -270,6 +321,7 @@ public class CodeTest {
         failed += timers();
         failed += copies();
         failed += cameras();
+        failed += drops();
         System.exit(failed == 0 ? 0 : 1);
     }
 }

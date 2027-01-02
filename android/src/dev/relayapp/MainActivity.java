@@ -50,7 +50,13 @@ public class MainActivity extends Activity {
     /** Everything the screen depends on. */
     static final class State {
         boolean permitted, running, stopped, bluetoothOn, looking, paired, connected, smsCodes, whatsAppCodes, whatsAppLinked, screenshots, notices, guests, remembersGuests, direct, directPermitted, ring, sound,
-                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves, ringRoutes, ringTorch, ringRides, ringPower, ringBuds, ringCopied, ringMoved;
+                copiesOut, copiesIn, mayRing, ringCodes, ringTimers, ringMusic, ringFiles, ringMoves, ringRoutes, ringTorch, ringRides, ringPower, ringBuds, ringCopied, ringMoved, ringVoice,
+                keyless, keylessReady, keylessFailed, roman, spoken, brief, near;
+        /** Whether this phone can have it, see Packs.fit(). */
+        final boolean hasKeyless = Packs.fit();
+        int keylessPercent, learned;
+        String details = "";
+        String speak = "auto", sign = "ch";
         String code;
         final List<Device> devices = new ArrayList<>();
 
@@ -91,6 +97,22 @@ public class MainActivity extends Activity {
             s.ringBuds = service.wants(Ring.BUDS);
             s.ringCopied = service.wants(Ring.COPIED);
             s.ringMoved = service.ring.movedByHand();
+            s.ringVoice = service.wants(Ring.VOICE);
+            if (service.keyless != null) {
+                android.content.SharedPreferences prefs = service.prefs();
+                s.keyless = service.keyless.isOn();
+                s.keylessReady = Packs.ready(c);
+                s.keylessFailed = service.keyless.packs.failed();
+                s.keylessPercent = service.keyless.packs.percent();
+                s.speak = prefs.getString(Keyless.SPEAK, "auto");
+                s.roman = prefs.getBoolean(Keyless.ROMAN, false);
+                s.sign = prefs.getString(Keyless.SIGN, "ch");
+                s.spoken = prefs.getBoolean(Keyless.SPOKEN, true);
+                s.brief = prefs.getBoolean(Keyless.BRIEF, false);
+                s.near = prefs.getBoolean(Keyless.NEAR, true);
+                s.learned = c.getSharedPreferences("learned", MODE_PRIVATE).getAll().size() + names(c).size();
+                s.details = new java.util.TreeMap<>(c.getSharedPreferences("details", MODE_PRIVATE).getAll()).toString();
+            }
             s.whatsAppLinked = notificationAccess(c);
             s.whatsAppCodes = service.sendsWhatsAppCodes() && s.whatsAppLinked;
             return s;
@@ -99,7 +121,8 @@ public class MainActivity extends Activity {
         @Override public String toString() {
             return permitted + " " + running + stopped + looking + " " + bluetoothOn + " " + paired + " " + connected + " " + smsCodes + " "
                     + whatsAppCodes + " " + whatsAppLinked + " " + screenshots + " " + notices + " " + guests + " " + remembersGuests + " " + direct + directPermitted + ring + sound + " " + copiesOut + copiesIn + mayRing
-                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + ringRoutes + ringTorch + ringRides + ringPower + ringBuds + ringCopied + ringMoved + " " + code + devices;
+                    + ringCodes + ringTimers + ringMusic + ringFiles + ringMoves + ringRoutes + ringTorch + ringRides + ringPower + ringBuds + ringCopied + ringMoved + ringVoice + " " + code + devices
+                    + " " + keyless + keylessReady + keylessFailed + keylessPercent + roman + spoken + brief + near + learned + details.hashCode() + speak + sign;
         }
     }
 
@@ -126,12 +149,14 @@ public class MainActivity extends Activity {
         super.onCreate(saved);
         if (saved != null && saved.getStringArrayList("path") != null) path.addAll(saved.getStringArrayList("path"));
         startsVoid = saved != null && saved.getBoolean("startsVoid");
+        startsKeyless = saved != null && saved.getBoolean("startsKeyless");
         ui = new Ui(this);
         stage = new FrameLayout(this);
         getWindow().setDecorFitsSystemWindows(false);
         stage.setOnApplyWindowInsetsListener((v, insets) -> {
             bars = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
             buttons = insets.getInsets(WindowInsets.Type.tappableElement()).bottom > 0;
+            keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
             if (scroll != null) padForBars();
             return insets;
         });
@@ -142,11 +167,15 @@ public class MainActivity extends Activity {
         super.onSaveInstanceState(out);
         out.putStringArrayList("path", path);
         out.putBoolean("startsVoid", startsVoid);
+        out.putBoolean("startsKeyless", startsKeyless);
     }
+
+    /** How much of the screen the keyboard takes. */
+    private int keyboard;
 
     private void padForBars() {
         // Nothing scrolls under the clock, or under buttons, where it could be neither read nor tapped.
-        stage.setPadding(0, bars.top, 0, buttons ? bars.bottom : 0);
+        stage.setPadding(0, bars.top, 0, Math.max(keyboard, buttons ? bars.bottom : 0));
         scroll.setPadding(bars.left, 0, bars.right, (buttons ? 0 : bars.bottom) + ui.dp(16));
     }
 
@@ -220,6 +249,11 @@ public class MainActivity extends Activity {
     private void show() {
         State s = State.read(this);
         if (s.running && s.ring && startsVoid) voidStarted(s);
+        if (s.running && startsKeyless) {
+            startsKeyless = false;
+            path.clear();
+            path.addAll(List.of("keyless", "speak"));
+        }
         catchBack();
         if (s.stopped) {
             long left = resumedAt + PATIENCE - SystemClock.uptimeMillis();
@@ -232,7 +266,7 @@ public class MainActivity extends Activity {
         boolean pairing = s.permitted && s.running && s.bluetoothOn && s.code == null && place().equals(s.paired ? "pair" : "connect");
         ClipService.pairingScreenOpen = pairing && resumed;
         if (ClipService.instance != null) ClipService.instance.ring.align(resumed && s.code == null && s.ring && place().equals("align"));
-        String now = s + " " + path + permissionRefused + noticesRefused + smsRefused + photosRefused + directRefused + whatsAppNote;
+        String now = s + " " + path + permissionRefused + noticesRefused + smsRefused + photosRefused + directRefused + soundRefused + whatsAppNote;
         if (now.equals(shown)) return;
         shown = now;
 
@@ -259,6 +293,14 @@ public class MainActivity extends Activity {
                 open("needs", path.size(), () -> showNeeds(s), List.of());
                 return;
             }
+            if (place.equals("speak") && s.running && s.hasKeyless) {
+                open("speak", path.size(), this::showSpeak, List.of());
+                return;
+            }
+            if (place.startsWith("edit ") && s.running && s.hasKeyless) {
+                open(place, path.size(), () -> showEdit(place.substring(5)), List.of());
+                return;
+            }
             if (place.equals("align") && s.ring) {
                 open("align", path.size(), this::showAlign, List.of());
                 return;
@@ -273,7 +315,7 @@ public class MainActivity extends Activity {
                 open(name, 0, () -> showHome(s), List.of());
                 List<Ui.Tile> tiles = s.paired ? tiles(s) : ownTiles(s);
                 if (there) for (int i = 0; i < tiles.size(); i++) tileViews.get(i).bind(tiles.get(i), true);
-                if (there && !s.paired) tileViews.get(3).setVisibility(s.ring ? View.VISIBLE : View.GONE);
+                if (there && !s.paired) tileViews.get(tiles.size() - 1).setVisibility(s.ring ? View.VISIBLE : View.GONE);
             }
         }
     }
@@ -335,9 +377,6 @@ public class MainActivity extends Activity {
 
     // ---- The first page
 
-    /** Which tile that is. */
-    private static final int SCREENSHOTS = 5;
-
     /** What Hungry Void shows now, in a few words. */
     private static String voidSays(State s) {
         List<String> ring = new ArrayList<>();
@@ -357,7 +396,7 @@ public class MainActivity extends Activity {
 
     /** Without a computer: Hungry Void, and the way to one. */
     private List<Ui.Tile> ownTiles(State s) {
-        return List.of(
+        List<Ui.Tile> tiles = new ArrayList<>(List.of(
                 new Ui.Tile(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", s.ring ? voidSays(s) : "Music, directions, charging and more, around your camera")
                         .toggle(s.ring, v -> toggleRing(v, s)).onClick(v -> {
                             if (s.ring) go("camera");
@@ -365,7 +404,21 @@ public class MainActivity extends Activity {
                         }),
                 new Ui.Tile(R.drawable.ic_mac, Ui.Hue.CYAN, "Connect a computer", "Optional. For copies, files and login codes.").onClick(v -> go("connect")),
                 new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help")),
-                new Ui.Tile(R.drawable.ic_align, null, "Fit the ring", null).onClick(v -> go("align")));
+                new Ui.Tile(R.drawable.ic_align, null, "Fit the ring", null).onClick(v -> go("align"))));
+        if (s.hasKeyless) tiles.add(1, keylessTile(s));
+        return tiles;
+    }
+
+    private Ui.Tile keylessTile(State s) {
+        return new Ui.Tile(R.drawable.ic_keyless, Ui.Hue.GREEN, "Keyless", keylessSays(s)).toggle(s.keyless, v -> toggleKeyless(v, s)).onClick(v -> {
+            if (s.keyless) go("keyless");
+            else toggleKeyless(v, s);
+        });
+    }
+
+    private static String keylessSays(State s) {
+        return !s.keyless ? "Speak instead of typing" : s.keylessReady ? "The ring under your keyboard"
+                : s.keylessFailed ? "Its language pack didn’t arrive" : "Getting ready, " + s.keylessPercent + "%";
     }
 
     private List<Ui.Tile> tiles(State s) {
@@ -386,7 +439,8 @@ public class MainActivity extends Activity {
                         }),
                 new Ui.Tile(R.drawable.ic_add, null, "Pair another", null).onClick(v -> go("pair")),
                 new Ui.Tile(R.drawable.ic_help, null, "Help", null).onClick(v -> go("help"))));
-        if (Edition.play(this)) tiles.remove(SCREENSHOTS);
+        if (Edition.play(this)) tiles.remove(5);
+        if (s.hasKeyless) tiles.add(4, keylessTile(s));
         return tiles;
     }
 
@@ -405,25 +459,25 @@ public class MainActivity extends Activity {
             List<Ui.Tile> tiles = ownTiles(s);
             tileViews.add(ui.dark().new TileView(tiles.get(0), Ui.Shape.VOID));
             tileViews.add(ui.new TileView(tiles.get(1), Ui.Shape.WIDE));
-            for (int i = 2; i < 4; i++) tileViews.add(ui.new TileView(tiles.get(i), Ui.Shape.SMALL));
-            add(tileViews.get(0), 12);
-            add(tileViews.get(1), 8);
-            add(ui.beside(tileViews.get(2), tileViews.get(3)), 8);
-            tileViews.get(3).setVisibility(s.ring ? View.VISIBLE : View.GONE);
+            int last = tiles.size() - 1;
+            for (int i = 2; i < last - 1; i++) tileViews.add(ui.new TileView(tiles.get(i), Ui.Shape.WIDE));
+            for (int i = last - 1; i <= last; i++) tileViews.add(ui.new TileView(tiles.get(i), Ui.Shape.SMALL));
+            for (int i = 0; i < last - 1; i++) add(tileViews.get(i), i == 0 ? 12 : 8);
+            add(ui.beside(tileViews.get(last - 1), tileViews.get(last)), 8);
+            tileViews.get(last).setVisibility(s.ring ? View.VISIBLE : View.GONE);
             return;
         }
-        List<Ui.Shape> shapes = new ArrayList<>(List.of(Ui.Shape.WIDE, Ui.Shape.VOID, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN, Ui.Shape.PLAIN,
-                Ui.Shape.SMALL, Ui.Shape.SMALL));
-        if (Edition.play(this)) shapes.remove(SCREENSHOTS);
         List<Ui.Tile> tiles = tiles(s);
-        for (int i = 0; i < tiles.size(); i++) {
-            Ui look = shapes.get(i) == Ui.Shape.VOID ? ui.dark() : ui;
-            tileViews.add(look.new TileView(tiles.get(i), shapes.get(i)));
+        // Between the first four and the last two there are one to three. The odd one is as wide as the page.
+        int last = tiles.size() - 1, middle = last - 5;
+        for (int i = 0; i <= last; i++) {
+            Ui.Shape shape = i == 0 || i == 4 && middle == 3 ? Ui.Shape.WIDE : i == 1 ? Ui.Shape.VOID : i >= last - 1 ? Ui.Shape.SMALL : Ui.Shape.PLAIN;
+            tileViews.add((shape == Ui.Shape.VOID ? ui.dark() : ui).new TileView(tiles.get(i), shape));
         }
         add(tileViews.get(0), 12);
         add(ui.beside(tileViews.get(1), ui.below(tileViews.get(2), tileViews.get(3))), 8);
-        int last = tiles.size() - 1;
-        add(last > SCREENSHOTS + 1 ? ui.beside(tileViews.get(4), tileViews.get(SCREENSHOTS)) : tileViews.get(4), 8);
+        if (middle != 2) add(tileViews.get(4), 8);
+        if (middle > 1) add(ui.beside(tileViews.get(last - 3), tileViews.get(last - 2)), 8);
         add(ui.beside(tileViews.get(last - 1), tileViews.get(last)), 8);
     }
 
@@ -447,6 +501,11 @@ public class MainActivity extends Activity {
                     choice(R.drawable.ic_ringing, Ui.Hue.ORANGE, "Ring this phone", "Find it, even on silent", s.mayRing, ClipService.MAY_RING))),
                     new Part(null, List.of(row(R.drawable.ic_add, Ui.Hue.ORANGE, "Pair with a different computer", null).onClick(v -> go("pair"))))), null);
             case "camera" -> new Group("Hungry Void", ringParts(s), "Tap the camera to open what it shows, or hold it for a card. Swipe the top bar right to hide it and left to bring it back.");
+            case "keyless" -> s.hasKeyless ? new Group("Keyless", keylessParts(s), "What you say is heard on this phone. Relay doesn’t keep it or send it anywhere.") : null;
+            case "language" -> new Group("Language", List.of(new Part(null, choices(s.speak, Keyless.SPEAK, "auto", "Bangla and English", "It notices which one you speak", "bn", "Bangla", null, "en", "English", null))), null);
+            case "spelling" -> new Group("Spelling", List.of(new Part(null, choices(s.sign, Keyless.SIGN, "ch", "korchi, hocche, accha", null, "s", "korsi, hosse, assa", null, "c", "korci, hocce, acca", null))), null);
+            case "words" -> new Group("Words it has learned", List.of(new Part(null, learnedRows())), "Put a word right soon after speaking, and Keyless learns how you say it. The other word stays where you say that one. It also learns names you type yourself. All of it stays on this phone.");
+            case "details" -> new Group("Your details", List.of(new Part(null, detailRows())), "Say “my email” or “আমার ফোন নাম্বার” on its own, and Keyless types what you saved here. It knows your name by its sound. Everything here stays on this phone.");
             case "files" -> new Group("Files", List.of(new Part(null, fileRows(s))), "Files and photos you share to Relay go to your computer’s Downloads.");
             case "codes" -> new Group("Login codes", List.of(new Part(null, codeRows(s))), "Relay copies only the code to your computer. It never keeps the message.");
             case "clipboard" -> new Group("Clipboard", List.of(new Part(null, List.of(
@@ -461,6 +520,208 @@ public class MainActivity extends Activity {
                     row(R.drawable.ic_info, Ui.Hue.ORANGE, "Version", version())))), null);
             default -> null;
         };
+    }
+
+    // ---- Keyless
+
+    private List<Part> keylessParts(State s) {
+        List<Part> parts = new ArrayList<>();
+        boolean failed = s.keyless && !s.keylessReady && s.keylessFailed;
+        List<Ui.Row> first = new ArrayList<>(List.of(row(R.drawable.ic_keyless, Ui.Hue.GREEN, "Keyless", keylessSays(s)).toggle(s.keyless).onClick(v -> toggleKeyless(v, s))));
+        if (failed) first.add(row(R.drawable.ic_reset, Ui.Hue.BLUE, "Try again", "It takes about " + Packs.FETCHED + " MB, once").onClick(v -> {
+            if (ClipService.instance != null) ClipService.instance.keyless.packs.fetch();
+        }));
+        if (!s.keyless && s.keylessReady) first.add(row(R.drawable.ic_forget, Ui.Hue.ORANGE, "Remove the language pack", "Frees " + Packs.KEPT + " MB").onClick(v -> {
+            if (ClipService.instance != null) ClipService.instance.keyless.removePacks();
+        }));
+        parts.add(new Part(null, first));
+        List<Ui.Row> how = new ArrayList<>();
+        how.add(row(R.drawable.ic_sms, Ui.Hue.BLUE, "Language", s.speak.equals("auto") ? "Bangla and English" : s.speak.equals("bn") ? "Bangla" : "English").enabled(s.keyless).onClick(v -> go("language")));
+        if (!s.speak.equals("en")) {
+            how.add(style(R.drawable.ic_codes, Ui.Hue.VIOLET, "Bangla in English letters", s.roman ? "ami valo achi" : "আমি ভালো আছি", s, s.roman, Keyless.ROMAN));
+            if (s.roman) {
+                how.add(row(R.drawable.ic_clipboard, Ui.Hue.CYAN, "Spelling", s.sign.equals("s") ? "korsi, hosse, assa" : s.sign.equals("c") ? "korci, hocce, acca" : "korchi, hocche, accha")
+                        .enabled(s.keyless).onClick(v -> go("spelling")));
+                how.add(style(R.drawable.ic_wave, Ui.Hue.ORANGE, "Everyday words", s.spoken ? "hoise, bolse" : "hoyeche, boleche", s, s.spoken, Keyless.SPOKEN));
+                how.add(style(R.drawable.ic_direct, Ui.Hue.YELLOW, "Short words", s.brief ? "amr, onk, vlo" : "amar, onek, valo", s, s.brief, Keyless.BRIEF));
+            }
+        }
+        how.add(style(R.drawable.ic_shield, Ui.Hue.GREEN, "Ignore quieter voices", "People in the background", s, s.near, Keyless.NEAR));
+        parts.add(new Part("How it works", how));
+        List<Ui.Row> you = new ArrayList<>(List.of(row(R.drawable.ic_person, Ui.Hue.CYAN, "Your details", "Say “my email” to type it").enabled(s.keyless).onClick(v -> go("details"))));
+        if (s.learned > 0) you.add(row(R.drawable.ic_check, Ui.Hue.GREEN, "Words it has learned", String.valueOf(s.learned)).onClick(v -> go("words")));
+        parts.add(new Part("Just for you", you));
+        return parts;
+    }
+
+    private Ui.Row style(int icon, Ui.Hue hue, String title, String summary, State s, boolean on, String key) {
+        return row(icon, hue, title, summary).toggle(on).enabled(s.keyless).onClick(v -> {
+            tick(v, !on);
+            ClipService service = ClipService.instance;
+            if (service == null) return;
+            service.prefs().edit().putBoolean(key, !on).apply();
+            service.keyless.styleChanged();
+            show();
+        });
+    }
+
+    /** One of a few. Each has its value, a title and a summary. */
+    private List<Ui.Row> choices(String now, String key, String... all) {
+        List<Ui.Row> rows = new ArrayList<>();
+        for (int i = 0; i < all.length; i += 3) {
+            String value = all[i];
+            Ui.Row row = value.equals(now) ? row(R.drawable.ic_check, Ui.Hue.GREEN, all[i + 1], all[i + 2]) : quiet(R.drawable.ic_keyless, all[i + 1], all[i + 2]);
+            rows.add(row.onClick(v -> {
+                ClipService service = ClipService.instance;
+                if (service == null) return;
+                tick(v, true);
+                service.prefs().edit().putString(key, value).apply();
+                service.keyless.styleChanged();
+                show();
+            }));
+        }
+        return rows;
+    }
+
+    private List<Ui.Row> learnedRows() {
+        List<Ui.Row> rows = new ArrayList<>();
+        android.content.SharedPreferences words = getSharedPreferences("learned", MODE_PRIVATE);
+        java.util.Set<String> written = new java.util.HashSet<>();
+        for (Object o : words.getAll().values()) written.add(o.toString().split("\t")[0]);
+        for (java.util.Map.Entry<String, ?> e : new java.util.TreeMap<>(words.getAll()).entrySet())
+            rows.add(row(R.drawable.ic_close, Ui.Hue.ORANGE, String.valueOf(e.getValue()).split("\t")[0], "Heard as “" + e.getKey() + "”. Tap to forget it.").onClick(v -> {
+                words.edit().remove(e.getKey()).apply();
+                if (words.getAll().isEmpty() && names(this).isEmpty()) goBack();
+                else show();
+            }));
+        for (String name : names(this)) if (!written.contains(name))
+            rows.add(row(R.drawable.ic_close, Ui.Hue.ORANGE, name, "A name you use. Tap to forget it.").onClick(v -> {
+                getSharedPreferences("names", MODE_PRIVATE).edit().remove(name).apply();
+                if (words.getAll().isEmpty() && names(this).isEmpty()) goBack();
+                else show();
+            }));
+        return rows;
+    }
+
+    /** The names that Keyless is sure of. */
+    private static List<String> names(Context c) {
+        List<String> sure = new ArrayList<>();
+        for (java.util.Map.Entry<String, ?> e : new java.util.TreeMap<>(c.getSharedPreferences("names", MODE_PRIVATE).getAll()).entrySet()) if ((Integer) e.getValue() >= Names.OFTEN) sure.add(e.getKey());
+        return sure;
+    }
+
+    private static final String[][] DETAILS = {{Details.EMAIL, "Email", "“My email”"}, {Details.PHONE, "Phone number", "“My phone number”"}, {Details.NAME, "Full name", "“My full name”"}, {Details.ADDRESS, "Address", "“My address”"}};
+
+    private List<Ui.Row> detailRows() {
+        List<Ui.Row> rows = new ArrayList<>();
+        java.util.Map<String, ?> all = new java.util.TreeMap<>(getSharedPreferences("details", MODE_PRIVATE).getAll());
+        int[] icons = {R.drawable.ic_link, R.drawable.ic_ringing, R.drawable.ic_person, R.drawable.ic_maps};
+        Ui.Hue[] hues = {Ui.Hue.BLUE, Ui.Hue.GREEN, Ui.Hue.VIOLET, Ui.Hue.ORANGE};
+        for (int i = 0; i < DETAILS.length; i++) {
+            String key = DETAILS[i][0];
+            Object is = all.remove(key);
+            rows.add(row(icons[i], hues[i], DETAILS[i][1], is == null ? "Say " + DETAILS[i][2] : is.toString()).onClick(v -> go("edit " + key)));
+        }
+        for (java.util.Map.Entry<String, ?> e : all.entrySet()) rows.add(row(R.drawable.ic_sms, Ui.Hue.YELLOW, e.getKey(), e.getValue().toString()).onClick(v -> go("edit " + e.getKey())));
+        rows.add(row(R.drawable.ic_add, Ui.Hue.CYAN, "Add your own", "Anything you type often").onClick(v -> go("edit ")));
+        return rows;
+    }
+
+    /** One of the details; without a key it is a new one, and the user chooses what to say for it. */
+    private void showEdit(String key) {
+        android.content.SharedPreferences details = getSharedPreferences("details", MODE_PRIVATE);
+        String[] known = null;
+        for (String[] d : DETAILS) if (d[0].equals(key)) known = d;
+        header(known != null ? known[1] : key.isEmpty() ? "Add your own" : key, true);
+        intro(known != null ? "Keyless types this when you say " + known[2] + " on its own." : key.isEmpty() ? "Choose a few words to say, and what Keyless types for them." : "Keyless types this when you say “" + key + "” on its own.");
+        int text = android.text.InputType.TYPE_CLASS_TEXT, type = switch (key) {
+            case Details.EMAIL -> text | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS;
+            case Details.PHONE -> android.text.InputType.TYPE_CLASS_PHONE;
+            case Details.NAME -> text | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS;
+            default -> text | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE | android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES;
+        };
+        android.widget.EditText say = key.isEmpty() ? ui.field("", "What you say, like “office address”", text) : null, is = ui.field(details.getString(key, ""), "What it types", type);
+        if (say != null) add(say, 24);
+        add(is, say == null ? 24 : 8);
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMarginEnd(ui.dp(8));
+        row.addView(ui.button("Save", true, v -> {
+            String as = say == null ? key : say.getText().toString().strip().replaceAll("\\s+", " "), now = is.getText().toString().strip();
+            // Too short a word would be heard everywhere.
+            if (say != null && (as.length() < 4 || now.isEmpty())) {
+                android.widget.Toast.makeText(this, as.length() < 4 ? "Choose something longer to say" : "Write what it should type", android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            if (now.isEmpty()) details.edit().remove(as).apply();
+            else details.edit().putString(as, now).apply();
+            closeKeyboard(v);
+            goBack();
+        }), p);
+        if (details.contains(key)) row.addView(ui.button("Remove", false, v -> {
+            details.edit().remove(key).apply();
+            closeKeyboard(v);
+            goBack();
+        }));
+        add(row, 16);
+    }
+
+    private void closeKeyboard(View v) {
+        getSystemService(android.view.inputmethod.InputMethodManager.class).hideSoftInputFromWindow(v.getWindowToken(), 0);
+    }
+
+    private void toggleKeyless(View v, State s) {
+        if (!s.running) {
+            startsKeyless = true;
+            turnOn();
+            return;
+        }
+        Keyless k = ClipService.instance.keyless;
+        if (s.keyless) {
+            tick(v, false);
+            k.setOn(false);
+        } else if (!ClipService.instance.prefs().getBoolean(Keyless.AGREED, false) || !Keyless.mayHear(this)) {
+            if (!place().equals("keyless")) path.add("keyless");
+            path.add("speak");
+        } else {
+            tick(v, true);
+            k.setOn(true);
+        }
+        show();
+    }
+
+    /** The user turned it on, and Relay with it. */
+    private boolean startsKeyless;
+
+    /** What Keyless hears and sees, before Android asks for the microphone. */
+    private void showSpeak() {
+        header("Speak instead of typing", true);
+        intro("Tap the small ring under your keyboard, speak, and tap it again. Your words go into the text field. Keyless understands Bangla and English.");
+        add(ui.group(List.of(
+                row(R.drawable.ic_keyless, Ui.Hue.GREEN, "Microphone", "Relay listens only from your tap on the ring until you stop. The sound is turned into text on this phone. It is never saved or sent, and is gone from memory after about two minutes."),
+                row(R.drawable.ic_accessibility, Ui.Hue.CYAN, "The text field you use", "Keyless types into it through Accessibility. For up to two minutes after, it looks whether you put a word right and which names you type, to learn them. It never does this in password fields."),
+                row(R.drawable.ic_from_mac, Ui.Hue.VIOLET, "Language pack", "About " + Packs.FETCHED + " MB, downloaded once from GitHub. After that, Keyless needs no internet.")), new ArrayList<>()), 24);
+        LinearLayout row = new LinearLayout(this);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2, -2);
+        p.setMarginEnd(ui.dp(8));
+        row.addView(ui.button("Turn on", true, v -> {
+            if (ClipService.instance == null) return;
+            ClipService.instance.prefs().edit().putBoolean(Keyless.AGREED, true).apply();
+            if (Keyless.mayHear(this)) keylessAllowed();
+            else if (soundRefused) openAppSettings();
+            else requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, 9);
+        }), p);
+        row.addView(ui.button("Not now", false, v -> {
+            path.remove("speak");
+            goBack();
+        }));
+        add(row, 24);
+    }
+
+    private void keylessAllowed() {
+        path.remove("speak");
+        if (ClipService.instance != null) ClipService.instance.keyless.setOn(true);
+        show();
     }
 
     private void showGroup(Group g) {
@@ -597,6 +858,7 @@ public class MainActivity extends Activity {
         if (!s.paired) shown.remove(3);
         if (!Ring.TIMES) shown.remove(1);
         if (!s.paired && HIDES_CODES) shown.remove(0);
+        if (s.hasKeyless) shown.add(shows(R.drawable.ic_keyless, Ui.Hue.GREEN, "Your voice", "While you speak with Keyless", s, s.ringVoice, Ring.VOICE));
         return List.of(
                 new Part(null, List.of(row(R.drawable.ic_ring, Ui.Hue.ORANGE, "Hungry Void", "Around the camera")
                         .toggle(s.ring).onClick(v -> toggleRing(v, s)),
@@ -604,7 +866,7 @@ public class MainActivity extends Activity {
                         .enabled(s.ring).onClick(v -> go("align")))),
                 new Part("What it shows", shown),
                 new Part("Movement", List.of(row(R.drawable.ic_wave, Ui.Hue.VIOLET, "Move with the music",
-                        s.sound ? "Follows the real sound" : soundRefused ? "Allow Microphone in Permissions first" : "Android asks for the microphone. Relay never listens to it.")
+                        s.sound ? "Follows the real sound" : soundRefused ? "Allow Microphone in Permissions first" : "Android asks for the microphone, but this doesn’t listen to it.")
                         .toggle(s.sound && s.ringMoves).enabled(s.ring && s.ringMusic && s.whatsAppLinked).onClick(v -> {
                             if (s.sound) flip(v, Ring.MOVES, !s.ringMoves);
                             else if (soundRefused) openAppSettings();
@@ -792,7 +1054,7 @@ public class MainActivity extends Activity {
             show();
         }), p);
         row.addView(ui.button("Not now", false, v -> {
-            startsVoid = false;
+            startsVoid = startsKeyless = false;
             goBack();
         }));
         add(row, 24);
@@ -1108,6 +1370,12 @@ public class MainActivity extends Activity {
             soundRefused = !Sound.permitted(this);
             State s = State.read(this);
             if (!s.whatsAppLinked) allowNotifications(s);
+        } else if (request == 9) {
+            soundRefused = !Sound.permitted(this);
+            if (!soundRefused) {
+                keylessAllowed();
+                return;
+            }
         } else if (request == 6) {
             soundRefused = !Sound.permitted(this);
             if (!soundRefused && ClipService.instance != null) ClipService.instance.ring.setShows(Ring.MOVES, true);

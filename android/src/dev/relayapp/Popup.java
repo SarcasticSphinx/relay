@@ -8,6 +8,7 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
@@ -41,21 +42,22 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.Locale;
 import java.util.function.IntConsumer;
+import java.util.function.Supplier;
 
 /**
- * The card for a file on its way. It drops out of the top of the screen as a small pill around the camera and opens into a
- * wide one, at least as round as the screen's own corners. A received file adds two buttons, and so does the question
+ * The card for a file on its way. It falls out of the camera like a drop, opens up right below it, at least as round as the
+ * screen's own corners, and flows back into the camera in the end (see Drop). A received file adds two buttons, and so does the question
  * whether another Mac may send something. A touch does nothing, and pulling it up puts it away at any time. Only `progress` may be called from other threads. An accessibility
  * service may draw this without any further permission.
  */
 final class Popup {
     /** Room at the round ends, in dp. */
-    private static final int SIDE = 26, BUTTON_SIDE = 18;
+    private static final int SIDE = 28, BUTTON_SIDE = 18;
     /** What the buttons add to the height, in dp. */
-    private static final int EXTRA = 34;
-    /** Where the question starts, in dp below the camera. */
+    private static final int EXTRA = 39;
+    /** Where the question starts, in dp below the first line. */
     private static final int QUESTION_TOP = 50;
-    private static final int CARD = 0xFF17181C, EDGE = 0x24FFFFFF, TITLE = 0xFFF2F2F7, DETAIL = 0xFFB4B6C0, TRACK = 0xFF35373F;
+    private static final int CARD = 0xFF000000, EDGE = 0x24FFFFFF, TITLE = 0xFFF2F2F7, DETAIL = 0xFFB4B6C0, TRACK = 0xFF35373F;
     /** A soft spring that goes about 2% too far. */
     static final Interpolator OPEN = t -> t >= 1 ? 1 : (float) (1 - Math.exp(-7.2 * t) * (Math.cos(5.8 * t) + 7.2 / 5.8 * Math.sin(5.8 * t)));
 
@@ -67,10 +69,12 @@ final class Popup {
     private final Ui ui;
     /** The user put the card away. */
     private final Runnable onHidden;
+    private final Supplier<Hole> camera;
     private Card card;
 
-    Popup(AccessibilityService service, Runnable onHidden) {
+    Popup(AccessibilityService service, Supplier<Hole> camera, Runnable onHidden) {
         this.service = service;
+        this.camera = camera;
         this.onHidden = onHidden;
         windows = service.getSystemService(WindowManager.class);
         ui = new Ui(service);
@@ -184,14 +188,15 @@ final class Popup {
         private State state = State.MOVING;
         private String name = "", detail = "", verb = "";
         private long size;
-        /** From 0 to 1: the card has opened, the bar is full, the check mark is there, there is room for the buttons. */
-        private float open, shown, done, grown;
+        /** From 0 to 1: the bar is full, the check mark is there, there is room for the buttons. */
+        private float shown, done, grown;
         private long lastFrame;
+        /** The card at rest, and in it the room above what it shows. */
         private int margin, corner, tight, top, height;
+        private final Drop drop = new Drop(ui.dp(100) / 100f);
+        private final Path path = new Path();
         /** The finger's way, and how far the card has followed it. */
         private float downY, dragY;
-        /** The lowest point of the card on its way out, so that it only ever moves up. */
-        private float lowest = Float.MAX_VALUE;
         private boolean dragging;
         private VelocityTracker speed;
         private Runnable openFile, openFolder;
@@ -204,7 +209,7 @@ final class Popup {
         private final LinearLayout question = question();
         private final TextView openButton = button("Open", Ui.BLUE, Ui.ON_BLUE, () -> openFile), folderButton = button("Show in folder", TRACK, TITLE, () -> openFolder);
         private StaticLayout message;
-        private ValueAnimator opening, finishing, growing, settling;
+        private ValueAnimator opening = way(Drop.COMES), leaving, finishing, growing, settling;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final TextPaint text = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final Typeface strong = Typeface.create("variable-title-medium", Typeface.NORMAL), plain = Typeface.create("variable-body-medium", Typeface.NORMAL);
@@ -282,7 +287,7 @@ final class Popup {
             openButton.setLayoutParams(new LayoutParams(half, ui.dp(44)));
             folderButton.setLayoutParams(new LayoutParams(half, ui.dp(44)));
             // Only as high as the card, because the window takes every touch.
-            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, margin + height + extra + ui.dp(8),
+            WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, Math.round(drop.top) + height + extra + ui.dp(16),
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
@@ -294,15 +299,21 @@ final class Popup {
             return p;
         }
 
-        /** The ends are half circles until the buttons appear. The contents start below the camera. */
+        /** The ends are half circles until the buttons appear. */
         private void measureScreen() {
             Display d = service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
             margin = ui.dp(8);
             RoundedCorner c = d.getRoundedCorner(RoundedCorner.POSITION_TOP_LEFT);
             DisplayCutout cut = d.getCutout();
-            Rect camera = cut == null ? new Rect() : cut.getBoundingRectTop();
-            top = Math.max(ui.dp(18), camera.isEmpty() ? 0 : cut.getSafeInsetTop() - margin);
-            height = top + ui.dp(40 + 14 + 6 + 22);
+            Rect missing = cut == null ? new Rect() : cut.getBoundingRectTop();
+            Hole h = missing.isEmpty() ? null : camera.get();
+            // Without a camera in the middle it comes out of the edge of the screen; out of a wide notch, from its lower edge.
+            boolean middle = h != null && (h.below() || missing.contains(Math.round(h.x()), Math.round(h.y())) && Math.abs(h.x() - windows.getMaximumWindowMetrics().getBounds().width() / 2f) < ui.dp(6));
+            drop.cameraR = middle ? h.below() ? ui.dp(12) : h.r() : ui.dp(13);
+            drop.cameraY = !middle ? -drop.cameraR - ui.dp(2) : h.below() ? missing.bottom - drop.cameraR : h.y();
+            drop.top = middle ? Math.max(missing.bottom, drop.cameraY + drop.cameraR + ui.dp(7)) + ui.dp(4) : Math.max(margin, cut == null ? 0 : cut.getSafeInsetTop() + ui.dp(4));
+            top = ui.dp(17);
+            height = top + ui.dp(40 + 14 + 6 + 17);
             // With the buttons, the corners run parallel to the screen's own.
             tight = Math.max(ui.dp(28), c == null ? 0 : c.getRadius() - margin);
             corner = Math.max(height / 2, tight);
@@ -316,14 +327,23 @@ final class Popup {
 
         @Override protected void onAttachedToWindow() {
             super.onAttachedToWindow();
-            opening = ValueAnimator.ofFloat(0, 1);
-            opening.setDuration(700);
-            opening.setInterpolator(OPEN);
-            opening.addUpdateListener(a -> {
-                open = (float) a.getAnimatedValue();
+            opening.start();
+        }
+
+        /** Takes the drop from the beginning of its way to the end, as often as the screen shows a new picture. */
+        private ValueAnimator way(float seconds) {
+            ValueAnimator a = ValueAnimator.ofFloat(0, seconds);
+            a.setDuration(Math.round(1000 * seconds));
+            a.setInterpolator(null);
+            a.addUpdateListener(v -> {
+                if (v == leaving) {
+                    opening.cancel();
+                    drop.leaves = true;
+                }
+                drop.time = (float) v.getAnimatedValue();
                 invalidate();
             });
-            opening.start();
+            return a;
         }
 
         // ---- Touch. A touch does nothing; pulling the card up sends it back to where it came from. The file carries on.
@@ -451,7 +471,7 @@ final class Popup {
             this.code.setContentDescription(String.join(" ", code.split("")));
             askedAt = SystemClock.uptimeMillis();
             fit();
-            grow(0, 1, 120, null);
+            grow(0, 1, drop.time < 0.4f ? 420 : 120, null); // not before it has fallen
             performHapticFeedback(HapticFeedbackConstants.CONFIRM);
             setContentDescription(mac + ". " + what);
         }
@@ -590,30 +610,22 @@ final class Popup {
             if (closing) return;
             closing = true;
             key = null;
-            opening.cancel();
             if (settling != null) settling.cancel();
-            ValueAnimator a = ValueAnimator.ofFloat(open, 0);
-            a.setDuration(460);
-            a.setInterpolator(BACK);
-            a.addUpdateListener(v -> {
-                open = (float) v.getAnimatedValue();
-                invalidate();
-            });
-            a.addListener(new AnimatorListenerAdapter() {
+            leaving = way(Drop.GOES);
+            // It opens first, so that it never turns back in the middle of its fall.
+            if (opening.isRunning()) leaving.setStartDelay((long) (1000 * Math.max(0, Drop.SETTLES - drop.time)));
+            leaving.addListener(new AnimatorListenerAdapter() {
                 @Override public void onAnimationEnd(Animator x) {
                     if (card == Card.this) close();
                 }
             });
-            opening = a;
-            a.start();
+            leaving.start();
         }
 
         void stop() {
             closing = true;
             removeCallbacks(leave);
-            opening.removeAllListeners();
-            opening.cancel();
-            for (ValueAnimator a : new ValueAnimator[] {finishing, growing, settling}) {
+            for (ValueAnimator a : new ValueAnimator[] {opening, leaving, finishing, growing, settling}) {
                 if (a == null) continue;
                 a.removeAllListeners();
                 a.cancel();
@@ -638,7 +650,7 @@ final class Popup {
             if (state != State.MOVING && state != State.FILLING) return;
             long bytes = moved;
             float target = size <= 0 ? state == State.FILLING ? 1 : 0 : Math.min(1, (float) bytes / size);
-            if (open > 0.6f) shown += (target - shown) * (1 - (float) Math.exp(-dt / 90));
+            if (drop.words() > 0) shown += (target - shown) * (1 - (float) Math.exp(-dt / 90));
             if (state == State.FILLING && shown > 0.995f) {
                 shown = 1;
                 post(this::celebrate);
@@ -649,37 +661,49 @@ final class Popup {
 
         @Override protected void onDraw(Canvas c) {
             step();
-            float pillW = ui.dp(96), pillH = ui.dp(34), wide = cardWidth();
-            float w = pillW + (wide - pillW) * open, h = pillH + (height + extra * grown - pillH) * open, y = -pillH - ui.dp(4) + (margin + pillH + ui.dp(4)) * Math.min(1, open * 1.6f);
-            float drag = dragY;
-            if (closing) {
-                // From where the finger left it, back into the camera.
-                drag = Math.min(dragY * open, lowest - y - h);
-                lowest = y + h + drag;
-            }
-            c.translate(0, drag);
-            float x = (getWidth() - w) / 2, round = corner + (tight - corner) * Math.min(1, grown), r = Math.min(h / 2, pillH / 2 + (round - pillH / 2) * Math.min(1, open));
+            float wide = cardWidth(), h = height + extra * grown;
+            drop.high = h / 2;
+            drop.half = wide / 2;
+            drop.corner = Math.min(h / 2, corner + (tight - corner) * Math.min(1, grown));
+            drop.pulled = dragY;
+            float words = drop.words(), x = (getWidth() - wide) / 2, y = drop.middle() - h / 2;
+            path.rewind();
+            if (drop.still()) path.addRoundRect(x, y, x + wide, y + h, drop.corner, drop.corner, Path.Direction.CW);
+            else drop.outline(new Drop.Line() {
+                private final float middle = getWidth() / 2f;
+
+                @Override public void from(float x, float y) {
+                    path.moveTo(middle + x, y);
+                }
+
+                @Override public void to(float x, float y) {
+                    path.lineTo(middle + x, y);
+                }
+
+                @Override public void close() {
+                    path.close();
+                }
+            });
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(CARD);
-            c.drawRoundRect(x, y, x + w, y + h, r, r, paint);
+            c.drawPath(path, paint);
+            children(x, y + top, wide, words);
+            if (words == 0) return;
+            // So that it can be told from something black behind it.
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(ui.dp(1));
-            paint.setColor(EDGE);
-            c.drawRoundRect(x, y, x + w, y + h, r, r, paint);
+            paint.setColor(EDGE & 0xFFFFFF | Math.round((EDGE >>> 24) * words) << 24);
+            c.drawPath(path, paint);
             paint.setStyle(Paint.Style.FILL);
-            float visible = Math.max(0, Math.min(1, (open - 0.55f) / 0.35f));
-            children((getWidth() - wide) / 2, y + top + drag, wide, visible);
-            if (visible == 0) return;
-            c.saveLayerAlpha(x, y, x + w, y + h, Math.round(255 * visible));
-            c.translate((getWidth() - wide) / 2, y + top);
+            c.saveLayerAlpha(x, y, x + wide, y + h, Math.round(255 * words));
+            c.translate(x, y + top);
             contents(c, wide);
             c.restore();
         }
 
         /** Moves the buttons with the card. */
-        private void children(float x, float y, float wide, float visible) {
-            // Only once the card is wide enough for them.
-            float a = visible * Math.max(0, Math.min(1, (open - 0.9f) / 0.1f)) * Math.max(0, Math.min(1, (grown - 0.35f) / 0.5f)), up = y + ui.dp(54) + ui.dp(10) * (1 - Math.min(1, grown));
+        private void children(float x, float y, float wide, float words) {
+            float a = words * Math.max(0, Math.min(1, (grown - 0.35f) / 0.5f)), up = y + ui.dp(54) + ui.dp(10) * (1 - Math.min(1, grown));
             boolean asks = state != State.DONE;
             put(openButton, x + ui.dp(BUTTON_SIDE), up, asks ? 0 : a);
             put(folderButton, x + wide - ui.dp(BUTTON_SIDE) - folderButton.getWidth(), up, asks ? 0 : a);
@@ -693,7 +717,7 @@ final class Popup {
             v.setVisibility(alpha == 0 ? INVISIBLE : VISIBLE);
         }
 
-        private TextView button(String s, int back, int front, java.util.function.Supplier<Runnable> action) {
+        private TextView button(String s, int back, int front, Supplier<Runnable> action) {
             TextView b = button(s, back, front);
             b.setOnClickListener(v -> {
                 Runnable r = action.get();

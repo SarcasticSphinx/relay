@@ -13,8 +13,8 @@ import java.util.Arrays;
 
 /**
  * How strong the low, middle and high notes are at this moment, of what the phone plays. It is only looked at while the
- * ring shows it, and nothing is stored or sent. Android wants the microphone permission for this, although it never
- * listens to the microphone. Main thread only.
+ * ring shows it, and nothing is stored or sent. Android wants the microphone permission for this, although it does not
+ * listen to the microphone. Only Ear does that. Main thread only.
  */
 final class Sound {
     /** The last of Android's 512 steps in each group; one step is about 47 Hz. */

@@ -6,6 +6,17 @@ for everything new.
 ## 2.9 (2026-12-25)
 
 ### New
+- Keyless: speak instead of typing, in any app on the phone. Tap the small ring under your keyboard, speak, and tap it again. It understands
+  Bangla, English and both in one sentence, writes Bangla in English letters if you like, sets question marks, makes numbered lists, leaves out “um”
+  and words said twice by mistake. It hears whispers as well, leaves out quieter voices in the background, hardly ever takes noise or music for words,
+  and writes English with its capitals and apostrophes. Stop to think, and the same sentence goes on, also if you stopped Keyless and speak again in
+  the same place. Say “my email” to type what you saved under “Your details”. Words that don’t get into a text field are copied. All of it stays on
+  the phone.
+- Keyless learns the words you put right by how you say them, and the names you use. A word that sounds much like one of yours stays where you say that
+  one.
+- Keyless on the Mac: hold the right Option key, speak, and your words appear in the apps you chose for it. Elsewhere you paste them. It uses the
+  Mac’s microphone, needs no phone and no internet, and the line around the camera moves with your voice. It learns the same way as on the phone, and
+  what it has to tell you drops out of the camera’s edge.
 - Relay runs on Android 12 and 13, too.
 - Hungry Void works without a computer. It comes first when you open Relay on the phone, and connecting a computer is up to you.
 - “Fit the ring to your camera” takes one slide of a finger. The ring stays on a white disc meanwhile, so you can see when it sits right.
@@ -13,11 +24,13 @@ for everything new.
 
 ### Changed
 - The switch for timers in Hungry Void only shows up on Android 17, because older versions don’t say when a timer ends.
+- On the phone and the Mac, the card for files falls out of the camera like a drop of water, and flows back into it when the files are there.
 
 ### Fixed
 - On Android 13 and older, the connection to the computer broke for a few seconds whenever the phone was locked or Relay was opened.
 - After the phone had closed Relay, or lost the computer, it could take ten seconds to connect again. It is much faster now.
 - With buttons at the bottom of the screen, they covered the end of longer pages.
+- Another phone nearby with Relay could keep the Mac from finding yours. The Mac now leaves it and keeps looking.
 
 ## 2.8.4 (2026-12-31)
 

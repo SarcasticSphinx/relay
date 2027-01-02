@@ -727,7 +727,7 @@ final class Files {
     // ---- The card at the top of the screen, and the notifications. A locked phone shows no card.
 
     private Popup popup() {
-        if (popup == null) popup = new Popup(service, this::putAside);
+        if (popup == null) popup = new Popup(service, () -> service.ring.camera(), this::putAside);
         return popup;
     }
 

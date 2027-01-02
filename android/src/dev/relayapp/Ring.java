@@ -119,7 +119,7 @@ final class Ring {
     /** Only since Android 17 does Clock say in its notification when a timer ends. */
     static final boolean TIMES = android.os.Build.VERSION.SDK_INT >= 37;
     static final String CODES = "ringCodes", TIMERS = "ringTimers", MUSIC = "ringMusic", FILES = "ringFiles", MOVES = "ringMoves",
-            ROUTES = "ringRoutes", TORCH = "ringTorch", RIDES = "ringRides", POWER = "ringPower", BUDS = "ringBuds", COPIED = "ringCopied";
+            ROUTES = "ringRoutes", TORCH = "ringTorch", RIDES = "ringRides", POWER = "ringPower", BUDS = "ringBuds", COPIED = "ringCopied", VOICE = "ringVoice";
 
     void setShows(String what, boolean on) {
         service.setWants(what, on);
@@ -132,7 +132,7 @@ final class Ring {
                 if (what.equals(CODES) && t instanceof Code || what.equals(TIMERS) && t instanceof Timer || what.equals(FILES) && t instanceof Moving
                         || what.equals(ROUTES) && t instanceof Route || what.equals(RIDES) && t instanceof Ride
                         || what.equals(POWER) && t instanceof Power || what.equals(BUDS) && t instanceof Buds
-                        || what.equals(COPIED) && t instanceof Copy) remove(t);
+                        || what.equals(COPIED) && t instanceof Copy || what.equals(VOICE) && t instanceof Voice) remove(t);
         } else if (List.of(TIMERS, ROUTES, RIDES).contains(what) && CodeListener.instance != null) CodeListener.instance.lookAround(this);
     }
 
@@ -376,6 +376,10 @@ final class Ring {
     private void add(Thing t, long millis) {
         if (!things.contains(t)) things.add(0, t);
         sort();
+        if (now instanceof Voice && things.contains(now) && t != now) { // it waits until the user has finished speaking
+            update();
+            return;
+        }
         if (chosen != null && !(t instanceof Brief) && rank(t) > rank(chosen)) chosen = null;
         if (!urgent(t) && now != null && (large != null || open && urgent(now))) { // not over something the user is busy with
             update();
@@ -413,7 +417,7 @@ final class Ring {
 
     /** How much it matters while nothing is new. */
     private static int rank(Thing t) {
-        return t instanceof Timer i ? i.over() ? 9 : 6 : t instanceof Code ? 8 : t instanceof Route ? 7 : t instanceof Ride ? 5
+        return t instanceof Voice ? 10 : t instanceof Timer i ? i.over() ? 9 : 6 : t instanceof Code ? 8 : t instanceof Route ? 7 : t instanceof Ride ? 5
                 : t instanceof Moving ? 4 : t instanceof Torch ? 3 : quiet(t) ? 0 : t instanceof Music ? 2 : 1;
     }
 
@@ -431,6 +435,7 @@ final class Ring {
 
     private Thing first() {
         sort();
+        if (!things.isEmpty() && things.get(0) instanceof Voice v) return v;
         for (Thing t : things) if (stays(t) && !urgent(things.get(0))) return t;
         return chosen != null && !quiet(chosen) && things.contains(chosen) && !(!things.isEmpty() && urgent(things.get(0))) ? chosen
                 : things.isEmpty() ? null : things.get(0);
@@ -444,7 +449,7 @@ final class Ring {
     private void open(boolean on, long millis) {
         main.removeCallbacks(shut);
         if (on && !open) room = service.barRoom();
-        open = on && now != null && !gone;
+        open = on && now != null && !gone && !(now instanceof Voice);
         if (!open && large == null) {
             Thing was = now;
             now = first();
@@ -498,7 +503,7 @@ final class Ring {
 
     /** Shows what there is on a card, which grows out of the camera. */
     private void expand() {
-        if (now == null || large != null) return;
+        if (now == null || large != null || now instanceof Voice) return;
         gone = false;
         open = false;
         main.removeCallbacks(shut);
@@ -1372,7 +1377,7 @@ final class Ring {
 
     /** Not while the user is in the middle of something, or when nobody would see it. */
     private boolean mayInterrupt() {
-        return visible() && large == null && !(open && urgent(now));
+        return visible() && large == null && !(open && urgent(now)) && !(now instanceof Voice);
     }
 
     private void show(Brief b, long millis) {
@@ -1395,6 +1400,122 @@ final class Ring {
 
     private String clock(long millis) {
         return android.text.format.DateFormat.getTimeFormat(service).format(new java.util.Date(millis));
+    }
+
+    // ---- The voice, while Keyless listens. There are no words here, only the ring that moves with it.
+
+    void listen() {
+        if (!isOn() || !service.wants(VOICE)) return;
+        Voice old = find(Voice.class);
+        if (old != null) remove(old); // it was still on its way back in
+        shrink();
+        Voice v = new Voice();
+        now = v; // whatever was open closes
+        things.add(0, v);
+        gone = false;
+        open(false, 0);
+        update();
+    }
+
+    void voice(float loud) {
+        Voice v = find(Voice.class);
+        if (v != null) v.loud = loud;
+    }
+
+    void stopListening() {
+        Voice v = find(Voice.class);
+        if (v == null) return;
+        v.listening = false;
+        v.loud = 0;
+        update();
+    }
+
+    /** The last words are out. Without any, the ring says so in red before it goes. */
+    void heard(boolean something) {
+        Voice v = find(Voice.class);
+        if (v == null) return;
+        v.listening = false;
+        v.loud = 0;
+        v.done = true;
+        v.nothing = !something;
+        if (!something && bar != null) bar.shake();
+        end(v, something ? 0 : 650);
+        update();
+    }
+
+    private final class Voice extends Brief {
+        /** Half as wide as the ring, how much a loud voice adds, and how much of the ring turns until the words are out. */
+        private static final float HALF = 1.35f, HIGH = 2.9f, PIECE = 0.28f;
+        private final Swell swell = new Swell();
+        private boolean listening = true, done, nothing;
+        private float loud, piece = 1, spin;
+
+        @Override public int color() {
+            return nothing ? RED : WHITE;
+        }
+
+        @Override float part() {
+            return 1;
+        }
+
+        @Override boolean ring(Canvas c, Paint paint, float ring) {
+            boolean moves = ValueAnimator.areAnimatorsEnabled();
+            // It grows only once the ring has closed over what was there before.
+            float dt = swell.step(moves && age() > 0.45f ? loud : 0, SystemClock.uptimeMillis());
+            boolean calm = swell.most() < 0.04f, waits = !listening && !done && calm;
+            if (!waits && !listening && piece == 1 || listening) {
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(color());
+                c.drawPath(swell.ring(ring, HALF, HIGH), paint);
+                paint.setStyle(Paint.Style.STROKE);
+                return true;
+            }
+            piece = done ? Math.min(1, piece + dt * 5) : piece + (PIECE - piece) * (1 - (float) Math.exp(-9 * dt));
+            spin += dt * 415 * Math.min(1, (1 - piece) / (1 - PIECE) + 0.2f);
+            circle(c, paint, ring, color());
+            c.drawArc(-ring, -ring, ring, ring, spin - 90, 360 * piece, false, paint);
+            return true;
+        }
+
+        @Override String says() {
+            return listening ? "Keyless is listening" : nothing ? "Keyless heard nothing" : "Keyless is writing";
+        }
+
+        // It has no card.
+
+        @Override public String title() {
+            return "Keyless";
+        }
+
+        @Override public String second() {
+            return says();
+        }
+
+        @Override public String value() {
+            return "";
+        }
+
+        @Override public int icon() {
+            return R.drawable.ic_ring_mic;
+        }
+
+        @Override public int[] buttons() {
+            return new int[3];
+        }
+
+        @Override public int mainButton() {
+            return -1;
+        }
+
+        @Override public String buttonSays(int i) {
+            return null;
+        }
+
+        @Override public void press(int i) {}
+
+        @Override public long next() {
+            return 1;
+        }
     }
 
     // ---- A link, a phone number or an address that was copied, on the Mac or here
@@ -2799,7 +2920,7 @@ final class Ring {
             come(goal, dt);
             Music m = shown instanceof Music i ? i : null;
             boolean sounds = m != null && !gone && large == null && there > 0 && moves();
-            float room = ring + (sounds && m.on() ? 5.2f : 3.6f);
+            float room = ring + (sounds && m.on() ? 5.2f : shown instanceof Voice v && v.listening ? 5.4f : 3.6f);
             body = near(room, body + (room - body) * (1 - (float) Math.exp(-12 * dt)));
 
             float[] notes = sounds ? sound.levels(m.on(), Math.min(dt, 0.05f)) : null;
@@ -2823,6 +2944,12 @@ final class Ring {
             boolean moving = away && (drop != (out && a.to + b.to > 0 ? 1 : 0)) || a.out != (out ? a.to : 0) || b.out != (out ? b.to : 0) || there != goal || speed != 0 || aside != 0 && !moved || body != room || !same || old != null || calm != null && calm[0] > 0.01f || full != part || sounds && dancing();
             if (moving || there > 0 && shown.next() == 1) postInvalidateOnAnimation();
             else if (there > 0) postInvalidateDelayed(shown.next());
+        }
+
+        /** Once to the side and back. */
+        void shake() {
+            if (ValueAnimator.areAnimatorsEnabled()) swing += 170;
+            invalidate();
         }
 
         /** Whether the lines have not come to rest yet. */
@@ -2977,7 +3104,7 @@ final class Ring {
 
         private void ring(Canvas c, Thing t, float[] notes, float part) {
             if (gulp >= 0) part += (1 - part) * Math.min(1, gulp / 0.3f); // all of it goes in its colour
-            if (notes == null && gulp < 0 && t.ring(c, paint, ring)) return; // it has drawn itself
+            if (notes == null && (gulp < 0 || t instanceof Voice) && t.ring(c, paint, ring)) return; // it has drawn itself
             if (notes == null) {
                 circle(c, paint, ring, t.color());
                 if (part > 0) c.drawArc(-ring, -ring, ring, ring, -90, 360 * part, false, paint);
@@ -3207,6 +3334,7 @@ final class Ring {
 
         private void tap(int button) {
             if (button == 0 && !onCamera) return;
+            if (now instanceof Voice) return;
             performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK);
             // The side of the button gives way, and springs back.
             if (away && button != 0) hurry -= 1.4f;
@@ -3230,6 +3358,7 @@ final class Ring {
 
         /** 1 goes on, 1 more after the last thing hides it, and -1 comes back. */
         private void turn(int way) {
+            if (now instanceof Voice) return;
             boolean hidden = gone || asleep();
             int i = gone ? things.size() - 1 : things.indexOf(now) + (hidden ? 0 : way);
             if (hidden ? way > 0 : i < 0) return;

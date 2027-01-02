@@ -11,8 +11,11 @@ final class HomeModel: ObservableObject {
         var sending: [String] = [], receiving: [String] = []
         var pictures = false, picturesRefused = false, nearby = false, login = false, remembers = false
         var clipboardAllowed = true, inShareMenu = true
+        var keyless = KeylessHome.Now()
     }
-    enum Action { case pair, bluetooth, ring, downloads, choose, stopSending, stopReceiving, clipboard, shareMenu, pictures, nearby, login, forget, guide, quit }
+    enum Action { case pair, bluetooth, ring, downloads, choose, stopSending, stopReceiving, clipboard, shareMenu, pictures, nearby, login, forget, guide, quit
+        case keyless(KeylessHome.Action)
+    }
 
     @Published var now = Now()
     var act: (Action) -> Void = { _ in }
@@ -43,6 +46,7 @@ struct HomeView: View {
             if now.paired { toggle("Screenshots", now.picturesRefused ? "Allow folder access first" : "Copy to your phone", "camera.viewfinder", now.pictures, .pictures) }
             toggle("Receive", "From phones nearby", "dot.radiowaves.left.and.right", now.nearby, .nearby)
                 .help("Phones with Relay on your Wi-Fi can ask to send you files. Without shared Wi-Fi they can find this Mac for 10 minutes after you open Relay.")
+            KeylessHome(now: now.keyless) { model.act(.keyless($0)) }
             toggle("Open at login", nil, "power", now.login, .login)
             Divider()
             Line("Quit Relay") { model.act(.quit) }
@@ -139,7 +143,7 @@ struct HomeView: View {
 }
 
 /// A picture that gets a round ground under the pointer.
-private struct Round: ButtonStyle {
+struct Round: ButtonStyle {
     @State private var over = false
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 14, weight: .medium)).frame(width: 30, height: 30)

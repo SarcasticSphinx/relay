@@ -3,6 +3,7 @@ package dev.relayapp;
 import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.InputMethod;
 import android.bluetooth.BluetoothAdapter;
 import android.content.*;
 import android.content.pm.PackageManager;
@@ -58,6 +59,8 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     Guests guests;
     final Direct direct = new Direct(this);
     Ring ring;
+    /** Null where it can’t work, see Packs.fit(). */
+    Keyless keyless;
     PhoneLink bluetooth;
     String code;
 
@@ -73,6 +76,8 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     private boolean firstAnnouncement;
     private long closeUntil;
     private long remoteCopyAt = -10000;
+    /** On a copy that Relay made itself. */
+    private static final String OWN = "dev.relayapp.own";
     private View reader;
     private final Runnable lookAgain = this::lookForPopup;
     private final Runnable readTimeout = this::closeReader;
@@ -105,6 +110,10 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         guests.update();
         watchTaps();
         watchScreenshots();
+        if (Packs.fit()) {
+            keyless = new Keyless(this);
+            keyless.apply(); // only now, because Android asks onCreateInputMethod() for it in the middle of this, and only once
+        }
         stateChanged();
         worker.execute(() -> Targets.update(this));
     }
@@ -124,6 +133,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
             guests.stop();
             direct.end();
             files.stop();
+            if (keyless != null) keyless.end();
             ring.stop();
             bluetooth.stop();
             closeReader();
@@ -137,6 +147,12 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     @Override public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
         if (ring != null) ring.update(); // turned sideways or back
+        if (keyless != null) keyless.update();
+    }
+
+    /** Android asks only while Keyless is on. */
+    @Override public InputMethod onCreateInputMethod() {
+        return keyless == null ? super.onCreateInputMethod() : keyless.typing();
     }
 
     private final BroadcastReceiver bluetoothChanged = new BroadcastReceiver() {
@@ -154,6 +170,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         @Override public void onReceive(Context c, Intent i) {
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 files.hide();
+                if (keyless != null) keyless.hide();
                 ring.hide();
                 guests.update();
             } else main.postDelayed(() -> {
@@ -269,6 +286,17 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true);
         c.getDescription().setExtras(extras);
         clipboard.setPrimaryClip(c);
+    }
+
+    /** What Keyless could not type. It stays on this phone. */
+    void copyWords(String words) {
+        ClipData c = ClipData.newPlainText("Relay", words);
+        PersistableBundle extras = new PersistableBundle();
+        extras.putBoolean(OWN, true);
+        c.getDescription().setExtras(extras);
+        remoteCopyAt = SystemClock.elapsedRealtime();
+        clipboard.setPrimaryClip(c);
+        closeUntil = remoteCopyAt + 1500;
     }
 
     /** Whether the user is in this app at the moment. */
@@ -387,6 +415,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
     // ---- Noticing a copy on the phone
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (keyless != null && e.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED) keyless.update();
         if (e.getEventType() == AccessibilityEvent.TYPE_VIEW_CLICKED) {
             if (getPackageName().contentEquals(String.valueOf(e.getPackageName()))) return;
             if (!saysCopy(e.getContentDescription()) && e.getText().stream().noneMatch(this::saysCopy)) return;
@@ -624,7 +653,7 @@ public class ClipService extends AccessibilityService implements Link.Host, Phon
         ClipData c = clipboard.getPrimaryClip();
         if (c == null || c.getItemCount() == 0) return null;
         PersistableBundle extras = c.getDescription().getExtras();
-        if (extras != null && extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE)) return null;
+        if (extras != null && (extras.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) || extras.getBoolean(OWN))) return null;
         CharSequence t = c.getItemAt(0).getText();
         return t == null ? null : t.toString();
     }

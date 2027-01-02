@@ -1,0 +1,32 @@
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1239,6 +1239,9 @@ impl Lstm {
+     }
+ }
+ 
++/// The decoder context before the first token: a zero row, as training pads it (decoder.py, `F.pad`).
++const NO_TOKEN: u32 = u32::MAX;
++
+ /// The decoder's token embeddings (vocabulary x d): f32, or int8 rows with one scale each (as in the file).
+ enum Emb {
+     F32(Vec<f32>, usize),
+@@ -1258,6 +1261,9 @@ impl Emb {
+ 
+     /// Writes the embedding of token `id` into `out[..d]`.
+     fn row_into(&self, id: u32, out: &mut [f32]) {
++        if id == NO_TOKEN {
++            return out.fill(0.0);
++        }
+         let id = id as usize;
+         match self {
+             Emb::F32(v, d) => out[..*d].copy_from_slice(&v[id * d..(id + 1) * d]),
+@@ -2513,7 +2519,8 @@ pub struct Decoding {
+ 
+ impl Decoding {
+     fn new(m: &Model, lang: usize) -> Decoding {
+-        let ctx = vec![0; m.context];
++        let mut ctx = vec![NO_TOKEN; m.context];
++        ctx[m.context - 1] = 0;
+         let n = m.lstm.as_ref().map_or(0, |l| l.hidden);
+         let (mut h, mut c) = (vec![0.0; n], vec![0.0; n]);
+         if let Some(l) = &m.lstm {  // training runs the LSTM over [blank] + labels: the start state has seen blank

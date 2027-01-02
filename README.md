@@ -109,7 +109,46 @@ It also shows the Clock app’s timer, what Spotify plays, files on their way, e
   only shows how far it is.
 - Deliveries and rides work with Pathao, Uber, foodpanda and Foodi, and timers with Google’s Clock on Android 17. For timers, music, directions
   and deliveries, Relay reads the notifications of only those apps and WhatsApp.
-- The ring can move with the music. It offers that the first time Spotify plays. Android asks for the microphone permission for that, but Relay never listens to the microphone.
+- The ring can move with the music. It offers that the first time Spotify plays. Android asks for the microphone permission for that, but this doesn’t use the microphone.
+
+</details>
+
+### Keyless
+
+Speak instead of typing, in any app on the phone: tap the small ring under your keyboard, speak, and tap it again. Or hold it while you speak.
+Your words go straight into the text field, and the ring around the camera moves with your voice.
+
+It works on the Mac as well, with the Mac’s own microphone and no phone: hold the right Option key and speak, or press it once to start and once
+to stop. Escape stops without typing. The line around the camera moves with your voice; on a screen without a camera, Relay’s icon does.
+
+<details>
+<summary><b>How to use it</b></summary>
+
+- It understands Bangla and English and notices by itself which one you speak, sentence by sentence.
+- It can write Bangla in English letters the way people chat, and you choose the spelling: korchi or korsi, hoise or hoyeche, amar or amr.
+- English words in a Bangla sentence are written in English: “vai meeting ta ki cancel hoise?”
+- It sets question marks. Say “number one … number two …” for a numbered list, or “new line”, in Bangla or English.
+- Stop to think, and the same sentence goes on. It does so as well if you stopped Keyless and speak again in the same place within two minutes.
+- It leaves out “um” and words that slip out twice, as in “I, I think”, and keeps what is said twice on purpose, as in “aste aste”.
+- Put a word right soon after speaking, and Keyless learns how you say it. From then on it listens for which of both you say, so “Granola” is
+  right and “granular” stays where you say that. If it isn’t sure yet, it asks you to put the word right once more. You can put several right at
+  once. Two words that sound the same can still be mixed up.
+- It also learns the names you use, and finds them by their sound.
+- Save your email, phone number, name and address under “Your details”, or anything else you type often. Say “my email” on its own, and it is typed.
+- All of it happens on the device you speak to. What you say is never saved or sent. The sound stays in memory for about two minutes at most, to
+  learn from the words you put right and to go on with the same sentence. Keyless needs language packs of about 380 MB, downloaded once (100 MB on
+  phones that are less fast).
+- It is off until you turn it on, needs Android 13 and a 64-bit phone, and never shows in password fields.
+- On the Mac, turn it on in Relay’s panel, where you can also choose another key. macOS asks for the microphone.
+- To have your words typed on the Mac, choose the apps for it: with macOS 27.3 or newer, pick “Choose Apps” when macOS asks. Relay doesn’t need “Override
+  System Protections”. In all other apps, or when no text field is in use, your words are copied, and
+  you paste them with ⌘V.
+- It leaves out voices that are much quieter than yours, such as someone across the room. Someone close by who is as loud as you is still heard. You can
+  turn this off in Keyless’s settings.
+- Words that don’t get into a text field are copied, without a message, and you can paste them.
+- On the Mac it never presses Return, so it can’t send a message or run a command, and makes no new lines or lists. “Your details” are on the phone only.
+
+It is built on open work by others, listed in [android/keyless/NOTICE.md](android/keyless/NOTICE.md).
 
 </details>
 

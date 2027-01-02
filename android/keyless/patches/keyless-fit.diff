@@ -1,0 +1,225 @@
+--- a/include/tinyasr.h
++++ b/include/tinyasr.h
+@@ -153,6 +153,11 @@
+                                  const char *caption, float score);
+ void tinyasr_session_free(tinyasr_session *s);
+ 
++/* Keyless: how well other words fit a place in a sound (16 kHz mono float): each line of texts in place of what is heard from `from` to `until` (s), 0 just
++ * as well as that, -10 hardly. Writes at most max numbers to out and returns how many; 0 when nothing is heard there. */
++size_t tinyasr_fit(const tinyasr_models *m, const char *lang, const float *pcm, size_t n, float from, float until,
++                   const char *texts, float *out, size_t max);
++
+ /* A recorded file, fed in chunks (16 kHz mono float; lang (exactly one), beam and err as for sessions): only the full-context pass,
+  * piece by piece, with a bounded sliding window (~2-3 MiB RAM even for hour-long recordings).
+  * Call tinyasr_file_push with chunks of audio, drain ready pieces with tinyasr_file_next (returns a JSON array of
+--- a/src/ffi.rs
++++ b/src/ffi.rs
+@@ -501,6 +501,23 @@
+     }
+ }
+ 
++/// Keyless: how well other words fit a place in a sound: each line of `texts` in place of what is heard from `from` to `until` (s), 0 just as well as
++/// that, -10 hardly. Writes at most `max` numbers to `out` and returns how many; 0 when nothing is heard there.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn tinyasr_fit(m: *const Models, lang: *const c_char, pcm: *const f32, n: usize, from: f32, until: f32, texts: *const c_char, out: *mut f32, max: usize) -> usize {
++    // SAFETY: m is null or came from tinyasr_load; the strings are null or NUL-terminated; pcm is null or points to n floats, out to max.
++    let Some(m) = (unsafe { m.as_ref() }) else { return 0 };
++    let (lang, texts, pcm) = unsafe { (text(lang), text(texts), samples(pcm, n)) };
++    let all: Vec<&str> = texts.split('\n').collect();
++    let fits = m.fit(pcm, lang, from, until, &all).ok().flatten().unwrap_or_default();
++    let k = fits.len().min(max);
++    if out.is_null() {
++        return 0;
++    }
++    unsafe { core::ptr::copy_nonoverlapping(fits.as_ptr(), out, k) };
++    k
++}
++
+ /// A recorded file, fed in chunks (16 kHz mono float) via `tinyasr_file_push` and ended with `tinyasr_file_finish`.
+ /// `lang` (exactly one), `beam` and `err` as for sessions.
+ #[unsafe(no_mangle)]
+--- a/src/fit.rs	1970-01-01 06:00:00
++++ b/src/fit.rs
+@@ -0,0 +1,154 @@
++//! Keyless: how well other words fit a place in the sound, next to what the model heard there by itself. A word the user has put right once can so go in
++//! again where it was said, and not where another one was said that sounds much like it.
++
++use super::*;
++use crate::text::{EOU_TOKEN, W, spans};
++
++/// How many ways to write a text are followed at once, how many of them at the same letter, and how much less likely than the best one they may be.
++const WAYS: usize = 4;
++const SAME: usize = 2;
++const LEAST: f32 = 8.0;
++/// How many pieces after the words are looked at as well: they show where the words end, and whether what comes next still fits.
++const AFTER: usize = 4;
++
++/// Whether it belongs to a word, and is no mark around it. The signs of Bangla count as letters.
++fn letter(c: char) -> bool {
++    c.is_alphanumeric() || ('\u{980}'..='\u{9ff}').contains(&c)
++}
++
++impl Model {
++    /// For each of `texts`, in place of the words heard from `from` to `until` (s): log P(text) - log P(what was heard), so 0 is just as likely and -10
++    /// hardly possible. Capital letters make no difference. None when nothing was heard there.
++    pub fn fit(&self, audio: &[f32], lang: usize, from: f32, until: f32, texts: &[&str]) -> Option<Vec<f32>> {
++        let (enc, te) = self.encode_audio(audio, lang)?;
++        let toks = self.search(&enc, te, lang, 4, true, None);
++        let piece = |t: &Token| if t.id == EOU_TOKEN { "" } else { self.pieces.get(t.id as usize).map_or("", |p| p.as_str()) };
++        // the words: their first piece, the one after their last, and their times as `Transcription` and `Session` give them
++        let (mut words, mut times): (Vec<(usize, usize)>, Vec<W>) = (Vec::new(), Vec::new());
++        for (i, t) in toks.iter().enumerate().filter(|(_, t)| !piece(t).is_empty()) {
++            let now = t.frame as f64 * 0.04;
++            if words.is_empty() || piece(t).starts_with('▁') {
++                words.push((i, i));
++                times.push(W { t: now, tw: now, ..Default::default() });
++            }
++            let k = words.len() - 1;
++            words[k].1 = i + 1;
++            if piece(t).contains(letter) {
++                times[k].tw = now;
++            }
++        }
++        // those that were said then
++        let within: Vec<f32> = spans(&times, 0.0, |_| None).iter().map(|s| (s.1.min(until) - s.0.max(from)) / (s.1 - s.0).min(until - from).max(0.04)).collect();
++        let (most, _) = within.iter().enumerate().filter(|x| *x.1 > 0.0).max_by(|x, y| x.1.total_cmp(y.1))?;
++        let a = words[within.iter().position(|w| *w > 0.5).unwrap_or(most)].0;
++        let b = words[within.iter().rposition(|w| *w > 0.5).unwrap_or(most)].1;
++        let text = |t: &[Token]| t.iter().map(piece).collect::<String>();
++        let (heard, end) = (text(&toks[a..b]), (b + AFTER).min(toks.len()));
++        let rest = text(&toks[b..end]);
++        let s = heard.find(letter)?;
++        let e = heard.char_indices().rev().find(|x| letter(x.1)).map_or(heard.len(), |x| x.0 + x.1.len_utf8());
++        // only the sound from the piece before to the one behind those
++        let first = if a == 0 { 0 } else { toks[a - 1].frame as usize };
++        let last = toks.get(end).map_or(te, |t| t.frame as usize).max(toks[end - 1].frame as usize + 1).min(te);
++        let d = enc.len() / te;
++        let mut dec = Decoding::new(self, lang);
++        for t in &toks[..a] {
++            self.advance(&mut dec, t.id);
++        }
++        let all: Vec<String> = core::iter::once(heard[s..e].into()).chain(texts.iter().map(|t| t.trim().replace(' ', "▁").replace('’', "'"))).collect();
++        let fits = crate::par::map(all.len(), usize::MAX, |i| {
++            crate::par::serial(|| self.follow(&enc[first * d..last * d], last - first, lang, &alloc::format!("{}{}{}{rest}", &heard[..s], all[i], &heard[e..]), dec.clone()))
++        });
++        Some(fits[1..].iter().map(|f| (f - fits[0]).max(-99.0)).collect())
++    }
++
++    /// The search of `beam_tdt` and `beam_rnnt`, where only pieces of `text` may follow: log P(text | sound), for all ways to write it together.
++    fn follow(&self, enc: &[f32], te: usize, lang: usize, text: &str, dec: Decoding) -> f32 {
++        let (out, ids) = &self.joiner.out[lang];
++        let Some(blank) = ids.iter().position(|&id| id == 0) else { return f32::NEG_INFINITY };
++        // which pieces can come at each letter, and the letter after them
++        let mut next: Vec<Option<Vec<(usize, usize)>>> = vec![None; text.len() + 1];
++        let pieces = |at: usize| -> Vec<(usize, usize)> {
++            let rest = &text.as_bytes()[at..];
++            ids.iter().enumerate().filter_map(|(k, &id)| {
++                let p = self.pieces.get(id as usize)?.as_bytes();
++                let fits = id == EOU_TOKEN || id != 0 && !p.is_empty() && rest.get(..p.len()).is_some_and(|r| r.eq_ignore_ascii_case(p));
++                fits.then(|| (k, if id == EOU_TOKEN { at } else { at + p.len() }))
++            }).collect()
++        };
++        let sum = |v: &[f32]| crate::kernels::log_sum_exp(v, v.iter().copied().fold(f32::MIN, f32::max));
++        let add = |to: &mut Vec<Hyp>, h: Hyp| match to.iter_mut().find(|o| o.toks.len() == h.toks.len() && o.toks.iter().zip(&h.toks).all(|(x, y)| x.id == y.id)) {
++            Some(o) => o.logp = sum(&[o.logp, h.logp]),
++            None => to.push(h),
++        };
++        let ep = self.joiner.enc.apply(enc, te);
++        let mut cache = IhCache::default();
++        let mut at: Vec<Vec<Hyp>> = (0..=te).map(|_| Vec::new()).collect();
++        at[0].push(Hyp { dec, logp: 0.0, toks: Vec::new(), pending: false, ctx: 0 });
++        for i in 0..te {
++            let mut cur = core::mem::take(&mut at[i]);
++            for round in 0..=TDT_MAX_SYM {
++                cur.sort_by(|a, b| b.logp.total_cmp(&a.logp));
++                let mut best: Vec<Hyp> = Vec::with_capacity(WAYS);
++                for h in cur.drain(..) {
++                    if best.len() < WAYS && best.iter().filter(|o| o.ctx == h.ctx).count() < SAME {
++                        best.push(h);
++                    }
++                }
++                if best.is_empty() {
++                    break;
++                }
++                let new: Vec<u32> = best.iter().filter(|h| h.pending).map(|h| h.toks[h.toks.len() - 1].id).collect();
++                let mut decs: Vec<&mut Decoding> = best.iter_mut().filter_map(|h| core::mem::take(&mut h.pending).then_some(&mut h.dec)).collect();
++                self.advance_batch(&mut decs, &new, &mut cache);
++                let rows = self.joint_rows(&ep, i, &best.iter().map(|h| &h.dec).collect::<Vec<_>>());
++                let (lg, ld) = (out.apply(&rows, best.len()), self.dur.as_ref().map(|d| d.apply(&rows, best.len())));
++                let least = best[0].logp - LEAST;
++                for (k, h) in best.iter().enumerate() {
++                    let v = &lg[k * ids.len()..(k + 1) * ids.len()];
++                    let all = sum(v);
++                    let mut go = |to: &mut Vec<Hyp>, k: usize, letter: usize, p: f32| {
++                        let logp = h.logp + v[k] - all + p;
++                        if logp < least {
++                            return;
++                        }
++                        let mut h = h.clone();
++                        h.logp = logp;
++                        if k != blank {
++                            h.ctx = letter as u16;
++                            h.toks.push(Token { id: ids[k], frame: i as u32, logp: 0.0 });
++                            h.pending = true;
++                        }
++                        add(to, h);
++                    };
++                    let ways = next[h.ctx as usize].get_or_insert_with(|| pieces(h.ctx as usize));
++                    match &ld {
++                        // a piece says itself how many frames come after it
++                        Some(ld) => {
++                            let n = ld.len() / best.len();
++                            let l = &ld[k * n..(k + 1) * n];
++                            let all = sum(l);
++                            for (d, p) in l.iter().map(|p| p - all).enumerate() {
++                                let to = if d == 0 { &mut cur } else { &mut at[(i + d).min(te)] };
++                                if d > 0 {
++                                    go(to, blank, 0, p);
++                                }
++                                if d > 0 || round < TDT_MAX_SYM {
++                                    ways.iter().for_each(|&(k, letter)| go(to, k, letter, p));
++                                }
++                            }
++                        }
++                        None => {
++                            go(&mut at[i + 1], blank, 0, 0.0);
++                            if round < TDT_MAX_SYM {
++                                ways.iter().for_each(|&(k, letter)| go(&mut cur, k, letter, 0.0));
++                            }
++                        }
++                    }
++                }
++            }
++        }
++        let all: Vec<f32> = at[te].iter().filter(|h| h.ctx as usize == text.len()).map(|h| h.logp).collect();
++        if all.is_empty() { f32::NEG_INFINITY } else { sum(&all) }
++    }
++}
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -225,6 +225,13 @@
+         r
+     }
+ 
++    /// Keyless: how well each of `texts` fits `audio` (16 kHz) from `from` to `until` (s), next to what is heard there: 0 just as well, -10 hardly.
++    /// None when nothing is heard there.
++    pub fn fit(&self, audio: &[f32], lang: &str, from: f32, until: f32, texts: &[&str]) -> Result<Option<Vec<f32>>, String> {
++        let l = self.one_lang(lang)?;
++        Ok(self.with_threads(|| self.asr.fit(audio, l, from, until, texts)))
++    }
++
+     /// The languages of the recognizer: the codes its file names, in its order. A recognition takes one of them; to
+     /// find out which, hand them to tinylid ([`lid::Model::detect`]).
+     pub fn langs(&self) -> Vec<&str> {
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1309,6 +1309,9 @@
+ /// Most zero-duration tokens on one frame in TDT greedy before it is forced on (the server scorer's max_sym).
+ const TDT_MAX_SYM: usize = 5;
+ 
++#[path = "fit.rs"]
++mod fit;
++
+ /// One beam-search hypothesis: decoder state, total log-probability, tokens, context graph state.
+ #[derive(Clone)]
+ pub struct Hyp {

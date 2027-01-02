@@ -74,6 +74,20 @@ final class Ui {
         return t;
     }
 
+    /** Something to type into, on the colour of a card. */
+    android.widget.EditText field(String s, String hint, int type) {
+        android.widget.EditText t = new android.widget.EditText(context);
+        t.setInputType(type);
+        style(t, s, 18, "variable-body-large", R.color.title);
+        t.setHint(hint);
+        t.setHintTextColor(color(R.color.outline));
+        t.setBackground(shape(color(R.color.card), OUTER, OUTER));
+        t.setMinHeight(dp(64));
+        t.setPadding(dp(20), dp(16), dp(20), dp(16));
+        t.setSelection(t.length());
+        return t;
+    }
+
     TextView title(String s) {
         TextView t = text(s, 22, "variable-title-large-emphasized", R.color.title);
         t.setAccessibilityHeading(true);
@@ -431,7 +445,8 @@ final class Ui {
             if (toggle != null) {
                 android.widget.FrameLayout around = new android.widget.FrameLayout(Ui.this.context); // room for the finger
                 around.addView(toggle, new LayoutParams(dp(52), dp(32), Gravity.CENTER));
-                addView(around, new LayoutParams(dp(84), dp(72), Gravity.TOP | Gravity.END));
+                addView(around, new LayoutParams(dp(84), dp(72), (shape == Shape.WIDE ? Gravity.CENTER_VERTICAL : Gravity.TOP) | Gravity.END));
+                if (shape == Shape.WIDE) words.setPaddingRelative(0, 0, dp(64), 0);
                 if (t.flip != null) {
                     around.setOnClickListener(v -> tile.flip.onClick(v));
                     around.setContentDescription(t.title);
